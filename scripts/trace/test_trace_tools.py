@@ -570,6 +570,22 @@ class ArmEventTrace(unittest.TestCase):
         self.assertIn("$sargs = @('-To', $To); if ($Match) { $sargs += @('-Match', $Match) }", self.runner)
         ring = re.search(r"\$sargs = @\('-KeepFlag'\)", self.runner)
         self.assertTrue(ring, "the ring passes only -KeepFlag")
+        self.assertIn("if ($Match -match '\\\\$') { throw", self.arm)
+
+    def test_a_site_pattern_takes_jumps_on_named_outputs_only(self):
+        # The shape a site passes (its own channel names; generic here): the default's breaks, and a loud jump only
+        # when one of the named outputs is in the channel list. `[^=]*` after the names would stop at `at=` (review).
+        default = re.search(r"\[string\]\$Match = '([^']*)'", (HERE / "tone-trigger.ps1").read_text(encoding="utf-8")).group(1)
+        breaks = default.split("|output jumped")[0]
+        site = breaks + r"|output jumped.*channels=[^=]*OUT 0[12].*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)"
+        hit = "WARN x: a watched program output jumped (dasio#207) watch=master channels=OUT 01, FX L at=1 db=49.1 peak_dbfs=-38.1 grid=5"
+        other = "WARN x: a watched program output jumped (dasio#207) watch=master channels=FX L, FX R at=1 db=46.0 peak_dbfs=-41.0 grid=37"
+        quiet = "WARN x: a watched program output jumped (dasio#207) watch=master channels=OUT 01 at=1 db=20.0 peak_dbfs=-47.0 grid=5"
+        broke = "WARN x: a watched output broke watch=master kind=\"zero\" channels=FX L"
+        self.assertRegex(hit, site)
+        self.assertNotRegex(other, site)
+        self.assertNotRegex(quiet, site)
+        self.assertRegex(broke, site)
 
     def test_the_installer_copies_what_the_runner_starts(self):
         listed = re.search(r"\$files = ([^\n]*)", self.arm).group(1)

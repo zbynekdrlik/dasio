@@ -90,6 +90,7 @@ if ($Role -eq 'Trigger') { $arg += " -To `"$To`"" }
 # A site's own hit pattern (tone-trigger.ps1 -Match), passed through trace-run.ps1; it is quoted in the task's command line.
 if ($Match -and $Role -ne 'Trigger') { throw '-Match is for -Role Trigger only' }
 if ($Match -match '"') { throw '-Match cannot hold a double quote (it is quoted in the task command line)' }
+if ($Match -match '\\$') { throw '-Match cannot end in a backslash (it would escape the closing quote in the task command line)' }
 if ($Match) { $arg += " -Match `"$Match`"" }
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
 $triggers = @((New-ScheduledTaskTrigger -AtStartup),
