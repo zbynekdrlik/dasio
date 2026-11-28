@@ -20,6 +20,7 @@ mod power;
 mod process_integrity;
 mod reserved;
 mod system_hive;
+mod wake;
 
 /// A PC as a test sets it up: the reader the check sees.
 #[derive(Default)]

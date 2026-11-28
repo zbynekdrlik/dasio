@@ -375,9 +375,9 @@ why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
 [[registry]]
 key = '{nic_class}'
 name = "*WakeOnMagicPacket"
-string = "0"
+string = "1"
 nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
+why = "a PC that hangs in a warm restart (FOH at EXPO 6000) restarts as a shutdown plus a magic packet (dasio#26)"
 
 [[registry]]
 key = '{nic_class}'
@@ -442,9 +442,9 @@ why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
 [[registry]]
 key = '{nic_class}'
 name = "S5WakeOnLan"
-string = "0"
+string = "1"
 nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
+why = "the magic packet wakes the PC from a full shutdown (S5), dasio#26"
 
 [[registry]]
 key = '{nic_class}'
