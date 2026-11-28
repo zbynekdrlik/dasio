@@ -902,21 +902,34 @@ pub enum Action {
     Disable(String),
 }
 
-/// Values Windows writes when it installs a driver: they say which driver
-/// runs, so `apply` never sets them, whatever the entry says (only checked).
-/// FOH 28.11.2026 (dasio#26): a site `DriverVersion` entry without
-/// `check_only` wrote the old version back over the new driver's.
-const DRIVER_OWNED: [&str; 6] = [
+/// Values Windows writes into a driver's class key when it installs the
+/// driver: they say which driver runs, so `apply` never sets them there,
+/// whatever the entry says (only checked). FOH 28.11.2026 (dasio#26): a site
+/// `DriverVersion` entry without `check_only` wrote the old version back over
+/// the new driver's.
+const DRIVER_OWNED: [&str; 10] = [
     "DriverVersion",
     "ProviderName",
     "DriverDate",
+    "DriverDateData",
+    "DriverDesc",
     "InfPath",
     "InfSection",
+    "InfSectionExt",
     "MatchingDeviceId",
+    "ComponentId",
 ];
 
-fn driver_owned(name: &str) -> bool {
-    DRIVER_OWNED.iter().any(|n| n.eq_ignore_ascii_case(name))
+/// A driver's class key: `{nic_class}`, or a literal key under
+/// `HKLM\SYSTEM\CurrentControlSet\Control\Class\`.
+const CLASS_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Class\";
+
+fn driver_owned(key: &str, name: &str) -> bool {
+    let class = key.eq_ignore_ascii_case("{nic_class}")
+        || key
+            .get(..CLASS_KEY.len())
+            .is_some_and(|k| k.eq_ignore_ascii_case(CLASS_KEY));
+    class && DRIVER_OWNED.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
 /// What has to change for the PC to match (processes are only checked:
@@ -928,7 +941,7 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
     let mut out = Vec::new();
     for e in &p.registry {
         let Some(want) = want_reg(e) else { continue };
-        if !applies(e, r) || e.check_only || driver_owned(&e.name) || nic_unread(e, r) {
+        if !applies(e, r) || e.check_only || driver_owned(&e.key, &e.name) || nic_unread(e, r) {
             continue;
         }
         let fine = match r.reg(&e.key, &e.name) {

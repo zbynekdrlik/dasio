@@ -152,9 +152,11 @@ paths:
   any more (renew hung; switch sniff: nothing on 67/68), so the device
   came up on link-local: give a Dante leg with a reserved lease its
   static address instead (10.77.7.50/24, no gateway).
-- **`apply` never writes a driver's own values** (dasio#26, 0.1.190): `DriverVersion`, `ProviderName`,
-  `DriverDate`, `InfPath`, `InfSection`, `MatchingDeviceId` are only checked, whatever the entry says
-  (`pc_profile::DRIVER_OWNED`). FOH 28.11.2026: a site `[[registry]] DriverVersion = "10.79.20.1003"` without
+- **`apply` never writes a driver's own values** (dasio#26, 0.1.190): in a driver's class key (`{nic_class}` or a
+  literal `HKLM\SYSTEM\CurrentControlSet\Control\Class\...`), `DriverVersion`, `ProviderName`, `DriverDate`,
+  `DriverDateData`, `DriverDesc`, `InfPath`, `InfSection`, `InfSectionExt`, `MatchingDeviceId` and `ComponentId` are
+  only checked, whatever the entry says (`pc_profile::DRIVER_OWNED`); the same name under another key is an ordinary
+  value. FOH 28.11.2026: a site `[[registry]] DriverVersion = "10.79.20.1003"` without
   `check_only` made the install's apply write the old version back into the class key right after the
   10.79.50 install, and the `[[nic_driver]]` check read 10.79.20 while the device ran 10.79.50
   (`DEVPKEY_Device_DriverVersion`). Pin a driver only with `[[nic_driver]]`.
