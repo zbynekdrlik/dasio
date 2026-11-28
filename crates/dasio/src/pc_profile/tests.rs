@@ -1303,6 +1303,39 @@ fn a_check_only_entry_is_reported_and_never_set() {
 }
 
 #[test]
+fn apply_never_writes_a_drivers_own_values_even_without_check_only() {
+    // dasio#26, FOH 28.11.2026: a site entry `DriverVersion = 10.79.20.1003`
+    // without check_only made apply write the old version back into the NIC's
+    // class key right after the 10.79.50 install; the driver check then read
+    // 10.79.20 while the device ran 10.79.50.
+    for name in [
+        "DriverVersion",
+        "ProviderName",
+        "DriverDate",
+        "InfPath",
+        "InfSection",
+        "MatchingDeviceId",
+        "driverversion",
+    ] {
+        let p = parse_with(
+            &format!("name = \"b\"\n[[registry]]\nkey = 'HKLM\\N'\nname = \"{name}\"\nstring = \"10.79\"\n"),
+            false,
+        )
+        .unwrap();
+        let pc = Pc::default();
+        assert_eq!(check(&p, &pc).len(), 1, "{name}: still checked");
+        assert!(plan(&p, &pc).is_empty(), "{name}: planned a write");
+    }
+    // Any other value is still set.
+    let p = parse_with(
+        "name = \"b\"\n[[registry]]\nkey = 'HKLM\\N'\nname = \"*EEE\"\nstring = \"0\"\n",
+        false,
+    )
+    .unwrap();
+    assert_eq!(plan(&p, &Pc::default()).len(), 1);
+}
+
+#[test]
 fn a_missing_dante_nic_is_a_problem_when_nic_entries_need_it() {
     let p = parse(
         "name = \"pc\"\nnic_guid = \"{X}\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*EEE\"\nstring = \"0\"\nnic_service = \"rt640x64\"\n",
