@@ -1303,6 +1303,65 @@ fn a_check_only_entry_is_reported_and_never_set() {
 }
 
 #[test]
+fn apply_never_writes_a_drivers_own_values_even_without_check_only() {
+    // dasio#26, FOH 28.11.2026: a site entry `DriverVersion = 10.79.20.1003`
+    // without check_only made apply write the old version back into the NIC's
+    // class key right after the 10.79.50 install; the driver check then read
+    // 10.79.20 while the device ran 10.79.50.
+    let class =
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\0001";
+    for name in [
+        "DriverVersion",
+        "ProviderName",
+        "DriverDate",
+        "DriverDateData",
+        "DriverDesc",
+        "InfPath",
+        "InfSection",
+        "InfSectionExt",
+        "MatchingDeviceId",
+        "ComponentId",
+        "driverversion",
+    ] {
+        let p = parse_with(
+            &format!("name = \"b\"\n[[registry]]\nkey = '{class}'\nname = \"{name}\"\nstring = \"10.79\"\n"),
+            false,
+        )
+        .unwrap();
+        let pc = Pc::default();
+        assert_eq!(check(&p, &pc).len(), 1, "{name}: still checked");
+        assert!(plan(&p, &pc).is_empty(), "{name}: planned a write");
+    }
+    // Another value in the class key is still set.
+    let p = parse_with(
+        &format!("name = \"b\"\n[[registry]]\nkey = '{class}'\nname = \"*EEE\"\nstring = \"0\"\n"),
+        false,
+    )
+    .unwrap();
+    assert_eq!(plan(&p, &Pc::default()).len(), 1);
+    // The same name outside a driver's class key is an ordinary value: set.
+    let p = parse_with(
+        "name = \"b\"\n[[registry]]\nkey = 'HKLM\\SOFTWARE\\X'\nname = \"ProviderName\"\nstring = \"x\"\n",
+        false,
+    )
+    .unwrap();
+    assert_eq!(plan(&p, &Pc::default()).len(), 1);
+}
+
+#[test]
+fn a_drivers_own_value_is_named_by_its_class_key_and_name() {
+    assert!(driver_owned("{nic_class}", "DriverVersion"));
+    assert!(driver_owned("{NIC_CLASS}", "driverversion"));
+    assert!(driver_owned(
+        r"hklm\system\currentcontrolset\control\class\{x}\0001",
+        "InfPath"
+    ));
+    assert!(!driver_owned("{nic_device}", "DriverVersion"));
+    assert!(!driver_owned(r"HKLM\SOFTWARE\X", "DriverVersion"));
+    assert!(!driver_owned("{nic_class}", "*EEE"));
+}
+
+#[test]
 fn a_missing_dante_nic_is_a_problem_when_nic_entries_need_it() {
     let p = parse(
         "name = \"pc\"\nnic_guid = \"{X}\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*EEE\"\nstring = \"0\"\nnic_service = \"rt640x64\"\n",
