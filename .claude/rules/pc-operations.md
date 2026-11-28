@@ -122,6 +122,19 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `install.done` (or use a fresh folder) before starting the SYSTEM task,
   or the wait for it ends at once while install.ps1 still runs
   (28.11.2026).
+- **Restart FOH as a shutdown plus Wake-on-LAN, never a warm restart** (dasio#26, 28.11.2026). At its RAM's
+  EXPO speed (DDR5 6000, which the owner keeps: "neakceptovatelne zhorsit pukanie") a warm restart
+  (`Restart-Computer`, `shutdown /r`) hangs in memory training (debug LEDs cycling, fans on) until someone
+  powers it off; a cold boot works. So: quit both Lives, `shutdown /s`, wait until it is OFF (a ping that
+  stops answers long before; ~2-3 min), then send `scripts/wol.ps1 -Mac <FOH's Dante NIC> -Broadcast
+  <its subnet's broadcast>` from mbc (a copy lives in mbc's `C:\ProgramData\dasio\tools`). FOH was up 14 s
+  after the packet. Needs the NIC's `*WakeOnMagicPacket` and `S5WakeOnLan` at 1 (baseline) and BIOS Wake on
+  LAN on with ErP off (F42e defaults). `shutdown /r /fw` (into the BIOS) also fails with 203 now and then:
+  run it again.
+- **A BIOS update resets Secure Boot to on** (FOH F42e, 28.11.2026): Windows then ignores `testsigning`,
+  `bcdedit` shows it absent, and the device refuses to start (must-have). Disable Secure Boot in the BIOS,
+  `bcdedit /set {current} testsigning on`, boot again. Q-Flash inside the BIOS menu froze on FOH; Q-Flash
+  Plus (stick in the rear BIOS port, `GIGABYTE.bin`, the button with the PC off) flashed it.
 - **A stopped service is not an exited process** (dasio#28, PR #257): `Stop-Service` + `WaitForStatus('Stopped')`
   waits for the SCM state only; the exe can stay open a moment longer (CI 46089759633: `The process cannot access the
   file ... dasio.exe because it is being used by another process`). install.ps1 reads the service's PID and start time
