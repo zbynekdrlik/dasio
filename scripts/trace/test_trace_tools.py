@@ -556,11 +556,20 @@ class ArmEventTrace(unittest.TestCase):
 
     def test_the_installer_passes_only_what_the_runner_declares(self):
         declared = self.declared(self.runner)
-        self.assertEqual({"Role", "To", "KeepSaves", "MinFreeGB", "GapMinutes", "PauseSeconds", "Dir"}, declared)
+        self.assertEqual({"Role", "To", "Match", "KeepSaves", "MinFreeGB", "GapMinutes", "PauseSeconds", "Dir"}, declared)
         line = re.search(r'\$arg = "([^\n]*)"', self.arm).group(1) + " " + re.search(r'\$arg \+= " ([^"]*)', self.arm).group(1)
         passed = set(re.findall(r"(?<![\w$])-([A-Za-z]+)", line.replace("-NoProfile -ExecutionPolicy Bypass -File", "")))
         self.assertEqual({"Role", "KeepSaves", "MinFreeGB", "GapMinutes", "To"}, passed)
         self.assertLessEqual(passed, declared)
+
+    def test_a_site_hit_pattern_reaches_the_trigger_only_when_given(self):
+        # mbc 28.11.2026 (dasio#207): CG content steps saved rings; the site narrows the pattern, the repo keeps none.
+        self.assertIn('if ($Match) { $arg += " -Match `"$Match`"" }', self.arm)
+        self.assertIn("if ($Match -and $Role -ne 'Trigger') { throw", self.arm)
+        self.assertIn("if ($Match -match '\"') { throw", self.arm)
+        self.assertIn("$sargs = @('-To', $To); if ($Match) { $sargs += @('-Match', $Match) }", self.runner)
+        ring = re.search(r"\$sargs = @\('-KeepFlag'\)", self.runner)
+        self.assertTrue(ring, "the ring passes only -KeepFlag")
 
     def test_the_installer_copies_what_the_runner_starts(self):
         listed = re.search(r"\$files = ([^\n]*)", self.arm).group(1)

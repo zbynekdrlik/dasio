@@ -3,7 +3,7 @@
 # a SYSTEM scheduled task that runs trace-run.ps1 (boot + a repetition every -EveryMinutes that only brings back a crashed
 # runner; MultipleInstances IgnoreNew, no time limit), then starts it unless -NoStart.
 #   DAW PC (the ring):        arm-event-trace.ps1 -Role Ring
-#   watching PC (the trigger): arm-event-trace.ps1 -Role Trigger -To <host or address of the DAW PC>
+#   watching PC (the trigger): arm-event-trace.ps1 -Role Trigger -To <host or address of the DAW PC> [-Match <regex>]
 #   remove:                    arm-event-trace.ps1 -Role Ring|Trigger -Remove      (ends this role's runner, the saved traces stay)
 # A planned probe: create C:\ProgramData\dasio\tmp\event-trace.stop (the ring cancels within a second and stays off),
 # delete it after (armed again within 30 s). More in .claude/rules/kernel-trace.md. Limits (-KeepSaves, -MinFreeGB,
@@ -12,7 +12,7 @@
 # -Remove of a ring: the stop flag is made first (kept if the operator had made it; one made here is always taken back), the
 # ring is awaited (30 s), the task is stopped and removed, this role's runner and its children are ended, `wpr -cancel` clears
 # what a hard end leaves.
-param([Parameter(Mandatory)][ValidateSet('Ring', 'Trigger')][string]$Role, [string]$To = '', [switch]$Remove, [switch]$NoStart,
+param([Parameter(Mandatory)][ValidateSet('Ring', 'Trigger')][string]$Role, [string]$To = '', [string]$Match = '', [switch]$Remove, [switch]$NoStart,
       [int]$KeepSaves = 6, [int]$MinFreeGB = 20, [int]$GapMinutes = 10, [int]$EveryMinutes = 5,
       [string]$Dir = 'C:\ProgramData\dasio\trace')
 $ErrorActionPreference = 'Stop'
@@ -87,6 +87,10 @@ if ($Role -eq 'Ring') {
 }
 $arg = "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Dir 'trace-run.ps1')`" -Role $Role -KeepSaves $KeepSaves -MinFreeGB $MinFreeGB -GapMinutes $GapMinutes"
 if ($Role -eq 'Trigger') { $arg += " -To `"$To`"" }
+# A site's own hit pattern (tone-trigger.ps1 -Match), passed through trace-run.ps1; it is quoted in the task's command line.
+if ($Match -and $Role -ne 'Trigger') { throw '-Match is for -Role Trigger only' }
+if ($Match -match '"') { throw '-Match cannot hold a double quote (it is quoted in the task command line)' }
+if ($Match) { $arg += " -Match `"$Match`"" }
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
 $triggers = @((New-ScheduledTaskTrigger -AtStartup),
               (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)))

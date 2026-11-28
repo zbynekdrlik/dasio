@@ -102,6 +102,10 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   after the flag was made and says `end` (an `end` from an earlier run is no proof; the runner re-tests the flag after its
   `wpr -cancel`, but a probe's own trace started in that second is cancelled), probe,
   delete the flag, and the ring is back within 30 s. Without the flag the ring is always on: that is the point.
+- A site's own trigger pattern: `arm-event-trace.ps1 -Role Trigger -To <DAW PC> -Match <regex>` (0.1.192) puts it in the task, and
+  trace-run.ps1 passes it to tone-trigger.ps1. mbc 28.11.2026: CG SNV content steps at -41..-46 dBFS saved three rings in
+  an afternoon, so mbc's pattern takes `output jumped` only when master's PA outputs are among the channels; channel names
+  are site data, never in the repo.
 - `-Remove`: the stop flag is made first (an operator's own flag stays), the ring is awaited (30 s), the task is stopped and
   removed, then only THIS role's runner and its children are ended, `wpr -cancel`, and the firewall rule goes (ring).
 - CI parses every `*.ps1` of the repo (not `target/`, `.git/`) in Windows PowerShell 5.1 (job `ps-parse`), and in the same job

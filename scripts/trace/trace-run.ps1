@@ -14,8 +14,10 @@
 # that ran to its timeout is started again at once. Before every ring start a stale wpr session is cancelled (a ring killed
 # hard leaves one, and every later start would fail). The ring is started with -KeepFlag (a flag made after the check
 # above is not wiped). The scripts are run as they are, beside this file.
-#   trace-run.ps1 -Role Ring|Trigger [-To <host>] [-KeepSaves 6] [-MinFreeGB 20] [-GapMinutes 10] [-Dir ...]
-param([Parameter(Mandatory)][ValidateSet('Ring', 'Trigger')][string]$Role, [string]$To = '',
+#   trace-run.ps1 -Role Ring|Trigger [-To <host>] [-Match <regex>] [-KeepSaves 6] [-MinFreeGB 20] [-GapMinutes 10] [-Dir ...]
+# -Match (Trigger only) replaces tone-trigger.ps1's default; a site's channel names go there, never into the repo
+# (mbc 28.11.2026: CG content steps at -41..-46 dBFS saved three rings in an afternoon, dasio#207).
+param([Parameter(Mandatory)][ValidateSet('Ring', 'Trigger')][string]$Role, [string]$To = '', [string]$Match = '',
       [int]$KeepSaves = 6, [int]$MinFreeGB = 20, [int]$GapMinutes = 10, [int]$PauseSeconds = 30,
       [string]$Dir = '')
 $ErrorActionPreference = 'Stop'
@@ -46,7 +48,7 @@ while ($true) {
     # A probe may have been planned in the second the cancel took: the checks again, before the ring starts.
     $why = Get-Refusal $Role $Tmp $KeepSaves $MinFreeGB
     if ($why) { L "not armed: $why"; $was = $why; Start-Sleep -Seconds $PauseSeconds; continue }
-  } else { $script = 'tone-trigger.ps1'; $out = Join-Path $Tmp 'tone-trigger.txt'; $hitRx = '^hit '; $sargs = @('-To', $To) }
+  } else { $script = 'tone-trigger.ps1'; $out = Join-Path $Tmp 'tone-trigger.txt'; $hitRx = '^hit '; $sargs = @('-To', $To); if ($Match) { $sargs += @('-Match', $Match) } }
   L "start $script"
   $t0 = Get-Date
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dir $script) @sargs -Minutes 1440 | Out-Null
