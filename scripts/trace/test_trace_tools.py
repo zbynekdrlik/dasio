@@ -591,7 +591,8 @@ class ArmEventTrace(unittest.TestCase):
         # The shape a site passes (its own channel names; generic here): the default's breaks, and a loud jump only
         # when one of the named outputs is in the channel list. `[^=]*` after the names would stop at `at=` (review).
         default = re.search(r"\[string\]\$Match = '([^']*)'", (HERE / "tone-trigger.ps1").read_text(encoding="utf-8")).group(1)
-        breaks = default.split("|output jumped")[0]
+        breaks = default.split("|(output looped|output jumped)")[0]
+        self.assertNotEqual(breaks, default, "the default's loud loop/step clause moved")
         site = breaks + r"|output jumped.*channels=[^=]*OUT 0[12].*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)"
         hit = "WARN x: a watched program output jumped (dasio#207) watch=master channels=OUT 01, FX L at=1 db=49.1 peak_dbfs=-38.1 grid=5"
         other = "WARN x: a watched program output jumped (dasio#207) watch=master channels=FX L, FX R at=1 db=46.0 peak_dbfs=-41.0 grid=37"
