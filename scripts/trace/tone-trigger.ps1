@@ -1,6 +1,6 @@
 # dasio#207 (25.11.2026): the stop trigger of a trace on another PC. Run it on the PC whose dasio plays the watched
-# tone. It tails that dasio.log from its end; at the first line -Match takes it sends a UDP packet to the PC that records (rec-trace.ps1 listens there
-# on -Port) and ends. On CPUs 0-1 (2-3 are dasio's own). The default -Match is the service's (event-trace.ps1):
+# tone. It tails that dasio.log from its end. At the first line that -Match takes, it sends a UDP packet to the
+# PC that records (rec-trace.ps1 listens there on -Port) and ends. On CPUs 0-1 (2-3 are dasio's own). The default -Match is the service's (event-trace.ps1):
 # also `a watched output broke` (a host's missed buffer on real program audio, 26.11.2026's sermon), and a loop or a
 # step the hall can hear: `output looped` / `output jumped` with `peak_dbfs` louder than -46 dBFS (-45.x up to 0.0, 27.11.2026;
 # tracing prints `-30.0`, the regex takes `-30` too; a loop at -138.5 dBFS saved a ring on 29.11.2026). An RX stall's cuts (`a watched output was cut while RX packets

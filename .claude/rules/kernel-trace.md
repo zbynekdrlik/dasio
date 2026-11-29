@@ -16,7 +16,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - On a 32-CPU DAW PC while it plays: about 1 M events/s, 38 MB/s. 512 x 1024 KB reaches back about 14 s.
   The ring is shared, not per CPU.
 - The trigger: `rec-trace.ps1` listens on UDP and stops the trace; `tone-trigger.ps1` on the PC that listens to the
-  tone sends at the first `a watched test tone broke` / `a watched program output looped` line of dasio.log
+  tone sends at the first dasio.log line its `-Match` takes (the default: see the service rule below)
   (about 0.2 s after the log line). `-GoLive`, `-Songs` (one string: `-Songs 7,3,6,4,5`), `-RecStop` are the AbleSet
   setlist indexes of the set. `rec-trace.ps1` finds `ableset-osc.ps1` beside itself unless `-Osc` is given.
 - A reader ends with exit 1 and `no process X in the cut` when `--proc` is not in the cut; a damaged cut (stopped
