@@ -489,9 +489,24 @@ class ToneTriggerDefault(unittest.TestCase):
         for msg in (
             "a watched output broke like an ASIO host's missed buffer (dasio#207)",
             "a watched test tone broke: click = samples off the sine",
-            "a watched program output looped: the same samples came again",
+            "a watched program output looped: the same samples came again lag=256 samples=252 ms=2.6 "
+            "peak_dbfs=-12.0 grid=0",
         ):
             self.assertTrue(self.hit("WARN dasio " + msg), msg)
+
+    def test_a_loop_the_hall_can_hear_stops_it(self):
+        for peak in ("-45.0", "-30.2", "-6", "0.0"):
+            line = (f"WARN a watched program output looped: the same samples came again (dasio#207) watch=master "
+                    f"channels=FX R at=1 lag=64 samples=63 ms=0.7 peak_dbfs={peak} grid=23 ago_ms=29")
+            self.assertTrue(self.hit(line), peak)
+
+    def test_an_inaudible_loop_does_not(self):
+        # mbc 29.11.2026 01:18:14Z: a 63-sample loop at -138.5 dBFS (two 24-bit LSBs) on a near-silent channel
+        # saved FOH's ring and blinded the trigger for its 10-minute gap.
+        for peak in ("-46.0", "-60.1", "-138.5"):
+            line = (f"WARN a watched program output looped: the same samples came again (dasio#207) watch=master "
+                    f"channels=FX R at=1 lag=64 samples=63 ms=0.7 peak_dbfs={peak} grid=23 ago_ms=29")
+            self.assertFalse(self.hit(line), peak)
 
     def test_a_loud_step_stops_it(self):
         for peak in ("-45.0", "-45.3", "-30.2", "-9.9", "-0.0", "-12.5", "-30", "-45", "-5", "0.0", "0"):
@@ -576,7 +591,8 @@ class ArmEventTrace(unittest.TestCase):
         # The shape a site passes (its own channel names; generic here): the default's breaks, and a loud jump only
         # when one of the named outputs is in the channel list. `[^=]*` after the names would stop at `at=` (review).
         default = re.search(r"\[string\]\$Match = '([^']*)'", (HERE / "tone-trigger.ps1").read_text(encoding="utf-8")).group(1)
-        breaks = default.split("|output jumped")[0]
+        breaks = default.split("|(output looped|output jumped)")[0]
+        self.assertNotEqual(breaks, default, "the default's loud loop/step clause moved")
         site = breaks + r"|output jumped.*channels=[^=]*OUT 0[12].*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)"
         hit = "WARN x: a watched program output jumped (dasio#207) watch=master channels=OUT 01, FX L at=1 db=49.1 peak_dbfs=-38.1 grid=5"
         other = "WARN x: a watched program output jumped (dasio#207) watch=master channels=FX L, FX R at=1 db=46.0 peak_dbfs=-41.0 grid=37"

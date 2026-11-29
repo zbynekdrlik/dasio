@@ -16,7 +16,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - On a 32-CPU DAW PC while it plays: about 1 M events/s, 38 MB/s. 512 x 1024 KB reaches back about 14 s.
   The ring is shared, not per CPU.
 - The trigger: `rec-trace.ps1` listens on UDP and stops the trace; `tone-trigger.ps1` on the PC that listens to the
-  tone sends at the first `a watched test tone broke` / `a watched program output looped` line of dasio.log
+  tone sends at the first dasio.log line its `-Match` takes (the default: see the service rule below)
   (about 0.2 s after the log line). `-GoLive`, `-Songs` (one string: `-Songs 7,3,6,4,5`), `-RecStop` are the AbleSet
   setlist indexes of the set. `rec-trace.ps1` finds `ableset-osc.ps1` beside itself unless `-Osc` is given.
 - A reader ends with exit 1 and `no process X in the cut` when `--proc` is not in the cut; a damaged cut (stopped
@@ -69,8 +69,9 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   includes a waiting trigger trace (`txev-trigger.ps1`): analyse off the box, or stop the trigger first. Only one
   kernel trace runs at a time, so a stack probe also stops the trigger, and the trigger is armed again after.
 - During a service, `event-trace.ps1` holds the csw ring on the DAW PC, and mbc runs `tone-trigger.ps1` with its default `-Match`
-  (`a watched output broke`, `a watched test tone broke`, `a watched program output looped`, and `output jumped` with
-  `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026). An RX stall's cuts (`a watched output was cut while RX
+  (`a watched output broke`, `a watched test tone broke`, and `output looped` / `output jumped` with
+  `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026; loops took no floor until 0.1.193:
+  mbc 29.11.2026 01:18:14Z, a 63-sample loop at -138.5 dBFS on a near-silent channel saved a ring). An RX stall's cuts (`a watched output was cut while RX
   packets were missing`, `a watched program audio step came while RX packets were missing`, several sources at once) are
   not matched. The trace is saved once, at the first miss the
   hall can hear, and then the script ends. The save writes the whole ring to disk, so a run keeps one save. Without `-Etl` the save is `C:\ProgramData\dasio\tmp\event-<yyyyMMdd-HHmmss>.etl` (UTC,

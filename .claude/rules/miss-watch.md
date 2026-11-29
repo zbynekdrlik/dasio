@@ -140,7 +140,8 @@ paths:
   `at` = the first repeated sample, `lag`, `samples`, `ms`, `peak_dbfs` =
   the loudest repeated sample, `grid`). Smallest lag first, one report per
   sample; no level floor and no upper length (24-bit audio that moves never
-  repeats sample for sample). It reports when the run ENDS; a discontinuity
+  repeats sample for sample). The trace trigger (`tone-trigger.ps1`) takes a
+  loop line only above -46 dBFS (0.1.193). It reports when the run ENDS; a discontinuity
   drops a run in progress. A bit-exact
   signal whose period divides a lag (at 96 kHz and a block of 64: 375, 750,
   1500, 3000 Hz) is one endless run, reported once when it stops; a 1 kHz sine
