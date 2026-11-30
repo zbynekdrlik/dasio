@@ -63,8 +63,8 @@ A switch is done only when all four steps below are checked.
   while its device is not running (a PC boot, the address wait, a stopped
   or crashed service) is shown a made-up 8 in / 8 out. Ableton then drops
   every channel it had enabled above 8 and does NOT turn them back on when
-  the real count returns (mbc, 30.11.2026: the 44 inputs and Solo L/R
-  outputs 31/32 were lost). The Input/Output Config in `Preferences.cfg`
+  the real count returns (mbc, 30.11.2026: most of its enabled inputs
+  and outputs above 8 were lost, the solo outputs too). The Input/Output Config in `Preferences.cfg`
   is rewritten from what the DAW saw.
 - From 0.1.194 (driver DLL AND service), the service writes the instance's
   shape before any wait and the driver shows that shape with no device

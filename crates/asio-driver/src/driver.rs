@@ -433,11 +433,15 @@ unsafe extern "system" fn init(this: *mut c_void, _sys: *mut c_void) -> ASIOBool
                 drop(st);
                 let free = d.read_free_shape();
                 let mut st = lock(&d.state);
-                d.set_free_shape(
+                let line = d.set_free_shape(
                     &mut st,
                     free,
                     format!("no dasio device {} running ({e})", d.instance),
                 );
+                drop(st);
+                if let Some(line) = line {
+                    freeshape::debug_line(&line);
+                }
             }
         }
         // A DAW must be able to open the driver without its device: it free-runs.

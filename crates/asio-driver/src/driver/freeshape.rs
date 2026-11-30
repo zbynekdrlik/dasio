@@ -21,11 +21,18 @@ impl Driver {
     /// meanwhile (the shape a DAW has open never changes under it). `why` is
     /// the reason there is no device; it goes after the shape's note in
     /// `getErrorMessage`, which shows only ~124 bytes and where the OS error
-    /// in `why` is long. The debugger's output gets the full line.
-    pub(super) fn set_free_shape(&self, st: &mut State, free: FreeRun, why: String) {
+    /// in `why` is long. Returns the full line for the debugger's output
+    /// (none when buffers are out): the caller prints it with no lock held,
+    /// since the debugger side may block.
+    pub(super) fn set_free_shape(
+        &self,
+        st: &mut State,
+        free: FreeRun,
+        why: String,
+    ) -> Option<String> {
         if st.created.is_some() {
             st.error = why;
-            return;
+            return None;
         }
         self.rt.free_rate.store(free.rate, Ordering::Release);
         self.rt
@@ -33,7 +40,7 @@ impl Driver {
             .store(free.shape.block, Ordering::Release);
         st.shape = Some(free.shape);
         st.error = format!("{}; {why}", free.brief());
-        debug_line(&free.line(self.instance));
+        Some(free.line(self.instance))
     }
 }
 
