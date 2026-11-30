@@ -1,0 +1,37 @@
+//! The free-run's shape (dasio#269): what the driver shows a DAW while no
+//! device runs. Read once, in `init`, from the instance's shape record
+//! (`shm::record`): never on the worker thread, never in a DAW callback.
+
+use std::sync::atomic::Ordering;
+
+use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringA;
+
+use super::{Driver, State};
+use crate::freerun::FreeRun;
+
+impl Driver {
+    /// No device is there at `init`: the shape, the rate and the block the
+    /// DAW sees come from the service's record, else the old 8 x 8
+    /// ([`FreeRun::from_read`]). `why` is the reason there is no device; it
+    /// goes after the shape's note in `getErrorMessage`, which shows only
+    /// ~124 bytes and where the OS error in `why` is long. The debugger's
+    /// output gets the full line.
+    pub(super) fn take_free_shape(&self, st: &mut State, why: String) {
+        let free = FreeRun::from_read(shm::record::read(&shm::record::default_dir(self.instance)));
+        self.rt.free_rate.store(free.rate, Ordering::Release);
+        self.rt
+            .free_block
+            .store(free.shape.block, Ordering::Release);
+        st.shape = Some(free.shape);
+        st.error = format!("{}; {why}", free.brief());
+        debug_line(&free.line(self.instance));
+    }
+}
+
+/// One line to the debugger's output (`OutputDebugString`).
+pub(super) fn debug_line(text: &str) {
+    let mut line: Vec<u8> = text.bytes().filter(|&b| b != 0).collect();
+    line.push(0);
+    // SAFETY: a NUL-terminated string.
+    unsafe { OutputDebugStringA(line.as_ptr()) };
+}

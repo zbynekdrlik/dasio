@@ -187,31 +187,48 @@ fn the_log_says_what_happened_and_how_loudly() {
     );
     let l = line(3, dir, &rec, &Done::WriteFailed("denied".into())).unwrap();
     assert!(l.warn, "a failed write is a WARN: audio goes on");
-    assert!(l.text.contains("(54 in, 32 out, block 256)"), "{}", l.text);
-    assert!(l.text.contains("in D: denied"), "{}", l.text);
-    assert!(l.text.contains("fallback 8 x 8"), "{}", l.text);
-    assert!(l.text.contains("the device starts as usual"), "{}", l.text);
+    assert_eq!(
+        l.text,
+        "instance 3: the shape record (54 in, 32 out, block 256) could not be written in D: denied; a DAW that opens the driver before the device is up gets the fallback 8 x 8 and may lose its channels above 8 (the device starts as usual)"
+    );
 
     let no = Plan::NoRecord("88200 Hz".into());
-    let l = line(3, dir, &no, &Done::Left).unwrap();
+    for done in [Done::Left, Done::Removed] {
+        let l = line(3, dir, &no, &done).unwrap();
+        assert!(l.warn);
+        assert_eq!(
+            l.text,
+            "instance 3: no shape record for the ASIO driver (88200 Hz): its fallback 8 x 8 shows before the device is up"
+        );
+    }
+    // The old record could not go: the driver still shows it.
+    let l = line(3, dir, &no, &Done::RemoveFailed("busy".into())).unwrap();
     assert!(l.warn);
-    assert!(l.text.contains("(88200 Hz)"), "{}", l.text);
+    assert_eq!(
+        l.text,
+        "instance 3: no shape record for the ASIO driver (88200 Hz), and the old one could not be removed from D: busy; a DAW that opens the driver before the device is up still sees the old shape"
+    );
 
     let l = line(3, dir, &Plan::NoDriver, &Done::Removed).unwrap();
     assert!(!l.warn);
-    assert!(l.text.contains("was removed from D"), "{}", l.text);
+    assert_eq!(
+        l.text,
+        "instance 3: a bridge instance: an old shape record of this instance number was removed from D"
+    );
     let l = line(3, dir, &Plan::NoDriver, &Done::RemoveFailed("busy".into())).unwrap();
     assert!(l.warn);
-    assert!(
-        l.text.contains("could not be removed from D: busy"),
-        "{}",
-        l.text
+    assert_eq!(
+        l.text,
+        "instance 3: a bridge instance: an old shape record of this instance number could not be removed from D: busy"
     );
     assert_eq!(line(3, dir, &Plan::NoDriver, &Done::Left), None);
 
     let l = line(3, dir, &Plan::Unreadable("bad".into()), &Done::Left).unwrap();
     assert!(l.warn);
-    assert!(l.text.contains("does not read (bad)"), "{}", l.text);
+    assert_eq!(
+        l.text,
+        "instance 3: the device config does not read (bad): the shape record stays as it was; the device refuses to start with this config"
+    );
 }
 
 #[test]

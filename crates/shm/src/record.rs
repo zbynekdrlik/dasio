@@ -205,7 +205,7 @@ pub fn default_dir(instance: u32) -> PathBuf {
 /// never read whole).
 fn read_bounded(path: &Path) -> io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
-    let mut bytes = Vec::with_capacity(LEN + 1);
+    let mut bytes = Vec::new();
     file.take(LEN as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }

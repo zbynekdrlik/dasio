@@ -106,7 +106,10 @@ the start-up counts.
   shared memory, which only a reopen does; the budget is 3 per process,
   5 min apart). The channel count is the same before and after, so a DAW
   keeps its enabled channels. The reset also makes the DAW read the
-  latencies again, which differ from the free-run's.
+  latencies again, which differ from the free-run's. The promise is the
+  CHANNEL COUNT: a DAW that asked an app rate (44.1/48 kHz) gets the
+  device's section at that rate, so its block and rate after the reset are
+  the app's, not the record's (`app-rate.md`).
 - Diagnostics: the service logs `the shape record for the ASIO driver is in
   place (Created|Replaced|Unchanged, ...)`, or a WARN naming why it could
   not write (audio is never stopped by it). The driver's

@@ -232,24 +232,36 @@ fn a_rate_that_is_not_an_app_rate_is_refused_even_with_a_good_checksum() {
 
 #[test]
 fn errors_say_what_is_wrong() {
-    for (e, part) in [
+    for (e, text) in [
         (RecordError::Missing, "no record"),
-        (RecordError::Io("denied".into()), "denied"),
-        (RecordError::Size(27), "27 bytes"),
-        (RecordError::Magic(1), "magic"),
-        (RecordError::Version(9), "version 9"),
-        (RecordError::Checksum, "checksum"),
+        (
+            RecordError::Io("denied".into()),
+            "the record could not be read: denied",
+        ),
+        (RecordError::Size(27), "the record is 27 bytes, not 28"),
+        (
+            RecordError::Magic(1),
+            "not a shape record (magic 0x00000001)",
+        ),
+        (
+            RecordError::Version(9),
+            "record version 9, this driver reads 1",
+        ),
+        (RecordError::Checksum, "the record is damaged (checksum)"),
         (
             RecordError::Shape {
                 rx: 65,
                 tx: 1,
                 block: 32,
             },
-            "65x1",
+            "the record's shape 65x1 at block 32 is not valid",
         ),
-        (RecordError::Rate(5), "5 Hz"),
+        (
+            RecordError::Rate(5),
+            "the record's rate 5 Hz is not an app rate",
+        ),
     ] {
-        assert!(e.to_string().contains(part), "{e}: {part}");
+        assert_eq!(e.to_string(), text);
     }
 }
 

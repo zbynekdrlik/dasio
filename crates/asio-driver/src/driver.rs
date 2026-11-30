@@ -26,7 +26,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use shm::{HostUse, Shape, Shared};
-use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringA;
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW,
@@ -35,7 +34,7 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 use crate::abi::*;
 use crate::com::OBJECTS;
-use crate::freerun::{FreeRun, NO_DEVICE_SHAPE};
+use crate::freerun::NO_DEVICE_SHAPE;
 use crate::guard::{guard, join_within, lock};
 use crate::ident::{driver_name, instance_of};
 use crate::liveness::Verdict;
@@ -43,6 +42,7 @@ use crate::panel;
 use crate::rate::{self, Step};
 use crate::systime;
 
+mod freeshape;
 mod worker;
 use worker::Job;
 
@@ -105,9 +105,9 @@ struct Rt {
     /// ask the rate inside their callback.
     local_rate: AtomicU32,
     /// The free-run's rate with no device and no rate set by the DAW, Hz
-    /// (the shape record's; 0: [`rate::DEFAULT_RATE`]). Set by `init`.
+    /// (the shape record's, else [`rate::DEFAULT_RATE`]). Set by `init`.
     free_rate: AtomicU32,
-    /// The free-run's block (the shape record's; 0: the fallback's), so
+    /// The free-run's block (the shape record's, else the fallback's), so
     /// `getLatencies` needs no lock. Set by `init`.
     free_block: AtomicU32,
 }
@@ -198,8 +198,8 @@ impl Driver {
                 verdict: AtomicU8::new(0),
                 restarts: AtomicU32::new(0),
                 local_rate: AtomicU32::new(0),
-                free_rate: AtomicU32::new(0),
-                free_block: AtomicU32::new(0),
+                free_rate: AtomicU32::new(rate::DEFAULT_RATE),
+                free_block: AtomicU32::new(NO_DEVICE_SHAPE.block),
             }),
         }))
         .cast()
@@ -215,10 +215,7 @@ impl Driver {
         match self.rt.shm() {
             Some(s) => s.header().rate.load(Ordering::Acquire),
             None => match self.rt.local_rate.load(Ordering::Acquire) {
-                0 => match self.rt.free_rate.load(Ordering::Acquire) {
-                    0 => rate::DEFAULT_RATE,
-                    r => r,
-                },
+                0 => self.rt.free_rate.load(Ordering::Acquire),
                 r => r,
             },
         }
@@ -278,10 +275,7 @@ impl Driver {
                 // The free-run's own block (the shape record's, else the
                 // fallback's): the DAW reads the real latencies again
                 // after the reset that brings it to the device.
-                let b = match self.rt.free_block.load(Ordering::Acquire) {
-                    0 => NO_DEVICE_SHAPE.block,
-                    b => b,
-                } as i32;
+                let b = self.rt.free_block.load(Ordering::Acquire) as i32;
                 (b, b)
             }
         }
@@ -350,14 +344,6 @@ fn write_c(dst: *mut c_char, text: &str, cap: usize) {
     }
 }
 
-/// One line to the debugger's output (`OutputDebugString`).
-fn debug_line(text: &str) {
-    let mut line: Vec<u8> = text.bytes().filter(|&b| b != 0).collect();
-    line.push(0);
-    // SAFETY: a NUL-terminated string.
-    unsafe { OutputDebugStringA(line.as_ptr()) };
-}
-
 unsafe extern "system" fn query_interface(
     this: *mut c_void,
     riid: *const Guid,
@@ -422,6 +408,13 @@ unsafe extern "system" fn init(this: *mut c_void, _sys: *mut c_void) -> ASIOBool
                 return ASIO_TRUE;
             }
         }
+        if st.created.is_some() {
+            // Buffers are out and no mapping is held (a free-run's): whatever
+            // the device is doing, the shape and buffers the DAW has open
+            // stay (dasio#269). The worker's reset request brings the DAW to
+            // the device.
+            return ASIO_TRUE;
+        }
         match Shared::open(d.instance) {
             Ok(s) => {
                 // A rate the DAW set while no device ran goes to the
@@ -437,27 +430,10 @@ unsafe extern "system" fn init(this: *mut c_void, _sys: *mut c_void) -> ASIOBool
             Err(e) => {
                 // No stale mapping under a free-running driver.
                 *lock(&d.rt.shm) = None;
-                let reason = format!("no dasio device {} running ({e})", d.instance);
-                if st.created.is_some() {
-                    // Buffers are out: the shape the DAW has open never
-                    // changes under it (dasio#269).
-                    st.error = reason;
-                } else {
-                    // The device's real shape from the service's record
-                    // while it is not up (dasio#269): read here, once, on
-                    // the DAW's init call, never on the worker or in a
-                    // callback. Without a valid record the old 8 x 8.
-                    let free = FreeRun::from_read(shm::record::read(&shm::record::default_dir(
-                        d.instance,
-                    )));
-                    d.rt.free_rate.store(free.rate, Ordering::Release);
-                    d.rt.free_block.store(free.shape.block, Ordering::Release);
-                    st.shape = Some(free.shape);
-                    // First: `getErrorMessage` shows ~124 bytes, and the OS
-                    // error in `reason` is long.
-                    st.error = format!("{}; {reason}", free.brief());
-                    debug_line(&free.line(d.instance));
-                }
+                d.take_free_shape(
+                    &mut st,
+                    format!("no dasio device {} running ({e})", d.instance),
+                );
             }
         }
         // A DAW must be able to open the driver without its device: it free-runs.
@@ -884,10 +860,7 @@ unsafe extern "system" fn control_panel(_this: *mut c_void) -> ASIOError {
         // itself decides single-instance (dstack#512), not this driver.
         let dll = own_module_path();
         let p = panel::open(dll.as_deref(), |f| f.is_file(), spawn_detached);
-        let mut line = p.describe().into_bytes();
-        line.push(0);
-        // SAFETY: a NUL-terminated string.
-        unsafe { OutputDebugStringA(line.as_ptr()) };
+        freeshape::debug_line(&p.describe());
         p.ase()
     })
 }

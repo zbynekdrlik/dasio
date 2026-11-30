@@ -189,6 +189,9 @@ pub fn line(instance: u32, dir: &Path, plan: &Plan, done: &Done) -> Option<Line>
                 s.rx, s.tx, s.block
             ))
         }
+        (Plan::NoRecord(why), Done::RemoveFailed(e)) => warns(format!(
+            "instance {instance}: no shape record for the ASIO driver ({why}), and the old one could not be removed from {folder}: {e}; a DAW that opens the driver before the device is up still sees the old shape"
+        )),
         (Plan::NoRecord(why), _) => warns(format!(
             "instance {instance}: no shape record for the ASIO driver ({why}): its fallback 8 x 8 shows before the device is up"
         )),
