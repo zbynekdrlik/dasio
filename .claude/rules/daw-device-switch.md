@@ -96,6 +96,20 @@ A switch is done only when all four steps below are checked.
   (`ableton_io.py`). A set's track inputs (`AudioInputRouting`, `AudioIn/External/M<n>|S<n>`) survive a
   disabled Input Config, so the set alone shows which channels it expects.
 
+## Renaming a dasio device in Dante (dasio#271, dcontroller#169)
+
+- The Dante name is `name` in the instance's config; the ASIO name a DAW lists is `install.ps1 -Name` (the
+  registry). They are separate. A rename changes the Dante name only: pass the SAME `-Name`. A new ASIO name is a
+  new device to Ableton, which enables only 1/2 and drops the rest of its Input/Output Config.
+- The instance exe follows the Dante name (`dasio-<name>.exe`). Update the site PC profile's `[[process]]` entry
+  for it in the same step: `install.ps1`'s CPU step (`pc-profile instance-cpus --exe <new exe>`) refuses while
+  the old exe's entry still holds the instance's CPUs.
+- The install removes the old name's dtray file (`dstack\devices\<old>.device`) and the old exe once the new
+  service runs (`renamed from ...`, `removed the instance's old binary ...`); a rollback puts the old name back.
+- Every receiver of the device's TX subscribes by device name: dcontroller re-subscribes them in the same step
+  (save the list first, read it back, check levels). The restart is a few seconds without the device's audio.
+- One device at a time, dcontroller's timing; log each on dcontroller#169.
+
 ## Restarting a DAW or toggling its audio engine
 
 - After a DAW restart or an Audio Engine toggle, check the instance log for
