@@ -368,6 +368,29 @@ foreach ($n in $instance, $second) {
 if ((Get-ServicePid) -eq $first) { throw "the first instance still runs the old binary (pid $first)" }
 Write-Output "each instance runs the new binary after its own install"
 
+# A device renamed in its config (dasio#271, dcontroller#169: venue
+# suffixes): the install runs it from its new binary and leaves nothing of
+# the old name, neither dtray's expected-device file nor the old binary.
+# The ASIO name (-Name) stays: a new one is a new device to the DAW.
+$devicesDir = Join-Path $env:ProgramData "dstack\devices"
+$oldMarker2 = Join-Path $devicesDir "dasio-ci-2.device"
+if (-not (Test-Path -LiteralPath $oldMarker2)) { throw "no expected-device file for dasio-ci-2 before the rename" }
+$renamed2 = (Get-Content $cfg2) | ForEach-Object { if ($_ -match '^name ') { 'name = "dasio-ci-2-snv"' } else { $_ } }
+Set-Content -Path $cfg2 -Value $renamed2
+$first2 = Get-ServicePid
+& (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
+$renamedExe2 = Join-Path $env:ProgramFiles "dasio\dasio-ci-2-snv.exe"
+if ((Get-Service "dasio-$second").Status -ne "Running") { throw "dasio-$second is not running after its rename" }
+if ((Get-CimInstance Win32_Service -Filter "Name='dasio-$second'").PathName -notlike "`"$renamedExe2`"*") { throw "dasio-$second does not run its renamed binary" }
+if (Test-Path -LiteralPath $own2) { throw "the rename left the old binary $own2 (dasio#271)" }
+if (Test-Path -LiteralPath $oldMarker2) { throw "the rename left dtray's old expected-device file $oldMarker2 (dasio#271)" }
+if (-not (Test-Path -LiteralPath (Join-Path $devicesDir "dasio-ci-2-snv.device"))) { throw "no expected-device file for the new name" }
+if ((Get-Content -LiteralPath (Join-Path $data "instance-$second\dtray-device") -Raw).Trim() -ne "dasio-ci-2-snv") { throw "dtray-device does not name the new device" }
+if (-not (Test-Path "HKLM:\SOFTWARE\ASIO\ci-asio-dante-2")) { throw "the rename changed the ASIO name" }
+if ((Get-ServicePid) -ne $first2) { throw "the second instance's rename restarted the first" }
+$own2 = $renamedExe2
+Write-Output "a renamed device: new binary and expected-device file, the old ones removed, ASIO name kept"
+
 # A re-install given the instance's own installed config (dasio#148,
 # iem-snv 16.11: Copy-Item refused to copy the file onto itself and the
 # install rolled back). Written in upper case: Windows paths match in any case.
