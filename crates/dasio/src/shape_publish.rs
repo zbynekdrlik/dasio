@@ -7,7 +7,9 @@
 //! The record is taken from the same device config text the device will
 //! read ([`crate::kind::kind`], [`crate::place::device_config`]), never from
 //! another source. The decisions are here, portable and tested on every
-//! OS; the service and `dasio run` call [`at_start`].
+//! OS; only the service calls [`at_start`] (`dasio run` never writes a
+//! record: a test or a probe must not leave a shape another device's DAW
+//! would then see).
 //!
 //! - DAW kind with a shape the driver can carry: the record is written.
 //! - DAW kind with one it cannot (a rate no app may open): any old record
@@ -144,7 +146,7 @@ pub fn at(instance: u32, dir: &Path, config: Result<String, String>) -> Publishe
     Published { plan }
 }
 
-/// The service's (and `dasio run`'s) call, before any wait: the record for
+/// The service's call, before any wait: the record for
 /// instance `instance` from the device config at `config`, into the
 /// instance's data folder.
 pub fn at_start(instance: u32, config: &Path) -> Published {

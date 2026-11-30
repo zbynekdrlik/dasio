@@ -10,14 +10,23 @@ use super::{Driver, State};
 use crate::freerun::FreeRun;
 
 impl Driver {
-    /// No device is there at `init`: the shape, the rate and the block the
-    /// DAW sees come from the service's record, else the old 8 x 8
-    /// ([`FreeRun::from_read`]). `why` is the reason there is no device; it
-    /// goes after the shape's note in `getErrorMessage`, which shows only
-    /// ~124 bytes and where the OS error in `why` is long. The debugger's
-    /// output gets the full line.
-    pub(super) fn take_free_shape(&self, st: &mut State, why: String) {
-        let free = FreeRun::from_read(shm::record::read(&shm::record::default_dir(self.instance)));
+    /// The shape, the rate and the block a DAW sees while no device runs:
+    /// the service's record, else the old 8 x 8 ([`FreeRun::from_read`]).
+    /// File IO: the caller holds no lock.
+    pub(super) fn read_free_shape(&self) -> FreeRun {
+        FreeRun::from_read(shm::record::read(&shm::record::default_dir(self.instance)))
+    }
+
+    /// Makes `free` the driver's shape, unless the DAW opened buffers
+    /// meanwhile (the shape a DAW has open never changes under it). `why` is
+    /// the reason there is no device; it goes after the shape's note in
+    /// `getErrorMessage`, which shows only ~124 bytes and where the OS error
+    /// in `why` is long. The debugger's output gets the full line.
+    pub(super) fn set_free_shape(&self, st: &mut State, free: FreeRun, why: String) {
+        if st.created.is_some() {
+            st.error = why;
+            return;
+        }
         self.rt.free_rate.store(free.rate, Ordering::Release);
         self.rt
             .free_block

@@ -1,8 +1,8 @@
 //! The driver's shape while no device runs (dasio#269), through its COM
 //! entry as a DAW drives it. An instance's shape record is read from its
-//! data folder under `ProgramData`: these tests point `ProgramData` at a
-//! folder of their own (once), so no record of a real instance 6 on the PC
-//! is ever read, written or removed.
+//! data folder under `ProgramData`: `common` points `ProgramData` at a
+//! folder of this process's own (once), so no record of a real instance 6 on
+//! the PC is ever read, written or removed.
 #![cfg(windows)]
 
 use core::ffi::c_void;
@@ -16,20 +16,7 @@ use shm::{Shape, Shared};
 // This binary uses only `driver` and `vt` of the shared helpers.
 #[allow(dead_code)]
 mod common;
-use common::{driver, vt};
-
-/// Points `ProgramData` at a fresh folder of this process's own, once.
-fn private_program_data() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let dir = std::env::temp_dir().join(format!("dasio-recorded-shape-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: runs once, before any test of this binary opens a driver
-        // or reads a record; nothing else here reads the environment.
-        unsafe { std::env::set_var("ProgramData", &dir) };
-    });
-}
+use common::{driver, private_program_data, vt};
 
 // Instance 6 (all 16 numbers are taken; cargo runs test binaries one after
 // another, host.rs's early-host test is the other user of 6): its tests share

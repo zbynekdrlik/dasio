@@ -3,6 +3,7 @@ paths:
   - ".cargo/mutants.toml"
   - ".github/workflows/ci.yml"
   - "crates/*/src/**/windows.rs"
+  - "crates/asio-driver/src/driver/*.rs"
 ---
 
 # The diff-scoped mutation gate (CI `mutation` job, 20 min)
@@ -12,6 +13,11 @@ paths:
   `<module>/windows.rs` and add it to `exclude_globs` in
   `.cargo/mutants.toml` (cpu_sets, dasio#120); never an inline
   `#[cfg(windows)] mod windows { .. }` in a mutated file.
+- The driver's child modules (`driver/worker.rs`, `driver/freeshape.rs`,
+  `driver/spawn.rs`) are Windows-only like `driver.rs`, so each is in
+  `exclude_globs` by file name: a new file under `driver/` needs its line too,
+  or its mutants survive unseen on the Linux runner (dasio#269). Keep the
+  decision in a portable module (`freerun.rs`) and the glue thin.
 - A `while` walk over a buffer (`at += size`) hangs under its `*=`/`-=`
   mutants and the job is cancelled at 20 min with no log. Bound the loop by
   the most iterations the input allows (`for _ in 0..len.div_ceil(8)`).

@@ -175,26 +175,12 @@ fn a_block_reaches_the_host_and_back_and_the_buffer_size_is_the_instance_s() {
 // driver's clock; once the device appears the driver asks it for one reset,
 // and the host's next driver attaches. E4: the device then sees how the
 // host drives it.
-/// Points `ProgramData` at an empty folder of this process's own, once: the
-/// driver looks for an instance's shape record there (dasio#269).
-fn no_shape_records() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let dir = std::env::temp_dir().join(format!("dasio-host-empty-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // SAFETY: runs once, before this test opens a driver; the other
-        // tests of this binary read no ProgramData.
-        unsafe { std::env::set_var("ProgramData", &dir) };
-    });
-}
-
 #[test]
 fn a_host_started_before_the_device_free_runs_then_attaches() {
-    // Instance 6 has no shape record here: ProgramData is an empty folder of
-    // its own, so a record of a real instance 6 on this PC never reaches it
-    // (the recorded-shape tests are in tests/recorded_shape.rs).
-    no_shape_records();
+    // Instance 6 has no shape record here: `common::driver` points
+    // ProgramData at an empty folder of this process's own, so a record of a
+    // real instance 6 on this PC never reaches it (the recorded-shape tests
+    // are in tests/recorded_shape.rs).
     let d = driver(6);
     // SAFETY: as a host.
     unsafe {

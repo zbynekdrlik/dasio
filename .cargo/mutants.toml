@@ -7,6 +7,8 @@ test_tool = "nextest"
 exclude_globs = [
   "crates/asio-driver/src/com.rs",
   "crates/asio-driver/src/driver.rs",
+  "crates/asio-driver/src/driver/freeshape.rs",
+  "crates/asio-driver/src/driver/spawn.rs",
   "crates/asio-driver/src/driver/worker.rs",
   "crates/shm/src/windows.rs",
   "crates/dasio/src/boot_calm/windows.rs",

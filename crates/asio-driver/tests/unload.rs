@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use dasio_driver::abi::*;
-use dasio_driver::ident::clsid;
+
+// This binary uses only `driver` and `vt` of the shared helpers.
+#[allow(dead_code)]
+mod common;
+use common::{driver, vt};
 
 static HUNG_IN: AtomicU32 = AtomicU32::new(0);
 static LET_GO: AtomicU32 = AtomicU32::new(0);
@@ -22,30 +26,6 @@ unsafe extern "C" fn hang(_half: i32, _direct: ASIOBool) {
 
 unsafe extern "C" fn message(_sel: i32, _val: i32, _m: *mut c_void, _o: *mut f64) -> i32 {
     0
-}
-
-fn driver(n: u32) -> *mut c_void {
-    let id = clsid(n).unwrap();
-    let mut factory: *mut c_void = core::ptr::null_mut();
-    // SAFETY: valid pointers.
-    let hr = unsafe { dasio_driver::DllGetClassObject(&id, &IID_ICLASSFACTORY, &mut factory) };
-    assert_eq!(hr, S_OK);
-    // SAFETY: the factory just made.
-    let fv = unsafe { &**(factory as *const *const IClassFactoryVtbl) };
-    let mut d: *mut c_void = core::ptr::null_mut();
-    // SAFETY: as a host calls it: the CLSID as the interface id.
-    assert_eq!(
-        unsafe { (fv.CreateInstance)(factory, core::ptr::null_mut(), &id, &mut d) },
-        S_OK
-    );
-    // SAFETY: the factory's last reference.
-    unsafe { (fv.Release)(factory) };
-    d
-}
-
-fn vt(d: *mut c_void) -> &'static IAsioVtbl {
-    // SAFETY: a live driver.
-    unsafe { &**(d as *const *const IAsioVtbl) }
 }
 
 // A host whose callback hangs past the stop bound, then releases the driver

@@ -152,21 +152,23 @@ mod tests {
     fn the_diagnostics_say_which_one_was_used() {
         let used = FreeRun::from_read(Ok(record(54, 32, 256, 96_000)));
         assert_eq!(used.brief(), "free-run 54x32 block 256 (record)");
-        let line = used.line(3);
-        assert!(line.starts_with("dasio 3:"), "{line}");
-        assert!(line.contains("record"), "{line}");
-        assert!(
-            line.contains("54 in, 32 out, block 256, 96000 Hz"),
-            "{line}"
+        assert_eq!(
+            used.line(3),
+            "dasio 3: no device yet, free-run at the service's record: 54 in, 32 out, block 256, 96000 Hz"
         );
 
         let missing = FreeRun::from_read(Err(RecordError::Missing));
         assert_eq!(missing.brief(), "free-run 8x8 block 32 (no record)");
-        assert!(missing.line(3).contains("fallback"));
-        assert!(missing.line(3).contains("no record"));
+        assert_eq!(
+            missing.line(3),
+            "dasio 3: no device yet, free-run at the 8 x 8 fallback, block 32 (no record)"
+        );
 
         let bad = FreeRun::from_read(Err(RecordError::Checksum));
         assert_eq!(bad.brief(), "free-run 8x8 block 32 (record refused)");
-        assert!(bad.line(3).contains("checksum"), "{}", bad.line(3));
+        assert_eq!(
+            bad.line(3),
+            "dasio 3: no device yet, free-run at the 8 x 8 fallback, block 32 (the record is damaged (checksum))"
+        );
     }
 }

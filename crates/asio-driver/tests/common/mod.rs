@@ -9,8 +9,33 @@ use dasio_driver::abi::*;
 use dasio_driver::ident::clsid;
 use shm::Shared;
 
-/// The driver for instance `n`, as COM makes it.
+/// Points `ProgramData` at a folder of this process's own, once. The driver
+/// looks for an instance's shape record in its data folder under it
+/// (dasio#269): a test never reads, writes or removes the record of a real
+/// instance on the PC it runs on.
+pub fn private_program_data() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // One folder per test binary, emptied at each run: nothing piles up.
+        let exe = std::env::current_exe().ok();
+        let name = exe
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map_or_else(|| "tests".into(), |s| s.to_string_lossy().into_owned());
+        let dir = std::env::temp_dir().join(format!("dasio-driver-tests-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: runs once, before the first driver of this process is made
+        // or a record is read or written; the process reads no other
+        // ProgramData and Windows' own environment calls are thread-safe.
+        unsafe { std::env::set_var("ProgramData", &dir) };
+    });
+}
+
+/// The driver for instance `n`, as COM makes it (with a private ProgramData,
+/// see [`private_program_data`]).
 pub fn driver(n: u32) -> *mut c_void {
+    private_program_data();
     let id = clsid(n).unwrap();
     let mut factory: *mut c_void = core::ptr::null_mut();
     // SAFETY: valid pointers.
