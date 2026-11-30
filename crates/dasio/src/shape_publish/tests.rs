@@ -36,7 +36,7 @@ fn device(rx: usize, tx: usize, block: u32, rate: u32) -> String {
     };
     format!(
         "name = \"test-daw\"\nmanufacturer = \"iemmixer\"\nmodel = \"iem-dante\"\n\
-         sample_rate = {rate}\nencoding = 24\nlatency_ns = 1000000\nblock = {block}\n\
+         sample_rate = {rate}\nencoding = 24\nlatency_ns = 1000000\nblock = {block}\nwork_margin = 256\n\
          state_file = \"/var/lib/iem-dante/state.toml\"\nrx = [{}]\ntx = [{}]\n",
         names("RX", rx),
         names("TX", tx)
