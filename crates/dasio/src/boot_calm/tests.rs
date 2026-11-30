@@ -332,15 +332,27 @@ fn the_service_waits_for_a_calm_windows_before_the_address_and_the_device() {
         assert_eq!(found.len(), 1, "{needle}: once in service/windows.rs");
         found[0]
     };
+    // The shape record first (dasio#269): before either wait, so a DAW
+    // that opens the driver during them sees the device's real shape.
+    let publish = once("crate::shape_publish::at_start(args.instance, &args.config);");
     let calm = once("crate::boot_calm::before_start(");
     let uptime = once("crate::boot_calm::windows::uptime(),");
     let test_clock = once("args.clock == ClockSource::System,");
+    let waits = once("published.waits_for_calm(),");
     let reader = once("crate::boot_calm::windows::Reader::open();");
     let stopped = once("if calm.why == crate::boot_calm::Why::Stopped {");
     let address = once("wait_for_address(held, &stop, std::thread::sleep)");
     let device = once("crate::run::run(");
     assert!(
-        calm < uptime && uptime < test_clock && test_clock < reader && reader < stopped,
+        publish < calm,
+        "the record is written before the boot wait starts"
+    );
+    assert!(
+        calm < uptime
+            && uptime < test_clock
+            && test_clock < waits
+            && waits < reader
+            && reader < stopped,
         "the wait's arguments, then its stop"
     );
     assert!(
