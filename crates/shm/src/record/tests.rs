@@ -387,3 +387,13 @@ fn removing_takes_the_record_and_a_stale_temporary_file() {
     assert!(!s.0.join(TEMP).exists());
     assert!(!remove(&s.0).unwrap());
 }
+
+#[test]
+fn a_record_that_cannot_be_removed_is_an_error_not_a_missing_one() {
+    // The record's own name is a folder: removing it fails with something
+    // other than "not found".
+    let s = Scratch::new("remove-blocked");
+    std::fs::create_dir(s.0.join(FILE)).unwrap();
+    assert!(remove(&s.0).is_err());
+    assert!(s.0.join(FILE).is_dir());
+}
