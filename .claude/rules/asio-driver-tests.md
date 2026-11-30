@@ -2,6 +2,7 @@
 paths:
   - "crates/asio-driver/tests/**"
   - "crates/asio-driver/src/panel.rs"
+  - "crates/asio-driver/src/freerun.rs"
   - "crates/dasio/tests/e2e.rs"
   - "crates/dasio/src/probe.rs"
   - "crates/dasio/src/host_stall.rs"
@@ -13,6 +14,8 @@ paths:
   - The ABI structs in `src/abi.rs` are `repr(C, packed(4))`. A reference to a field aligned above 4 is error E0793, and `assert_eq!`, `assert_ne!`, `format!` and `.iter()` all take one. `ASIOBufferInfo::buffers` (pointers) is such a field: copy it first (`let [a, b] = info.buffers;`).
   - Most ABI structs derive nothing. `[S { .. }; N]` needs `Copy`; use `core::array::from_fn`.
 - Each test owns its instance number (1 to 16; shared memory and events are named `Global\dasio-<n>-*`, so two tests on one number collide across test binaries). Taken: 3 conformance, 1, 2, 4-12 and 16 host tests, 13 and 15 the e2e test, 14 the service test. Update the list in `crates/dasio/tests/e2e.rs` when you take one.
+  - Instance 6 is shared by `host.rs`'s early-host test and the three tests of `tests/recorded_shape.rs` (dasio#269): all 16 numbers are taken. Cargo runs test binaries one after another, so two binaries may use 6; the three tests of `recorded_shape.rs` share one process and take its `SIX` mutex. A runner that ran the binaries at the same time (a Windows nextest job: today nextest runs only in the Linux mutation job, where these tests are compiled out) would need another number or a serialising group.
+  - An instance's shape record is read from `%ProgramData%\dasio\instance-<n>\shape.rec`. `tests/common`'s `driver()` points `ProgramData` at a folder of its test binary's own once (`std::sync::Once`, `std::env::set_var` in `unsafe` with its SAFETY note) before any driver call, so a real instance 6 on the PC never has its record read, written or removed. `host.rs`'s early-host test needs NO record; `recorded_shape.rs` writes and removes its own (`Record6`). `recorded_shape.rs` allows `dead_code` on `mod common;` (it uses only `driver` and `vt`).
 - `tests/common/mod.rs` is compiled into every test binary that declares `mod common;`. Each such binary must use all of its pub functions, or `dead_code` fails clippy `-D warnings`.
 - To measure the driver's worker thread (its CPU, say), record `GetCurrentThreadId()` in the test's bufferSwitch callback: it runs on the worker. `Rt::worker_tid` is private. Use `GetThreadTimes` on that tid, not `GetProcessTimes`: the other tests in the binary run in parallel and add noise to the process figure (dasio#87).
 - windows-sys gates some Threading functions on other features. For example, `CreateWaitableTimerExW` needs `Win32_Security`. Check `#[cfg(feature = ...)]` in the registry source before you push.

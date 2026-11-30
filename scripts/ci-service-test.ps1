@@ -237,6 +237,31 @@ Wait-Until { Test-Path (Join-Path $env:ProgramData "dasio\instance-$instance\das
 # The test clock never waits for a calm Windows after a boot (dasio#28): a
 # fresh runner is minutes past its boot.
 Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match 'the wait for a calm Windows is over: the device starts its media reason="?test-clock"? waited_s=0' } 20 "the test clock's start without the boot wait"
+# The shape record for the ASIO driver (dasio#269): the service writes it
+# before any wait, 28 bytes (shm::record), from the config the device reads
+# (the test device: 32 RX, 16 TX, 96 kHz). Every user may read it; only SYSTEM
+# and the administrators may change it.
+$record = Join-Path $env:ProgramData "dasio\instance-$instance\shape.rec"
+Wait-Until { Test-Path -LiteralPath $record } 20 "the shape record"
+Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match "the shape record for the ASIO driver is in place" } 20 "the shape record's log line"
+$recordBytes = [System.IO.File]::ReadAllBytes($record)
+if ($recordBytes.Length -ne 28) { throw "the shape record is $($recordBytes.Length) bytes, not 28" }
+if ([System.Text.Encoding]::ASCII.GetString($recordBytes, 0, 4) -ne "DSHP") { throw "the shape record has no DSHP magic" }
+$recordWords = 0..6 | ForEach-Object { [System.BitConverter]::ToUInt32($recordBytes, 4 * $_) }
+if ($recordWords[1] -ne 1 -or $recordWords[2] -ne 32 -or $recordWords[3] -ne 16 -or $recordWords[5] -ne 96000) {
+    throw "the shape record says version $($recordWords[1]), $($recordWords[2]) in, $($recordWords[3]) out, $($recordWords[5]) Hz; the test device has 32 in, 16 out at 96000 Hz"
+}
+if (@(16, 32, 64, 128, 256) -notcontains $recordWords[4]) { throw "the shape record's block $($recordWords[4]) is not a device block" }
+$changeRights = [System.Security.AccessControl.FileSystemRights]"WriteData, AppendData, Delete, ChangePermissions, TakeOwnership, WriteExtendedAttributes, WriteAttributes"
+$readers = @()
+foreach ($entry in (Get-Acl -LiteralPath $record).Access) {
+    $who = $entry.IdentityReference.Value
+    if ($entry.AccessControlType -ne "Allow") { continue }
+    if ($who -eq "NT AUTHORITY\SYSTEM" -or $who -eq "BUILTIN\Administrators") { continue }
+    if ($entry.FileSystemRights -band $changeRights) { throw "the shape record can be changed by $who ($($entry.FileSystemRights))" }
+    $readers += $who
+}
+if ($readers -notcontains "BUILTIN\Users") { throw "the shape record cannot be read by users (readers: $($readers -join ', ')): a DAW as another user would not see it" }
 # On its interface's address, its control ports the first free slot (its
 # config names none, dasio#89; nothing else holds slot 0 on the runner).
 Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match "the device's address ip=$([regex]::Escape($ip)) place=" } 20 "the device on its interface's address"
@@ -502,6 +527,7 @@ if (-not (Get-NetIPAddress -IPAddress $ip -ErrorAction SilentlyContinue)) { thro
 if (Test-Path "HKLM:\SOFTWARE\ASIO\ci-asio-dante") { throw "the driver's ASIO entry is still there" }
 if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dasio-tray" -ErrorAction SilentlyContinue) { throw "the tray still starts at logon with no instance left" }
 if (Test-Path $expected) { throw "uninstall left the expected-device file" }
+if (Test-Path -LiteralPath $record) { throw "uninstall left the shape record: a reused instance number would show a DAW this device's shape (dasio#269)" }
 if (Get-ItemProperty $runKey -Name "dtray" -ErrorAction SilentlyContinue) { throw "dtray still starts at logon with no instance left" }
 if (Get-ItemProperty $runAll -Name "dtray" -ErrorAction SilentlyContinue) { throw "dtray still starts at every logon with no instance left (dasio#211)" }
 # The last instance gone: no process keeper (dasio#185).

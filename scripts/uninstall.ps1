@@ -7,7 +7,9 @@
 # unregisters its driver entry, removes the extra address an older install.ps1
 # added (installs now add none). The other
 # files in C:\Program Files\dasio stay (other instances use them); its
-# data folder stays (the device's names).
+# data folder stays (the device's names), except its shape record
+# (shape.rec, dasio#269): an instance number reused later must not show a DAW
+# the shape of the device that was here before.
 param(
     [Parameter(Mandatory)][ValidateRange(1, 16)][int]$Instance,
     # Only for the extra address an older install added; an instance
@@ -60,6 +62,12 @@ if ($Ip -and (Test-Path $added) -and ((Get-Content $added) -eq $Ip)) {
         Remove-NetIPAddress -IPAddress $Ip -Confirm:$false
     }
     Remove-Item $added
+}
+# The instance's shape record for the ASIO driver (and a temporary file a
+# write left): never kept for a reused instance number.
+foreach ($recordFile in "shape.rec", "shape.rec.tmp") {
+    $record = Join-Path $env:ProgramData "dasio\instance-$Instance\$recordFile"
+    if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force }
 }
 # The instance's expected-device file (dtray would show it as not running).
 $named = Join-Path $env:ProgramData "dasio\instance-$Instance\dtray-device"

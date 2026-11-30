@@ -280,6 +280,7 @@ impl Shape {
 }
 
 mod lock;
+pub mod record;
 pub use lock::{LOCK_MARGIN, page_span, working_set};
 
 #[cfg(windows)]

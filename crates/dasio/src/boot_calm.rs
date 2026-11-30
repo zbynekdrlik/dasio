@@ -3,8 +3,10 @@
 //! reboote v klude"). An SCM start within [`BOOT_WINDOW`] of the boot waits
 //! before the device starts its media, until the PC has been quiet for
 //! [`CALM_FOR_S`] seconds in a row (CPU busy and the disk queue low), at
-//! most [`CAP_S`] seconds. A restart outside the window, `dasio run` and
-//! the test clock never wait. The decisions are here, portable and tested
+//! most [`CAP_S`] seconds. A restart outside the window, `dasio run`, the
+//! test clock and the DAW kind never wait (dasio#269: a DAW holds the
+//! device's shape from the shape record, so the device need not start late;
+//! only the bridge kind waits). The decisions are here, portable and tested
 //! on every OS; [`windows`] reads the uptime, the CPU times and the disk
 //! queue.
 
@@ -140,6 +142,10 @@ pub enum Why {
     NotABoot,
     /// The test clock (CI): never waits.
     TestClock,
+    /// A DAW instance (dasio#269): never waits. A DAW that opens the
+    /// driver meanwhile sees the device's real shape from the shape
+    /// record, and its device must not start late.
+    DawKind,
     /// A stop was asked during the wait: no start.
     Stopped,
 }
@@ -152,6 +158,7 @@ impl Why {
             Why::Cap => "cap",
             Why::NotABoot => "not-a-boot",
             Why::TestClock => "test-clock",
+            Why::DawKind => "daw-kind",
             Why::Stopped => "stopped",
         }
     }
@@ -164,13 +171,16 @@ pub struct Outcome {
     pub waited_s: u32,
 }
 
-/// Whether a start `uptime` after the boot, on the test clock or not,
-/// starts at once (and why), or waits (`None`).
-pub fn at_once(uptime: Duration, test_clock: bool) -> Option<Why> {
+/// Whether a start `uptime` after the boot, on the test clock or not, of an
+/// instance whose kind waits (`kind_waits`: the bridge) or not (a DAW
+/// instance), starts at once (and why), or waits (`None`).
+pub fn at_once(uptime: Duration, test_clock: bool, kind_waits: bool) -> Option<Why> {
     if test_clock {
         Some(Why::TestClock)
     } else if !is_boot(uptime) {
         Some(Why::NotABoot)
+    } else if !kind_waits {
+        Some(Why::DawKind)
     } else {
         None
     }
@@ -223,15 +233,17 @@ pub fn wait(
 
 /// Before the device starts (the service only): a start `uptime` after the
 /// boot waits for a calm Windows with the reader `open` makes (only then),
-/// unless on the test clock. Logs the wait's start and its end.
+/// unless on the test clock or of a kind that does not wait (`kind_waits`
+/// false: the DAW kind). Logs the wait's start and its end.
 pub fn before_start<R: FnMut() -> Sample>(
     uptime: Duration,
     test_clock: bool,
+    kind_waits: bool,
     open: impl FnOnce() -> R,
     stop: &AtomicBool,
     pause: impl FnMut(Duration),
 ) -> Outcome {
-    let outcome = match at_once(uptime, test_clock) {
+    let outcome = match at_once(uptime, test_clock, kind_waits) {
         Some(why) => Outcome { why, waited_s: 0 },
         None => {
             info!(
@@ -274,6 +286,10 @@ pub fn end_line(why: Why) -> (bool, &'static str) {
         Why::Cap => (
             true,
             "Windows did not calm within the cap: the device starts its media anyway",
+        ),
+        Why::DawKind => (
+            false,
+            "a DAW instance does not wait for a calm Windows: the device starts its media",
         ),
         Why::Calm | Why::NotABoot | Why::TestClock => (
             false,

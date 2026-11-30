@@ -115,5 +115,27 @@ class RollbackNamesMixedState(unittest.TestCase):
         self.assertRegex(INSTALL, r'throw "install failed: \$failure; instance \$Instance rolled back and running as before\$mixed"')
 
 
+UNINSTALL = (Path(__file__).parent / "uninstall.ps1").read_text(encoding="utf-8")
+
+
+class DriverFixDelivery(unittest.TestCase):
+    """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
+
+    def test_a_kept_driver_says_the_old_dll_stays_loaded_and_the_fix_waits(self):
+        warn = re.search(r'Write-Warning "kept the OLD installed driver [^"]*"', INSTALL)
+        self.assertIsNotNone(warn)
+        self.assertIn("the OLD dasio_driver.dll stays loaded", warn.group(0))
+        self.assertIn("only after an install run with every DAW closed", warn.group(0))
+        # ... and the install's last line says it again, after the service started.
+        end = INSTALL[INSTALL.index('installed and started ($instExeName)"') :]
+        self.assertRegex(end, r"if \(\$dllHeld\) \{\s*\n\s*Write-Output \"the driver is NOT updated: the OLD dasio_driver\.dll stays loaded")
+
+    def test_an_uninstall_removes_the_shape_record_of_the_instance_number(self):
+        # A reused instance number must not show a DAW the last device's shape.
+        self.assertIn('foreach ($recordFile in "shape.rec", "shape.rec.tmp")', UNINSTALL)
+        self.assertIn('Join-Path $env:ProgramData "dasio\\instance-$Instance\\$recordFile"', UNINSTALL)
+        self.assertIn("Remove-Item -LiteralPath $record -Force", UNINSTALL)
+
+
 if __name__ == "__main__":
     unittest.main()

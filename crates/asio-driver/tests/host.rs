@@ -177,6 +177,10 @@ fn a_block_reaches_the_host_and_back_and_the_buffer_size_is_the_instance_s() {
 // host drives it.
 #[test]
 fn a_host_started_before_the_device_free_runs_then_attaches() {
+    // Instance 6 has no shape record here: `common::driver` points
+    // ProgramData at an empty folder of this process's own, so a record of a
+    // real instance 6 on this PC never reaches it (the recorded-shape tests
+    // are in tests/recorded_shape.rs).
     let d = driver(6);
     // SAFETY: as a host.
     unsafe {
