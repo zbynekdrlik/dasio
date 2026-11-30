@@ -57,6 +57,36 @@ A switch is done only when all four steps below are checked.
 - A restart with the same shape (W, TX latency, margins) is fine with the
   DAW open.
 
+## What a DAW sees before its device is up (dasio#269)
+
+- Until 0.1.194's driver DLL is loaded, a DAW that opens a dasio driver
+  while its device is not running (a PC boot, the address wait, a stopped
+  or crashed service) is shown a made-up 8 in / 8 out. Ableton then drops
+  every channel it had enabled above 8 and does NOT turn them back on when
+  the real count returns (mbc, 30.11.2026: the 44 inputs and Solo L/R
+  outputs 31/32 were lost). The Input/Output Config in `Preferences.cfg`
+  is rewritten from what the DAW saw.
+- From 0.1.194 (driver DLL AND service), the service writes the instance's
+  shape before any wait and the driver shows that shape with no device
+  (`startup-counts.md`, "What a DAW sees before its device is up"). The DAW
+  still gets one reset request when the device comes up; its channel
+  count is the same, so it keeps its config.
+- Safe start order for a PC that still has an OLDER driver DLL loaded or
+  installed (`install.ps1 -KeepHeldDriver` kept the old file): start the PC,
+  wait until dtray shows the instance running, only then start the DAW, and
+  check the driver shows its real channel count before changing any
+  input. Never save the set or change Input Config if the DAW opened 8 x 8;
+  keep a copy of `Preferences.cfg` first.
+- A PC with the NEW service and an OLD driver DLL gets no protection: the
+  record is only read by a 0.1.194+ driver. The shm protocol is unchanged
+  (VERSION 6), so the new service and an old held DLL still attach to each
+  other; `install.ps1` now says "the OLD dasio_driver.dll stays loaded" when
+  it keeps one. Read the loaded DLL's hash in the DAW process before
+  trusting a boot.
+- To see which a driver used: its `getErrorMessage` (dtray's Hardware
+  Setup, a host's log) starts with `free-run 54x32 block 256 (record)` or
+  `free-run 8x8 block 32 (no record|record refused)`.
+
 ## Restarting a DAW or toggling its audio engine
 
 - After a DAW restart or an Audio Engine toggle, check the instance log for

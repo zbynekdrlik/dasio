@@ -2,6 +2,7 @@
 paths:
   - "crates/asio-driver/tests/**"
   - "crates/asio-driver/src/panel.rs"
+  - "crates/asio-driver/src/freerun.rs"
   - "crates/dasio/tests/e2e.rs"
   - "crates/dasio/src/probe.rs"
   - "crates/dasio/src/host_stall.rs"
@@ -13,6 +14,8 @@ paths:
   - The ABI structs in `src/abi.rs` are `repr(C, packed(4))`. A reference to a field aligned above 4 is error E0793, and `assert_eq!`, `assert_ne!`, `format!` and `.iter()` all take one. `ASIOBufferInfo::buffers` (pointers) is such a field: copy it first (`let [a, b] = info.buffers;`).
   - Most ABI structs derive nothing. `[S { .. }; N]` needs `Copy`; use `core::array::from_fn`.
 - Each test owns its instance number (1 to 16; shared memory and events are named `Global\dasio-<n>-*`, so two tests on one number collide across test binaries). Taken: 3 conformance, 1, 2, 4-12 and 16 host tests, 13 and 15 the e2e test, 14 the service test. Update the list in `crates/dasio/tests/e2e.rs` when you take one.
+  - Instance 6 is shared by four host tests (dasio#269: the early host, the recorded shape, a damaged record, a record that changes). All 16 numbers are taken, so they take the `SIX` mutex in `host.rs`; keep any new instance-6 test under it. Under `cargo test` one binary's tests share a process, so the lock is enough; a runner that put each test in its own process would need another number.
+  - The recorded-shape tests write instance 6's real `shape.rec` (`shm::record::default_dir(6)`, under `%ProgramData%\dasio\instance-6`) and remove it on drop (`Record6`): the runner is an administrator, a developer's PC never runs these (no local cargo). The early-host test needs that file ABSENT.
 - `tests/common/mod.rs` is compiled into every test binary that declares `mod common;`. Each such binary must use all of its pub functions, or `dead_code` fails clippy `-D warnings`.
 - To measure the driver's worker thread (its CPU, say), record `GetCurrentThreadId()` in the test's bufferSwitch callback: it runs on the worker. `Rt::worker_tid` is private. Use `GetThreadTimes` on that tid, not `GetProcessTimes`: the other tests in the binary run in parallel and add noise to the process figure (dasio#87).
 - windows-sys gates some Threading functions on other features. For example, `CreateWaitableTimerExW` needs `Win32_Security`. Check `#[cfg(feature = ...)]` in the registry source before you push.

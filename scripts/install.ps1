@@ -32,7 +32,10 @@
 #   instances keep running their own binaries,
 # - refuses, before anything changes, a new dasio_driver.dll while a DAW
 #   holds the installed one (a DAW keeps the driver loaded until it quits),
-#   unless -KeepHeldDriver leaves that one in place,
+#   unless -KeepHeldDriver leaves that one in place: the OLD driver DLL then
+#   stays loaded (a DAW restart alone loads it again), so a driver fix, such
+#   as the device's real channel count while it is not up (dasio#269), takes
+#   effect only after an install with every DAW closed; the install says so,
 # - adds no address: -Ip is one the PC already has, or -Iface names the
 #   interface (its alias, as Get-NetIPAddress lists it) whose one IPv4
 #   address the device takes at each start (exactly one of the two).
@@ -75,7 +78,8 @@ param(
     [switch]$TestClock,
     # Leave an installed driver a DAW holds as it is (the new one comes with
     # the next install after the DAWs quit); without it such an install is
-    # refused.
+    # refused. The OLD dasio_driver.dll stays loaded: the service and dasio.exe
+    # are new, the driver fixes (dasio#269) are not, until that later install.
     [switch]$KeepHeldDriver,
     # Block periods the DAW gets beyond the first (0 or 1): a heavy set's
     # late blocks still play, its outputs that many blocks later.
@@ -595,7 +599,7 @@ $changed = @("dasio.exe", "dasio_driver.dll") | Where-Object {
 }
 if ($dllHeld) {
     $changed = @($changed | Where-Object { $_ -ne "dasio_driver.dll" })
-    Write-Warning "kept the installed driver: a DAW holds it"
+    Write-Warning "kept the OLD installed driver ${dll}: a DAW holds it, so the OLD dasio_driver.dll stays loaded (a DAW restart alone loads it again) and a driver fix, such as dasio#269's real channel count while the device is not up, takes effect only after an install run with every DAW closed"
 }
 $paused = @()
 if ($changed -contains "dasio.exe") {
@@ -872,3 +876,6 @@ Start-Service -Name $service
 Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue
 
 Write-Output "dasio instance $Instance installed and started ($instExeName)"
+if ($dllHeld) {
+    Write-Output "the driver is NOT updated: the OLD dasio_driver.dll stays loaded in the DAW that holds it; install again with the DAWs closed for the new one (dasio#269)"
+}

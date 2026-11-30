@@ -16,6 +16,7 @@
 //! device is there.
 
 pub mod abi;
+pub mod freerun;
 pub mod guard;
 pub mod ident;
 pub mod liveness;

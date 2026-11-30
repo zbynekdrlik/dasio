@@ -263,6 +263,23 @@ fn the_folder_is_the_instance_s_data_folder() {
         ["PD", "dasio", "instance-3"]
     );
     assert!(default_dir(7).ends_with(Path::new("dasio").join("instance-7")));
+    assert_eq!(default_dir(7), instance_dir(&program_data(), 7));
+}
+
+#[test]
+fn programdata_is_the_variable_or_the_usual_place() {
+    let usual = PathBuf::from(r"C:\ProgramData");
+    assert_eq!(program_data_from(None), usual);
+    assert_eq!(program_data_from(Some("".into())), usual);
+    assert_eq!(
+        program_data_from(Some(r"D:\Data".into())),
+        PathBuf::from(r"D:\Data")
+    );
+    assert_eq!(
+        program_data(),
+        program_data_from(std::env::var_os("ProgramData"))
+    );
+    assert_ne!(program_data(), PathBuf::new());
 }
 
 #[test]

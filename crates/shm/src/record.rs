@@ -186,8 +186,12 @@ pub fn instance_dir(program_data: &Path, instance: u32) -> PathBuf {
 /// The PC's ProgramData folder (the `ProgramData` variable, else
 /// `C:\ProgramData`).
 pub fn program_data() -> PathBuf {
-    std::env::var_os("ProgramData")
-        .filter(|v| !v.is_empty())
+    program_data_from(std::env::var_os("ProgramData"))
+}
+
+/// [`program_data`] for the value the variable has (`None`: unset).
+fn program_data_from(var: Option<std::ffi::OsString>) -> PathBuf {
+    var.filter(|v| !v.is_empty())
         .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
 }
 

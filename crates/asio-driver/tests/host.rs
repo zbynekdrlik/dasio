@@ -513,6 +513,113 @@ fn a_host_that_opens_before_the_device_sees_the_recorded_shape_throughout() {
     }
 }
 
+/// One buffer on each side, as a host opens a driver with one channel each
+/// way (the first channel).
+fn open_one_each(d: *mut c_void, block: i32) -> ASIOError {
+    let mut infos = [
+        ASIOBufferInfo {
+            isInput: 1,
+            channelNum: 0,
+            buffers: [core::ptr::null_mut(); 2],
+        },
+        ASIOBufferInfo {
+            isInput: 0,
+            channelNum: 0,
+            buffers: [core::ptr::null_mut(); 2],
+        },
+    ];
+    let cb = ASIOCallbacks {
+        bufferSwitch: Some(ignore),
+        sampleRateDidChange: None,
+        asioMessage: None,
+        bufferSwitchTimeInfo: None,
+    };
+    // SAFETY: as a host.
+    unsafe { (vt(d).createBuffers)(d, infos.as_mut_ptr(), 2, block, &cb) }
+}
+
+/// dasio#269: no valid record means the old fallback, and the driver says
+/// so; a missing record says that.
+#[test]
+fn a_damaged_or_missing_record_leaves_the_fallback_and_the_driver_says_so() {
+    let _six = SIX.lock().unwrap_or_else(|p| p.into_inner());
+    let dir = shm::record::default_dir(6);
+    let _clean = Record6;
+    let _ = shm::record::remove(&dir);
+
+    let d = driver(6);
+    // SAFETY: as a host.
+    unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };
+    assert_eq!(read_shape(d), ((8, 8), 32), "no record");
+    let text = error_text(d);
+    assert!(
+        text.starts_with("free-run 8x8 block 32 (no record);"),
+        "{text}"
+    );
+    // SAFETY: as a host ends.
+    unsafe { (vt(d).Release)(d) };
+
+    // A record cut short, one with a changed byte, and one of another size.
+    let good = shm::record::ShapeRecord::new(Shape::new(54, 32, 256).unwrap(), 96_000)
+        .unwrap()
+        .encode();
+    let mut flipped = good;
+    flipped[9] ^= 0x01;
+    std::fs::create_dir_all(&dir).unwrap();
+    for bad in [good[..20].to_vec(), flipped.to_vec(), vec![0u8; 4096]] {
+        std::fs::write(dir.join(shm::record::FILE), &bad).unwrap();
+        let d = driver(6);
+        // SAFETY: as a host.
+        unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };
+        assert_eq!(read_shape(d), ((8, 8), 32), "a damaged record");
+        let text = error_text(d);
+        assert!(
+            text.starts_with("free-run 8x8 block 32 (record refused);"),
+            "{text}"
+        );
+        // SAFETY: as a host ends.
+        unsafe { (vt(d).Release)(d) };
+    }
+}
+
+/// dasio#269: the shape a DAW has open never changes under it. A record
+/// that changes meanwhile (the service restarted with another config)
+/// reaches the driver only at an init with no buffers out.
+#[test]
+fn a_record_that_changes_while_a_host_holds_buffers_changes_nothing_under_it() {
+    let _six = SIX.lock().unwrap_or_else(|p| p.into_inner());
+    let _record = Record6::write(Shape::new(54, 32, 256).unwrap());
+
+    let d = driver(6);
+    // SAFETY: as a host.
+    unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };
+    assert_eq!(read_shape(d), ((54, 32), 256));
+    assert_eq!(open_one_each(d, 256), ASE_OK);
+
+    // The service now has another shape.
+    let other = shm::record::ShapeRecord::new(Shape::new(2, 2, 64).unwrap(), 96_000).unwrap();
+    shm::record::write(&shm::record::default_dir(6), &other).unwrap();
+    // A host that inits again with its buffers out keeps its shape.
+    // SAFETY: as a host.
+    unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };
+    assert_eq!(read_shape(d), ((54, 32), 256), "buffers are out");
+    assert_eq!(open_one_each(d, 64), ASE_INVALID_MODE, "the open block");
+
+    // Without buffers the new shape is read (as at a DAW's next open).
+    // SAFETY: as a host.
+    unsafe {
+        assert_eq!((vt(d).disposeBuffers)(d), ASE_OK);
+        assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE);
+    }
+    assert_eq!(read_shape(d), ((2, 2), 64));
+    assert_eq!(open_one_each(d, 64), ASE_OK);
+    // SAFETY: as a host ends.
+    unsafe {
+        (vt(d).disposeBuffers)(d);
+        (vt(d).Release)(d);
+    }
+}
+
 // The early host's reset requests (instance 6).
 static EARLY_RESETS: AtomicU32 = AtomicU32::new(0);
 

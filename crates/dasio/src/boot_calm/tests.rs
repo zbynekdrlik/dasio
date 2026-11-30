@@ -31,10 +31,24 @@ fn a_start_within_ten_minutes_of_the_boot_is_a_boot_start() {
 fn only_a_boot_start_off_the_test_clock_waits() {
     let boot = Duration::from_secs(40);
     let later = Duration::from_secs(3600);
-    assert_eq!(at_once(boot, false), None);
-    assert_eq!(at_once(later, false), Some(Why::NotABoot));
-    assert_eq!(at_once(boot, true), Some(Why::TestClock));
-    assert_eq!(at_once(later, true), Some(Why::TestClock));
+    // The kind that waits (the bridge).
+    assert_eq!(at_once(boot, false, true), None);
+    assert_eq!(at_once(later, false, true), Some(Why::NotABoot));
+    assert_eq!(at_once(boot, true, true), Some(Why::TestClock));
+    assert_eq!(at_once(later, true, true), Some(Why::TestClock));
+}
+
+#[test]
+fn a_daw_instance_never_waits_for_a_calm_windows() {
+    // dasio#269: a DAW that opens the driver in the wait sees the shape
+    // record, and the device must not start minutes late.
+    let boot = Duration::from_secs(40);
+    let later = Duration::from_secs(3600);
+    assert_eq!(at_once(boot, false, false), Some(Why::DawKind));
+    // Outside the boot window the reason stays the boot window's.
+    assert_eq!(at_once(later, false, false), Some(Why::NotABoot));
+    // The test clock's reason stays the CI's check line.
+    assert_eq!(at_once(boot, true, false), Some(Why::TestClock));
 }
 
 #[test]
@@ -253,13 +267,15 @@ fn a_stop_ends_the_wait_without_a_start() {
 #[test]
 fn a_start_that_does_not_wait_never_opens_the_reader() {
     let stop = AtomicBool::new(false);
-    for (uptime, test_clock, why) in [
-        (Duration::from_secs(3600), false, Why::NotABoot),
-        (Duration::from_secs(30), true, Why::TestClock),
+    for (uptime, test_clock, kind_waits, why) in [
+        (Duration::from_secs(3600), false, true, Why::NotABoot),
+        (Duration::from_secs(30), true, true, Why::TestClock),
+        (Duration::from_secs(30), false, false, Why::DawKind),
     ] {
         let out = before_start(
             uptime,
             test_clock,
+            kind_waits,
             || -> fn() -> Sample { panic!("opened the reader for {why:?}") },
             &stop,
             |_| panic!("paused for {why:?}"),
@@ -275,6 +291,7 @@ fn a_boot_start_waits_with_the_reader_it_opens() {
     let out = before_start(
         Duration::from_secs(50),
         false,
+        true,
         || {
             opened += 1;
             || QUIET
@@ -298,6 +315,7 @@ fn the_reasons_and_end_lines_name_each_outcome() {
     assert_eq!(Why::Cap.name(), "cap");
     assert_eq!(Why::NotABoot.name(), "not-a-boot");
     assert_eq!(Why::TestClock.name(), "test-clock");
+    assert_eq!(Why::DawKind.name(), "daw-kind");
     assert_eq!(Why::Stopped.name(), "stopped");
     let starts = (
         false,
@@ -306,6 +324,13 @@ fn the_reasons_and_end_lines_name_each_outcome() {
     for why in [Why::Calm, Why::NotABoot, Why::TestClock] {
         assert_eq!(end_line(why), starts, "{why:?}");
     }
+    assert_eq!(
+        end_line(Why::DawKind),
+        (
+            false,
+            "a DAW instance does not wait for a calm Windows: the device starts its media"
+        )
+    );
     assert_eq!(
         end_line(Why::Cap),
         (

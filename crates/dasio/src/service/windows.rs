@@ -117,14 +117,20 @@ fn service_main(_args: Vec<OsString>) {
         error!(%e, "Running not reported");
     }
     info!(instance = args.instance, "service running");
-    // Within ten minutes of a boot the media starts only once Windows is
-    // calm (dasio#28, owner 23.11.2026), at most five minutes later; a
-    // restart outside that window and the test clock (CI) start at once.
-    // Before the address wait, so the address is looked up right before
-    // the start.
+    // The shape record first (dasio#269), before either wait: a DAW that
+    // opens the ASIO driver while the device waits sees the device's real
+    // channel count, not the fallback 8 x 8. A failed write is logged and
+    // never stops the start.
+    let published = crate::shape_publish::at_start(args.instance, &args.config);
+    // Within ten minutes of a boot a bridge's media starts only once
+    // Windows is calm (dasio#28, owner 23.11.2026), at most five minutes
+    // later; a DAW instance, a restart outside that window and the test
+    // clock (CI) start at once (dasio#269). Before the address wait, so the
+    // address is looked up right before the start.
     let calm = crate::boot_calm::before_start(
         crate::boot_calm::windows::uptime(),
         args.clock == ClockSource::System,
+        published.waits_for_calm(),
         || {
             let mut reader = crate::boot_calm::windows::Reader::open();
             move || reader.read()

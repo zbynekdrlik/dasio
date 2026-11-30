@@ -39,6 +39,7 @@ pub mod run;
 pub mod run_bridge;
 pub mod rx_arrival;
 pub mod service;
+pub mod shape_publish;
 pub mod startup;
 pub mod to_asio_pull;
 pub mod turnaround;
