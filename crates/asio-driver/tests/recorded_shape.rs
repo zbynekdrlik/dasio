@@ -277,6 +277,8 @@ fn a_damaged_or_missing_record_leaves_the_fallback_and_the_driver_says_so() {
     // SAFETY: as a host.
     unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };
     assert_eq!(read_shape(d), ((8, 8), 32), "no record");
+    // The text's head is `FreeRun::brief()` (asserted whole in freerun.rs);
+    // its tail is the OS's own error for the missing mapping.
     let text = error_text(d);
     assert!(
         text.starts_with("free-run 8x8 block 32 (no record);"),

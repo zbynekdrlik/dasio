@@ -16,6 +16,8 @@
 //!   and the administrators to change and to every user to read: a DAW as
 //!   another, non-elevated user reads it, nobody but an administrator
 //!   changes it. It carries no site data: counts, a block and a rate.
+//! - A record lost to a power cut right after the rename (the folder is not
+//!   flushed) is a missing record: the driver falls back to its old 8 x 8.
 //! - 28 bytes, little-endian `u32`s: [`MAGIC`], [`VERSION`], rx, tx,
 //!   block, rate, then an FNV-1a checksum of the first 24 bytes. Anything
 //!   else (a missing, short, long, damaged, out-of-range or other-version
@@ -108,7 +110,8 @@ fn checksum(bytes: &[u8]) -> u32 {
 }
 
 /// Whether `shape` is one a record may carry: the device's own rules
-/// ([`Shape::new`]) and at least one channel.
+/// ([`Shape::new`], re-checked because a [`Shape`]'s fields are public) and
+/// at least one channel.
 fn valid(shape: Shape) -> bool {
     Shape::new(shape.rx, shape.tx, shape.block) == Some(shape) && shape.rx + shape.tx > 0
 }

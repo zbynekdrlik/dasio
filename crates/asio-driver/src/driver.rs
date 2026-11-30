@@ -429,7 +429,11 @@ unsafe extern "system" fn init(this: *mut c_void, _sys: *mut c_void) -> ASIOBool
                 // No stale mapping under a free-running driver.
                 *lock(&d.rt.shm) = None;
                 // The record is read with no lock held: a slow disk or a
-                // scanner must never stall another call of the DAW.
+                // scanner must never stall another call of the DAW. A host
+                // calls `init` once, from one thread, before anything else
+                // (the ASIO contract), so no call sees the shape between
+                // the two locks; `set_free_shape` still refuses to change
+                // a shape once buffers are open.
                 drop(st);
                 let free = d.read_free_shape();
                 let mut st = lock(&d.state);
