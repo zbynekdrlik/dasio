@@ -139,7 +139,7 @@ class DriverFixDelivery(unittest.TestCase):
     def test_a_renamed_device_leaves_nothing_of_its_old_name(self):
         # dasio#271: the old name's dtray file and binary go only after the new service runs, never before (the
         # rollback needs them), and a binary another service still runs, or the shared dasio.exe, is never removed.
-        self.assertIn('$beforeDevice = (Get-Content -LiteralPath $namedFile -Raw).Trim()', CODE)
+        self.assertIn('if ($namedText) { $beforeDevice = $namedText.Trim() }', CODE)
         start = CODE.index('installed and started ($instExeName)"')
         tail = CODE[CODE.index("Remove-Item -Recurse -Force $rollback") : start]
         self.assertIn('Remove-Item -LiteralPath $oldMarker -Force', tail)

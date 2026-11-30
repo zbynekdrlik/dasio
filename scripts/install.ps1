@@ -586,7 +586,10 @@ if ($before) {
 # the old name back.
 $namedFile = Join-Path $data "dtray-device"
 $beforeDevice = $null
-if (Test-Path -LiteralPath $namedFile) { $beforeDevice = (Get-Content -LiteralPath $namedFile -Raw).Trim() }
+if (Test-Path -LiteralPath $namedFile) {
+    $namedText = Get-Content -LiteralPath $namedFile -Raw
+    if ($namedText) { $beforeDevice = $namedText.Trim() }
+}
 $renamed = $beforeDevice -and $deviceName -and ($beforeDevice -ne $deviceName)
 # Puts back `$Saved` over `$Path` when they differ.
 function Restore-File([string]$Saved, [string]$Path) {
@@ -866,8 +869,10 @@ Start-Service -Name $service
             if (Test-Path -LiteralPath $newMarker) { Remove-Item -LiteralPath $newMarker -Force }
             New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
             Set-Content -LiteralPath $namedFile $beforeDevice
+            # The new name's binary: no service runs it after the rollback.
+            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) { Remove-Item -LiteralPath $instExe -Force -ErrorAction SilentlyContinue }
         }
-        $now =Get-CimInstance Win32_Service -Filter "Name='$service'"
+        $now = Get-CimInstance Win32_Service -Filter "Name='$service'"
         if ($now.PathName -ne $before.PathName) {
             $r = $now | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $before.PathName }
             if ($r.ReturnValue -ne 0) { throw "changing $service back failed ($($r.ReturnValue))" }
@@ -896,8 +901,12 @@ Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue
 if ($renamed) {
     $oldMarker = Join-Path $devices "$beforeDevice.device"
     if (Test-Path -LiteralPath $oldMarker) {
-        Remove-Item -LiteralPath $oldMarker -Force
-        Write-Output "renamed from $beforeDevice to ${deviceName}: removed dtray's expected-device file $oldMarker"
+        try {
+            Remove-Item -LiteralPath $oldMarker -Force
+            Write-Output "renamed from $beforeDevice to ${deviceName}: removed dtray's expected-device file $oldMarker"
+        } catch {
+            Write-Warning "dtray's old expected-device file $oldMarker could not be removed: $($_.Exception.Message)"
+        }
     }
 }
 if ($beforeExe -and ($beforeExe -ne $instExe) -and (Test-Path -LiteralPath $beforeExe)) {
