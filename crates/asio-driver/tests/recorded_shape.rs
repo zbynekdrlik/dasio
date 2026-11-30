@@ -295,7 +295,7 @@ fn a_damaged_or_missing_record_leaves_the_fallback_and_the_driver_says_so() {
     flipped[9] ^= 0x01;
     std::fs::create_dir_all(&dir).unwrap();
     for bad in [good[..20].to_vec(), flipped.to_vec(), vec![0u8; 4096]] {
-        std::fs::write(dir.join(shm::record::FILE), &bad).unwrap();
+        std::fs::write(dir.join(shm::record::FILE), bad).unwrap();
         let d = driver(6);
         // SAFETY: as a host.
         unsafe { assert_eq!((vt(d).init)(d, core::ptr::null_mut()), ASIO_TRUE) };

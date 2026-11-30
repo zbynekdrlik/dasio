@@ -59,7 +59,7 @@ impl FreeRun {
     }
 
     /// Whether the shape is the service's record's.
-    pub fn from_record(&self) -> bool {
+    pub fn uses_record(&self) -> bool {
         self.source == Source::Record
     }
 
@@ -106,7 +106,7 @@ mod tests {
         let f = FreeRun::from_read(Ok(record(54, 32, 256, 96_000)));
         assert_eq!(f.shape, Shape::new(54, 32, 256).unwrap());
         assert_eq!(f.rate, 96_000);
-        assert!(f.from_record());
+        assert!(f.uses_record());
         assert_eq!(f.source, Source::Record);
     }
 
@@ -135,7 +135,7 @@ mod tests {
             let f = FreeRun::from_read(Err(e.clone()));
             assert_eq!(f.shape, NO_DEVICE_SHAPE, "{e}");
             assert_eq!(f.rate, DEFAULT_RATE, "{e}");
-            assert!(!f.from_record(), "{e}");
+            assert!(!f.uses_record(), "{e}");
             assert_eq!(f.source, Source::Fallback(e));
         }
         assert_eq!(
