@@ -863,15 +863,6 @@ Start-Service -Name $service
     try {
         if ($beforeExe) { Restore-File (Join-Path $rollback "instance.exe") $beforeExe }
         Restore-File (Join-Path $rollback "device.toml") $cfg
-        if ($renamed) {
-            $dtrayDir = Join-Path $env:ProgramData "dstack\devices"
-            $newMarker = Join-Path $dtrayDir "$deviceName.device"
-            if (Test-Path -LiteralPath $newMarker) { Remove-Item -LiteralPath $newMarker -Force }
-            New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
-            Set-Content -LiteralPath $namedFile $beforeDevice
-            # The new name's binary: no service runs it after the rollback.
-            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) { Remove-Item -LiteralPath $instExe -Force -ErrorAction SilentlyContinue }
-        }
         $now = Get-CimInstance Win32_Service -Filter "Name='$service'"
         if ($now.PathName -ne $before.PathName) {
             $r = $now | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $before.PathName }
@@ -881,6 +872,20 @@ Start-Service -Name $service
         (Get-Service -Name $service).WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
     } catch {
         throw "install failed: $failure; rolling instance $Instance back failed too: $($_.Exception.Message)"
+    }
+    # The old name's dtray files back (dasio#271), after the service runs again: a failure here only warns.
+    if ($renamed) {
+        try {
+            $dtrayDir = Join-Path $env:ProgramData "dstack\devices"
+            $newMarker = Join-Path $dtrayDir "$deviceName.device"
+            if (Test-Path -LiteralPath $newMarker) { Remove-Item -LiteralPath $newMarker -Force }
+            New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
+            Set-Content -LiteralPath $namedFile $beforeDevice
+            # The new name's binary: no service runs it after the rollback.
+            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) { Remove-Item -LiteralPath $instExe -Force }
+        } catch {
+            Write-Warning "the rollback could not put back the old name's dtray files: $($_.Exception.Message)"
+        }
     }
     # The shared files (dasio.exe, the driver) are not rolled back: the paused instances started again on the new
     # shared dasio.exe. Name them, so a mixed state is never a guess.

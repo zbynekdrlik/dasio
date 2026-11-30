@@ -150,6 +150,8 @@ class DriverFixDelivery(unittest.TestCase):
         # The rollback puts the old name's dtray files back.
         catch = CODE[CODE.index("} catch {\n    $failure = $_.Exception.Message") : CODE.index("Remove-Item -Recurse -Force $rollback")]
         self.assertIn('Set-Content -LiteralPath $namedFile $beforeDevice', catch)
+        # ... only after the service runs again, so a failure there never blocks the service's restore.
+        self.assertGreater(catch.index('Set-Content -LiteralPath $namedFile $beforeDevice'), catch.index('Start-Service -Name $service'))
         # The CI test renames a running device.
         self.assertIn('name = "dasio-ci-2-snv"', CI_TEST)
 
