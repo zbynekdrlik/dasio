@@ -333,7 +333,10 @@ try {
         & (Join-Path $Bundle "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock | Out-Null
     }
 } finally {
-    Stop-Job $churn
+    # A job whose pipeline ended in that moment throws ObjectDisposed from
+    # Stop-Job (PR #272's run 46542348902): it has stopped, which is all
+    # this asks. Any other error still fails the test.
+    try { Stop-Job $churn } catch [System.Management.Automation.PSObjectDisposedException] { Write-Output "the churn job had already ended" }
     Remove-Job $churn -Force
     Get-ChildItem $churnDir -Filter "churn-*.tmp" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
