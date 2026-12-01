@@ -581,6 +581,16 @@ if ($before) {
     if ($beforeExe -and (Test-Path $beforeExe)) { Copy-Item $beforeExe (Join-Path $rollback "instance.exe") -Force }
     if (Test-Path $cfg) { Copy-Item $cfg (Join-Path $rollback "device.toml") -Force }
 }
+# The device's name before this install (dasio#271): a renamed device's old
+# dtray file and binary go once the new service runs, and a rollback puts
+# the old name back.
+$namedFile = Join-Path $data "dtray-device"
+$beforeDevice = $null
+if (Test-Path -LiteralPath $namedFile) {
+    $namedText = Get-Content -LiteralPath $namedFile -Raw
+    if ($namedText) { $beforeDevice = $namedText.Trim() }
+}
+$renamed = $beforeDevice -and $deviceName -and ($beforeDevice -ne $deviceName)
 # Puts back `$Saved` over `$Path` when they differ.
 function Restore-File([string]$Saved, [string]$Path) {
     if ((Test-Path $Saved) -and (-not (Test-Path $Path) -or (Get-FileHash $Path).Hash -ne (Get-FileHash $Saved).Hash)) {
@@ -863,6 +873,20 @@ Start-Service -Name $service
     } catch {
         throw "install failed: $failure; rolling instance $Instance back failed too: $($_.Exception.Message)"
     }
+    # The old name's dtray files back (dasio#271), after the service runs again: a failure here only warns.
+    if ($renamed) {
+        try {
+            $dtrayDir = Join-Path $env:ProgramData "dstack\devices"
+            $newMarker = Join-Path $dtrayDir "$deviceName.device"
+            if (Test-Path -LiteralPath $newMarker) { Remove-Item -LiteralPath $newMarker -Force }
+            New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
+            Set-Content -LiteralPath $namedFile $beforeDevice
+            # The new name's binary: no service runs it after the rollback.
+            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) { Remove-Item -LiteralPath $instExe -Force }
+        } catch {
+            Write-Warning "the rollback could not put back the old name's dtray files: $($_.Exception.Message)"
+        }
+    }
     # The shared files (dasio.exe, the driver) are not rolled back: the paused instances started again on the new
     # shared dasio.exe. Name them, so a mixed state is never a guess.
     $onNew = @($stopped | ForEach-Object { $_.Name })
@@ -874,6 +898,39 @@ Start-Service -Name $service
     throw "install failed: $failure; instance $Instance rolled back and running as before$mixed"
 }
 Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue
+# A renamed device (dasio#271): nothing of its old name stays. dtray's old
+# expected-device file would show a stopped device for good; the old binary
+# is the instance's own copy (`dasio-<old name>.exe`), removed only when no
+# service runs it any more. Never the shared dasio.exe or the keeper. A
+# failure here only warns: the instance already runs under its new name.
+if ($renamed) {
+    $oldMarker = Join-Path $devices "$beforeDevice.device"
+    if (Test-Path -LiteralPath $oldMarker) {
+        try {
+            Remove-Item -LiteralPath $oldMarker -Force
+            Write-Output "renamed from $beforeDevice to ${deviceName}: removed dtray's expected-device file $oldMarker"
+        } catch {
+            Write-Warning "dtray's old expected-device file $oldMarker could not be removed: $($_.Exception.Message)"
+        }
+    }
+}
+if ($beforeExe -and ($beforeExe -ne $instExe) -and (Test-Path -LiteralPath $beforeExe)) {
+    $leaf = Split-Path -Leaf $beforeExe
+    $inBin = (Split-Path -Parent $beforeExe) -eq $bin
+    if ($inBin -and ($leaf -match '^dasio-.+\.exe$') -and ($leaf -ne 'dasio-keep.exe')) {
+        $runners = @(Get-CimInstance Win32_Service | Where-Object { $_.PathName -and $_.PathName.StartsWith("`"$beforeExe`"", [StringComparison]::OrdinalIgnoreCase) })
+        if ($runners.Count -eq 0) {
+            try {
+                Remove-Item -LiteralPath $beforeExe -Force
+                Write-Output "removed the instance's old binary $beforeExe (its service runs $instExeName now)"
+            } catch {
+                Write-Warning "the instance's old binary $beforeExe could not be removed: $($_.Exception.Message)"
+            }
+        } else {
+            Write-Output "kept the old binary ${beforeExe}: $(($runners | ForEach-Object { $_.Name }) -join ', ') still run it"
+        }
+    }
+}
 
 Write-Output "dasio instance $Instance installed and started ($instExeName)"
 if ($dllHeld) {

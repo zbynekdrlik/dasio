@@ -86,6 +86,29 @@ A switch is done only when all four steps below are checked.
 - To see which a driver used: its `getErrorMessage` (dtray's Hardware
   Setup, a host's log) starts with `free-run 54x32 block 256 (record)` or
   `free-run 8x8 block 32 (no record|record refused)`.
+- To prove what Live opened, read Live's own `Log.txt` (`%APPDATA%\Ableton\Live <ver>\Preferences`): each open logs
+  `ASIO: <driver>: GetAsioData: InChannels: N OutChannels: M`, then
+  `Audio In Out: Input Channels: X` / `Output Channels: Y` (the enabled count) and one
+  `CreateBuffer: In|Out channel k` line per enabled channel; `AsioResetRequest` marks a reset. Compare an earlier good
+  open with the suspect one (mbc 30.11.2026: good opens 44/6, the boot open 8x8 left 6/4).
+- Before any repair, copy `Preferences.cfg` and the set (`.als` and Live's own `Backup\` copies) off the PC by
+  hash (read with `FILE_SHARE_READWRITE`, Live keeps them open), then read Input Config with the private reader
+  (`ableton_io.py`). A set's track inputs (`AudioInputRouting`, `AudioIn/External/M<n>|S<n>`) survive a
+  disabled Input Config, so the set alone shows which channels it expects.
+
+## Renaming a dasio device in Dante (dasio#271, dcontroller#169)
+
+- The Dante name is `name` in the instance's config; the ASIO name a DAW lists is `install.ps1 -Name` (the
+  registry). They are separate. A rename changes the Dante name only: pass the SAME `-Name`. A new ASIO name is a
+  new device to Ableton, which enables only 1/2 and drops the rest of its Input/Output Config.
+- The instance exe follows the Dante name (`dasio-<name>.exe`). Update the site PC profile's `[[process]]` entry
+  for it in the same step: `install.ps1`'s CPU step (`pc-profile instance-cpus --exe <new exe>`) refuses while
+  the old exe's entry still holds the instance's CPUs.
+- The install removes the old name's dtray file (`dstack\devices\<old>.device`) and the old exe once the new
+  service runs (`renamed from ...`, `removed the instance's old binary ...`); a rollback puts the old name back.
+- Every receiver of the device's TX subscribes by device name: dcontroller re-subscribes them in the same step
+  (save the list first, read it back, check levels). The restart is a few seconds without the device's audio.
+- One device at a time, dcontroller's timing; log each on dcontroller#169.
 
 ## Restarting a DAW or toggling its audio engine
 

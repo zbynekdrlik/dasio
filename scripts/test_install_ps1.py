@@ -136,6 +136,25 @@ class DriverFixDelivery(unittest.TestCase):
         self.assertIn('Join-Path $env:ProgramData "dasio\\instance-$Instance\\$recordFile"', UNINSTALL)
         self.assertIn("Remove-Item -LiteralPath $record -Force", UNINSTALL)
 
+    def test_a_renamed_device_leaves_nothing_of_its_old_name(self):
+        # dasio#271: the old name's dtray file and binary go only after the new service runs, never before (the
+        # rollback needs them), and a binary another service still runs, or the shared dasio.exe, is never removed.
+        self.assertIn('if ($namedText) { $beforeDevice = $namedText.Trim() }', CODE)
+        start = CODE.index('installed and started ($instExeName)"')
+        tail = CODE[CODE.index("Remove-Item -Recurse -Force $rollback") : start]
+        self.assertIn('Remove-Item -LiteralPath $oldMarker -Force', tail)
+        self.assertIn('Remove-Item -LiteralPath $beforeExe -Force', tail)
+        self.assertIn("-match '^dasio-.+\\.exe$'", tail)
+        self.assertIn("-ne 'dasio-keep.exe'", tail)
+        self.assertIn('.PathName.StartsWith', tail)
+        # The rollback puts the old name's dtray files back.
+        catch = CODE[CODE.index("} catch {\n    $failure = $_.Exception.Message") : CODE.index("Remove-Item -Recurse -Force $rollback")]
+        self.assertIn('Set-Content -LiteralPath $namedFile $beforeDevice', catch)
+        # ... only after the service runs again, so a failure there never blocks the service's restore.
+        self.assertGreater(catch.index('Set-Content -LiteralPath $namedFile $beforeDevice'), catch.index('Start-Service -Name $service'))
+        # The CI test renames a running device.
+        self.assertIn('name = "dasio-ci-2-snv"', CI_TEST)
+
 
 if __name__ == "__main__":
     unittest.main()
