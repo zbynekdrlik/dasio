@@ -52,3 +52,5 @@ Check 'a window that ignores the close fails with 1 and is not killed' 1 $true (
 
 if ($failed -gt 0) { throw "$failed quit-live case(s) failed" }
 'all quit-live cases passed'
+# The last case's child exit code (1) would otherwise become this script's exit code in CI.
+exit 0
