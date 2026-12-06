@@ -25,8 +25,8 @@ Add-Type -AssemblyName System.Windows.Forms
     throw "the fake window '$title' did not show within 30 s"
 }
 
-function Check([string]$name, [int]$wantCode, [bool]$wantAlive, $p, [string]$title, [int]$timeout = 10) {
-    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $quit -Title $title -TimeoutSec $timeout
+function Check([string]$name, [int]$wantCode, [bool]$wantAlive, $p, [string]$title, [int]$timeout = 10, [string]$image = 'powershell') {
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $quit -Title $title -Image $image -TimeoutSec $timeout
     $got = $LASTEXITCODE
     $out | ForEach-Object { "  $_" }
     $alive = if ($p) { -not $p.HasExited } else { $false }
@@ -46,6 +46,9 @@ Check 'a window that closes exits 0' 0 $false (Start-Fake $t 'close') $t
 
 $t = "Fake2-$id - Ableton Live 12 Suite"
 Check 'a save dialog stops with 2 and nothing is killed' 2 $true (Start-Fake $t 'dialog') $t
+
+$t = "Fake4-$id - Ableton Live 12 Suite"
+Check 'a matching title of another image (a browser tab) is left alone' 0 $true (Start-Fake $t 'close') $t 10 'Ableton Live*'
 
 $t = "Fake3-$id - Ableton Live 12 Suite"
 Check 'a window that ignores the close fails with 1 and is not killed' 1 $true (Start-Fake $t 'ignore') $t 3

@@ -12,6 +12,8 @@
 #   quit-live.ps1 -Title 'master - Ableton Live' -TimeoutSec 30
 param(
     [string]$Title = 'Ableton Live',
+    # Only these process images: a browser tab titled "... Ableton Live ..." is never closed.
+    [string[]]$Image = @('Ableton Live*', 'AbletonLive*'),
     [int]$TimeoutSec = 60
 )
 $ErrorActionPreference = 'Stop'
@@ -40,8 +42,11 @@ public static System.Collections.Generic.List<string> Visible(uint pid) {
 
 function Log([string]$m) { "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))Z quit-live: $m" }
 
-$lives = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$Title*" })
-if ($lives.Count -eq 0) { Log "no window titled like '*$Title*': nothing to quit"; exit 0 }
+$lives = @(Get-Process | Where-Object {
+        $n = $_.ProcessName
+        $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$Title*" -and @($Image | Where-Object { $n -like $_ }).Count -gt 0
+    })
+if ($lives.Count -eq 0) { Log "no window titled like '*$Title*' of $($Image -join ' / '): nothing to quit"; exit 0 }
 
 $code = 0
 foreach ($p in $lives) {
