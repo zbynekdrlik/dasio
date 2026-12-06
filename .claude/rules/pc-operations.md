@@ -122,6 +122,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `install.done` (or use a fresh folder) before starting the SYSTEM task,
   or the wait for it ends at once while install.ps1 still runs
   (28.11.2026).
+- **Reboot or shut down a DAW PC only through `scripts/reboot-daw-pc.ps1 -Mode Restart|Shutdown`** (dasio#28,
+  in every bundle). It runs `quit-live.ps1` first, which closes each Live window like the X button and never kills.
+  Exit 2 = Live shows its save dialog: answer it by the save rule (Don't Save after tests), then run again.
+  Never a bare `Restart-Computer` / `shutdown` while a Live runs (owner 6.12.2026: a repeated fail).
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
   `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
   recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline

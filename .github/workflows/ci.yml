@@ -55,6 +55,10 @@ jobs:
       - name: trace-run decisions (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\trace\test-trace-run-lib.ps1
+      # quit-live.ps1 against fake Live windows: closes, save dialog (2, not killed), ignored close (1) (dasio#28).
+      - name: quit-live cases (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\test-quit-live.ps1
 
   supply-chain:
     runs-on: ubuntu-24.04
@@ -318,7 +322,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force bundle | Out-Null
-          Copy-Item target/release/dasio.exe, target/release/dasio_driver.dll, scripts/install.ps1, scripts/uninstall.ps1 bundle/
+          Copy-Item target/release/dasio.exe, target/release/dasio_driver.dll, scripts/install.ps1, scripts/uninstall.ps1, scripts/quit-live.ps1, scripts/reboot-daw-pc.ps1 bundle/
           # dtray (dstack's tray) from the dstack release the crates are pinned to.
           $tag = [regex]::Match((Get-Content crates/dasio/Cargo.toml -Raw), 'dstack = \{[^}]*tag = "(v[0-9.]+)"').Groups[1].Value
           if (-not $tag) { throw "no dstack tag in crates/dasio/Cargo.toml" }
