@@ -133,7 +133,8 @@ A switch is done only when all four steps below are checked.
 - At the save prompt, answer No unless the change is one the set needs
   (owner 4.11.2026). Never save after load or recording tests.
 - In event mode, nothing is saved for dasio's sake.
-- Before a reboot, quit Live through its own quit (No at the save prompt).
+- Before a reboot, quit Live through its own quit (No at the save prompt): `scripts/reboot-daw-pc.ps1` does it
+  (`quit-live.ps1`, never a kill) and refuses to go down while a Live runs.
   - After a forced restart, Live offers to recover the set from its undo
     store: answer **No**, so that the saved set loads.
   - On mbc, 10.11.2026, "Yes" brought back three track mutes that differed

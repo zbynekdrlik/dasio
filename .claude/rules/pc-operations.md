@@ -122,11 +122,20 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `install.done` (or use a fresh folder) before starting the SYSTEM task,
   or the wait for it ends at once while install.ps1 still runs
   (28.11.2026).
+- **Reboot or shut down a DAW PC only through `scripts/reboot-daw-pc.ps1 -Mode Restart|Shutdown`** (dasio#28,
+  in every bundle). It runs `quit-live.ps1` first, which closes each Live window like the X button and never kills.
+  Exit 2 = Live shows its save dialog: answer it by the save rule (Don't Save after tests), then run again.
+  Never a bare `Restart-Computer` / `shutdown` while a Live runs (owner 6.12.2026: a repeated fail).
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
   `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
   recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline
   it (owner 25.11: a set opens exactly as saved). Live ignores a UI Automation Invoke on that box's "No":
   click it with the mouse. Read Live's `Log.txt` (local time) for `GetAsioData: InChannels` afterwards.
+- **After a band Live restart on FOH, check AbleSet** (dasio#22, 6.12.2026). AbleSet's handshake with a Live that
+  is still loading can time out (`Command took longer than expected`, 42 s), and AbleSet then stays at
+  `Waiting for project path to exist...` for good: no web API, no OSC, no setlist (FOH: 17:29Z-20:06Z). Read
+  `http://127.0.0.1/api/setlist` on FOH once Live has loaded; if it refuses, stop AbleSet's main process and
+  start `AbleSet.exe` again (App launch, the user's session). Never click in its window.
 - **Restart FOH as a shutdown plus Wake-on-LAN, never a warm restart** (dasio#26, 28.11.2026). At its RAM's
   EXPO speed (DDR5 6000, which the owner keeps: "neakceptovatelne zhorsit pukanie") a warm restart
   (`Restart-Computer`, `shutdown /r`) hangs in memory training (debug LEDs cycling, fans on) until someone
