@@ -78,6 +78,12 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   the trigger's moment; the log's `trace saved <path>` line names it) and no existing file is overwritten, an explicit
   `-Etl` too (`-2`, `-3` appended): 27.11.2026's 20:21Z TX-late trace was lost to the 21:27Z save of a fixed `event.etl`.
   Read the saved trace off the PC the same day. A run counts as no measurement: stop it (`event-trace.stop` flag) before any planned probe or test, and arm it again after (installed as below: delete the flag).
+- A ring save does not cost band anything (FOH 6.12.2026, dasio#207): 5 saves of about 509 MB in 31-38 s, 3 idle and
+  2 while band played, and band's late / driver_missed stayed flat across every one. The ring may run through a service.
+- `output jumped` fires on program content too: on 6.12.2026 mbc logged 2149 of them in one day, at 24-34 dB on
+  random grids, and one cluster (grids 4/12/37/50) repeated exactly at each play of the same song. A trigger on a
+  `jumped` line can save a ring with no dropout in it: check the cut (the card's ASIO thread gaps, band's counts, mbc's
+  RX lines) before reading it as a miss.
 - Never read or sweep another process's memory on an audio PC (it stopped a production PC on 25.11.2026).
 
 ## Armed by itself (`arm-event-trace.ps1`, `trace-run.ps1`, 0.1.183)

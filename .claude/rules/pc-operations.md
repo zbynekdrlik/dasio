@@ -122,6 +122,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `install.done` (or use a fresh folder) before starting the SYSTEM task,
   or the wait for it ends at once while install.ps1 still runs
   (28.11.2026).
+- **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
+  `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
+  recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline
+  it (owner 25.11: a set opens exactly as saved). Live ignores a UI Automation Invoke on that box's "No":
+  click it with the mouse. Read Live's `Log.txt` (local time) for `GetAsioData: InChannels` afterwards.
 - **Restart FOH as a shutdown plus Wake-on-LAN, never a warm restart** (dasio#26, 28.11.2026). At its RAM's
   EXPO speed (DDR5 6000, which the owner keeps: "neakceptovatelne zhorsit pukanie") a warm restart
   (`Restart-Computer`, `shutdown /r`) hangs in memory training (debug LEDs cycling, fans on) until someone
