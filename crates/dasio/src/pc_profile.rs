@@ -66,6 +66,7 @@ pub mod keep;
 pub mod layout;
 pub mod nic_driver;
 pub mod nic_restart;
+pub mod nic_standard;
 mod os_text;
 pub(crate) mod power;
 mod process;
@@ -247,6 +248,13 @@ pub struct RegEntry {
     /// Why (the evidence): shown with a mismatch.
     #[serde(default)]
     pub why: String,
+    /// Not on a Dante NIC of these driver services (case ignored): an entry
+    /// held on every Dante NIC that leaves its keyword to a NIC family's own
+    /// entry for it, as dstack's NIC standard leaves an every-wired-NIC
+    /// keyword to the chip's entry ([`nic_standard`], dasio#278). Built in
+    /// only, never read from a file.
+    #[serde(skip)]
+    pub not_on: Vec<String>,
 }
 
 /// An expected `key=value` line in an ini file.
@@ -413,7 +421,9 @@ fn nic_unread(e: &RegEntry, r: &dyn Reader) -> bool {
 /// family only where the Dante NIC runs that driver.
 fn applies(e: &RegEntry, r: &dyn Reader) -> bool {
     match &e.nic_service {
-        None => true,
+        None => !r
+            .nic_service()
+            .is_some_and(|have| e.not_on.iter().any(|skip| skip.eq_ignore_ascii_case(&have))),
         Some(want) => r
             .nic_service()
             .is_some_and(|have| have.eq_ignore_ascii_case(want)),

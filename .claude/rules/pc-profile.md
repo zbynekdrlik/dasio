@@ -28,8 +28,12 @@ paths:
   that has them, `must` + `absent_ok`; those two names exist on Realtek
   drivers only (rt640x64 from FOH's tuning, dasio#1; mbc's rtu56cx22x64
   read 20.11), where 0
-  is off. A driver that names EEE otherwise is not covered: read a new
-  NIC's `Get-NetAdapterAdvancedProperty -AllProperties` first. A driver-free must-have needs `absent_ok` (a test holds it): one
+  is off. Since dasio#278 every keyword of dstack's NIC standard's `eee`
+  rule (`*EEE`, `EEE`, `AdvancedEEE`, `EnableGreenEthernet`,
+  `*EnableGreenEthernet`, `GreenEthernet`, `EEELinkAdvertisement`) holds
+  that way; a driver naming EEE otherwise still is not covered: read a new
+  NIC's `Get-NetAdapterAdvancedProperty -AllProperties` and ask dstack to
+  add it to the standard. A driver-free must-have needs `absent_ok` (a test holds it): one
   driver's keyword must-have on every NIC would stop the device on any
   other NIC. A site copy of such an entry replaces the baseline's whole,
   `absent_ok` included: FOH's, dsg's and mbc's site LSO entries go at
@@ -43,6 +47,25 @@ paths:
   unreadable driver service gives that line only when driver-scoped
   entries need the driver (must-have only through a driver-scoped
   must-have); its keys are read as ever.
+- **The Dante NIC's values come from dstack's NIC standard** (dasio#278,
+  0.1.199+): `pc_profile::nic_standard` turns `dstack::lso::standard::FILE`
+  (dstack's `docs/nic-standard.json`, embedded; dstack's own `Entry` does not
+  parse `values`, so dasio reads them) into `{nic_class}` rows at
+  `baseline()`: per chip, each Windows value with one expected string,
+  `compare` equals, not `report`, not `link:*`, scoped `nic_service` = each
+  allowed driver file's stem (`rt640x64`, `rtucx22x64`, `rtu56cx22x64`,
+  `rtu53cx22x64`); and each `eee`/`every_nic` keyword driver-free,
+  `absent_ok`, left to a driver whose chip entry holds it (`RegEntry::not_on`,
+  internal only). Must-have stays dasio's table (`MUST_EVERY_NIC` + every
+  `eee` keyword: absent fine; `MUST_PRESENT`, the rt640x64 timing values:
+  absent a problem). A baseline row with the same keyword on an overlapping
+  driver wins and the standard's row is not added; where its value differs,
+  `differences` lists it and a test pins the list (today only rt640x64
+  `*WakeOnMagicPacket`/`S5WakeOnLan` 1, the WoL restart of dasio#26). A value
+  the standard should change is asked of dstack, never typed into the
+  baseline. `PnPCapabilities` (`compare: bits`) and `link:*` are not taken.
+  Moving the dstack tag moves these values: read `differences` and the new
+  rows before a rollout (an `apply` writes them).
 - **Power-plan values go through powercfg** (dasio#128, mbc 16.11.2026):
   `apply` sets an `{active_scheme}\<subgroup>\<setting>` `ACSettingIndex`
   / `DCSettingIndex` DWORD with `powercfg /setacvalueindex|/setdcvalueindex
@@ -427,7 +450,9 @@ paths:
   holds `*FlowControl` 0 on every Dante NIC (must-have: a PAUSE stops the
   whole send queue) and the USB driver's `EnableExtraPowerSaving` 0,
   `PendingTransmits` 8, `TransmitBufferLen` 64 (dstack#465's standard;
-  absent_ok, so a PCIe NIC is untouched). A driver install RESETS the
+  since dasio#278 scoped to the USB drivers' services and generated from
+  the standard, so a PCIe NIC is untouched; absent is a WARN, `apply`
+  writes it). A driver install RESETS the
   advanced values (alex-nb's 1153.22: EEE, Green, power saving, URBs and
   buffers back to the driver's defaults): run `apply` after it and restart
   the NIC (dead-man), until the check's "written, NIC not restarted" line is

@@ -17,6 +17,7 @@ mod layout;
 mod must;
 mod nic_driver_kind;
 mod nic_restart;
+mod nic_standard;
 mod power;
 mod process_integrity;
 mod reserved;

@@ -9,6 +9,13 @@
 # CPU layout (system CPUs = 1 per 8, then dasio's, then the DAW's).
 # `[[absent]]`: a program, service or task that must not exist; `apply`
 # removes it (dasio#128).
+# The Dante NIC's values ({nic_class}) come from dstack's one NIC standard
+# (docs/nic-standard.json, embedded in the dstack crate; dasio#278): per chip,
+# scoped to each allowed driver, and the every-wired-NIC rules (EEE, flow
+# control, power saving off) on every Dante NIC. dstack owns those values: a
+# change is asked of dstack, never typed here. The {nic_class} rows below are
+# dasio's own (the standard does not hold them, or dasio holds them wider or
+# otherwise); each one here wins over the standard's row for its keyword.
 name = "dasio baseline"
 
 [[registry]]
@@ -314,43 +321,11 @@ why = "Windows keeps every thread off dasio's CPUs unless its process asks for t
 
 [[registry]]
 key = '{nic_class}'
-name = "*EEE"
-string = "0"
-must = true
-absent_ok = true
-why = "EEE off on every Dante NIC that has this keyword (owner 20.11.2026: EEE on any rig device is a serious fail; mbc's USB Realtek, rtu56cx22x64, ran it on while this entry was scoped to rt640x64, dasio#24; FOH's tuning, dasio#1). *EEE is the NDIS standard keyword; AdvancedEEE and EnableGreenEthernet exist on Realtek drivers only, where 0 is off. A NIC without the keyword is fine; a driver naming EEE otherwise is not covered"
-
-[[registry]]
-key = '{nic_class}'
-name = "*FlowControl"
-string = "0"
-must = true
-absent_ok = true
-why = "no PAUSE frames on the Dante NIC, whatever its driver: a PAUSE stops the whole send queue (dstack#425, its NIC standard dstack#465). *FlowControl is the NDIS standard keyword. It was scoped to FOH's rt640x64 (dasio#1); FOH, dsg and mbc read 0, but alex-nb's USB RTL8153 came with 3 (dasio#237). A NIC without the keyword is fine"
-
-[[registry]]
-key = '{nic_class}'
-name = "*InterruptModeration"
-string = "0"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*JumboPacket"
-string = "1514"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
 name = "*LsoV2IPv4"
 string = "0"
 must = true
 absent_ok = true
-why = "large send offload off on the Dante NIC, whatever its driver: another sender's large sends delay our packets (late at a receiver; dstack warns). A standard NDIS keyword, so no driver scope; a NIC without LSO has none (mbc's USB Realtek ran it on, dasio#24)"
+why = "large send offload off on the Dante NIC, whatever its driver: another sender's large sends delay our packets (late at a receiver; dstack warns). A standard NDIS keyword, so no driver scope; a NIC without LSO has none (mbc's USB Realtek ran it on, dasio#24). Held wider than dstack's NIC standard, which holds it per chip (dasio#278)"
 
 [[registry]]
 key = '{nic_class}'
@@ -358,38 +333,7 @@ name = "*LsoV2IPv6"
 string = "0"
 must = true
 absent_ok = true
-why = "large send offload off on the Dante NIC, whatever its driver: another sender's large sends delay our packets (late at a receiver; dstack warns). A standard NDIS keyword, so no driver scope; a NIC without LSO has none (mbc's USB Realtek ran it on, dasio#24)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*ModernStandbyWoLMagicPacket"
-string = "0"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*ReceiveBuffers"
-string = "4096"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*TransmitBuffers"
-string = "4096"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*RSS"
-string = "1"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
+why = "large send offload off on the Dante NIC, whatever its driver: another sender's large sends delay our packets (late at a receiver; dstack warns). A standard NDIS keyword, so no driver scope; a NIC without LSO has none (mbc's USB Realtek ran it on, dasio#24). Held wider than dstack's NIC standard, which holds it per chip (dasio#278)"
 
 [[registry]]
 key = '{nic_class}'
@@ -414,92 +358,17 @@ why = "the Dante NIC's receive-side scaling on the system CPUs only, without CPU
 
 [[registry]]
 key = '{nic_class}'
-name = "*SpeedDuplex"
-string = "0"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
 name = "*WakeOnMagicPacket"
 string = "1"
 nic_service = "rt640x64"
-why = "a PC that hangs in a warm restart (FOH at EXPO 6000) restarts as a shutdown plus a magic packet (dasio#26)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*WakeOnPattern"
-string = "0"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "AdvancedEEE"
-string = "0"
-must = true
-absent_ok = true
-why = "EEE off on every Dante NIC that has this keyword (owner 20.11.2026: EEE on any rig device is a serious fail; mbc's USB Realtek, rtu56cx22x64, ran it on while this entry was scoped to rt640x64, dasio#24; FOH's tuning, dasio#1). *EEE is the NDIS standard keyword; AdvancedEEE and EnableGreenEthernet exist on Realtek drivers only, where 0 is off. A NIC without the keyword is fine; a driver naming EEE otherwise is not covered"
-
-[[registry]]
-key = '{nic_class}'
-name = "EnableGreenEthernet"
-string = "0"
-must = true
-absent_ok = true
-why = "EEE off on every Dante NIC that has this keyword (owner 20.11.2026: EEE on any rig device is a serious fail; mbc's USB Realtek, rtu56cx22x64, ran it on while this entry was scoped to rt640x64, dasio#24; FOH's tuning, dasio#1). *EEE is the NDIS standard keyword; AdvancedEEE and EnableGreenEthernet exist on Realtek drivers only, where 0 is off. A NIC without the keyword is fine; a driver naming EEE otherwise is not covered"
-
-[[registry]]
-key = '{nic_class}'
-name = "GigaLite"
-string = "0"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "EnableExtraPowerSaving"
-string = "0"
-absent_ok = true
-why = "Realtek USB NICs' Idle Power Saving off (dstack#465's standard; mbc's RTL8156 0, alex-nb's RTL8153 came with 1, dasio#237). Realtek USB drivers only; a NIC without the keyword is fine"
-
-[[registry]]
-key = '{nic_class}'
-name = "PendingTransmits"
-string = "8"
-absent_ok = true
-why = "8 transmit URBs on a Realtek USB Dante NIC (dstack#465's standard: 3 -> 8 cut late packets on mbc and dsg; alex-nb's RTL8153 came with 4, dasio#237). Realtek USB drivers only"
-
-[[registry]]
-key = '{nic_class}'
-name = "TransmitBufferLen"
-string = "64"
-absent_ok = true
-why = "64 transmit buffers on a Realtek USB Dante NIC (dstack#465's standard with PendingTransmits 8; alex-nb's RTL8153 came with 32, dasio#237). Realtek USB drivers only"
-
-[[registry]]
-key = '{nic_class}'
-name = "PowerSavingMode"
-string = "0"
-nic_service = "rt640x64"
-must = true
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
+why = "a PC that hangs in a warm restart (FOH at EXPO 6000) restarts as a shutdown plus a magic packet (dasio#26). dstack's NIC standard says 0 for this chip: dasio keeps 1, the difference is on dasio#278"
 
 [[registry]]
 key = '{nic_class}'
 name = "S5WakeOnLan"
 string = "1"
 nic_service = "rt640x64"
-why = "the magic packet wakes the PC from a full shutdown (S5), dasio#26"
-
-[[registry]]
-key = '{nic_class}'
-name = "WolShutdownLinkSpeed"
-string = "0"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
+why = "the magic packet wakes the PC from a full shutdown (S5), dasio#26. dstack's NIC standard says 0 for this chip: dasio keeps 1, the difference is on dasio#278"
 
 [[registry]]
 key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS\dstack Dante leg mDNS cap'
@@ -686,55 +555,6 @@ key = 'HKLM\SOFTWARE\Microsoft\Windows Defender\Scan'
 name = "ScheduleDay"
 dword = 8
 why = "Defender's scheduled scan never runs (8 = never; it was every day; owner 4.11, mbc 10.11.2026, dasio#23); a write needs Tamper Protection off"
-
-[[registry]]
-key = '{nic_class}'
-name = "*IPChecksumOffloadIPv4"
-string = "3"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*TCPChecksumOffloadIPv4"
-string = "3"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*TCPChecksumOffloadIPv6"
-string = "3"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*UDPChecksumOffloadIPv4"
-string = "3"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*UDPChecksumOffloadIPv6"
-string = "3"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*PMARPOffload"
-string = "1"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
-
-[[registry]]
-key = '{nic_class}'
-name = "*PMNSOffload"
-string = "1"
-nic_service = "rt640x64"
-why = "the Dante NIC as tuned on FOH (Realtek 10.79, dasio#1)"
 
 [[registry]]
 key = '{nic_class}'

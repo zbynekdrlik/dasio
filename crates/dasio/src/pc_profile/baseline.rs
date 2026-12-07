@@ -4,9 +4,15 @@
 use super::*;
 
 /// The baseline every dasio PC gets (dasio#128): `config/baseline-pc-profile.toml`,
-/// built into dasio. Its Dante NIC entries take the PC's `nic_guid`.
+/// built into dasio, and the Dante NIC's values from dstack's NIC standard
+/// that file does not hold itself ([`nic_standard::rows`], dasio#278). Its
+/// Dante NIC entries take the PC's `nic_guid`.
 pub fn baseline() -> Result<Profile, String> {
-    parse_with(BASELINE, false).map_err(|e| format!("the built-in baseline: {e}"))
+    let mut p = parse_with(BASELINE, false).map_err(|e| format!("the built-in baseline: {e}"))?;
+    let standard =
+        nic_standard::rows(&p.registry).map_err(|e| format!("the built-in baseline: {e}"))?;
+    p.registry.extend(standard);
+    Ok(p)
 }
 
 /// The baseline's text, as shipped.
