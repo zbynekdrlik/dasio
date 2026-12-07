@@ -466,10 +466,6 @@ fn the_baseline_differs_from_the_standard_only_where_dasio_decided() {
             // fine (dasio#24), where these two chips' entries want it there.
             "rt640x64 *LsoV2IPv4: dasio absent fine, standard absent a problem",
             "rt640x64 *LsoV2IPv6: dasio absent fine, standard absent a problem",
-            // A PC hanging in a warm restart restarts as a shutdown plus a
-            // magic packet (FOH, dasio#26).
-            "rt640x64 *WakeOnMagicPacket: dasio 1, standard 0",
-            "rt640x64 S5WakeOnLan: dasio 1, standard 0",
             "rtu53cx22x64 *LsoV2IPv4: dasio absent fine, standard absent a problem",
             "rtu53cx22x64 *LsoV2IPv6: dasio absent fine, standard absent a problem",
         ]
