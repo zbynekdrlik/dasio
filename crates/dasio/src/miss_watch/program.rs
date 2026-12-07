@@ -70,6 +70,13 @@ const WARM: u64 = 4 + 2 * DELAY as u64;
 const SPAN: u64 = WARM + 1;
 /// Fixed-point scale of the summed `e` (2^32 per unit).
 const FIXED: f64 = 4_294_967_296.0;
+/// The stretch, in seconds, over which a line counts the lines on its grid
+/// ([`Line::cluster`]).
+pub const CLUSTER_S: u64 = 5;
+/// Lines on one grid within [`CLUSTER_S`] (this one included) that make a
+/// master candidate (dasio#207, 7.12.2026: 4 h of music on mbc, 885 events,
+/// one such cluster at a block of 128; music's own steps land anywhere).
+pub const CANDIDATE: usize = 3;
 
 /// One event on one program channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -372,18 +379,38 @@ pub struct Line {
     /// and that modulo the host block; none for that channel's first event.
     pub since_prev: Option<u64>,
     pub rem: Option<u64>,
+    /// The lines on this line's grid whose `at` is at most [`CLUSTER_S`]
+    /// seconds before this one's (not after it), this one included (over earlier ticks
+    /// too): the host's misses come in runs on one grid, music's steps do
+    /// not ([`candidate`]).
+    pub cluster: usize,
 }
 
-/// The run loop's memory of each channel's last event.
+/// Whether a line with `cluster` lines on its grid is a master candidate.
+pub fn candidate(cluster: usize) -> bool {
+    cluster >= CANDIDATE
+}
+
+/// Whether a line at `then` is at most [`CLUSTER_S`] seconds at `rate`
+/// before a line at `now` (a line after `now` is not).
+pub fn recent(then: u64, now: u64, rate: u32) -> bool {
+    then <= now && now - then <= CLUSTER_S * rate as u64
+}
+
+/// The run loop's memory of each channel's last event and of the recent
+/// lines' places.
 #[derive(Default)]
 pub struct Tracker {
     last: Vec<Option<u64>>,
+    /// `(at, grid)` of the recent lines, in arrival order.
+    recent: std::collections::VecDeque<(u64, u64)>,
 }
 
 impl Tracker {
     /// `jumps` (in push order) as lines: events within one sample of the
-    /// line's first are one line. `block` is the host's.
-    pub fn lines(&mut self, jumps: &[ProgramJump], block: usize) -> Vec<Line> {
+    /// line's first are one line. `block` is the host's, `rate` the
+    /// device's.
+    pub fn lines(&mut self, jumps: &[ProgramJump], block: usize, rate: u32) -> Vec<Line> {
         let mut sorted = jumps.to_vec();
         sorted.sort_by_key(|j| (j.at, j.channel));
         let mut out: Vec<Line> = Vec::new();
@@ -410,10 +437,24 @@ impl Tracker {
                         channels: vec![j.channel],
                         since_prev: since,
                         rem: since.map(|s| s % block as u64),
+                        cluster: 0,
                     });
                 }
             }
             self.last[j.channel] = Some(j.at);
+        }
+        for l in &mut out {
+            // A line held a little may come after a later one: keep what is
+            // later than this line, drop what is too old for it.
+            let window = CLUSTER_S * rate as u64;
+            self.recent
+                .retain(|&(a, _)| l.at.saturating_sub(a) <= window);
+            self.recent.push_back((l.at, l.grid));
+            l.cluster = self
+                .recent
+                .iter()
+                .filter(|&&(a, g)| g == l.grid && recent(a, l.at, rate))
+                .count();
         }
         out
     }
