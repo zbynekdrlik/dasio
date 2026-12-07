@@ -28,8 +28,12 @@ paths:
   that has them, `must` + `absent_ok`; those two names exist on Realtek
   drivers only (rt640x64 from FOH's tuning, dasio#1; mbc's rtu56cx22x64
   read 20.11), where 0
-  is off. A driver that names EEE otherwise is not covered: read a new
-  NIC's `Get-NetAdapterAdvancedProperty -AllProperties` first. A driver-free must-have needs `absent_ok` (a test holds it): one
+  is off. Since dasio#278 every keyword of dstack's NIC standard's `eee`
+  rule (`*EEE`, `EEE`, `AdvancedEEE`, `EnableGreenEthernet`,
+  `*EnableGreenEthernet`, `GreenEthernet`, `EEELinkAdvertisement`) holds
+  that way; a driver naming EEE otherwise still is not covered: read a new
+  NIC's `Get-NetAdapterAdvancedProperty -AllProperties` and ask dstack to
+  add it to the standard. A driver-free must-have needs `absent_ok` (a test holds it): one
   driver's keyword must-have on every NIC would stop the device on any
   other NIC. A site copy of such an entry replaces the baseline's whole,
   `absent_ok` included: FOH's, dsg's and mbc's site LSO entries go at
@@ -446,7 +450,9 @@ paths:
   holds `*FlowControl` 0 on every Dante NIC (must-have: a PAUSE stops the
   whole send queue) and the USB driver's `EnableExtraPowerSaving` 0,
   `PendingTransmits` 8, `TransmitBufferLen` 64 (dstack#465's standard;
-  absent_ok, so a PCIe NIC is untouched). A driver install RESETS the
+  since dasio#278 scoped to the USB drivers' services and generated from
+  the standard, so a PCIe NIC is untouched; absent is a WARN, `apply`
+  writes it). A driver install RESETS the
   advanced values (alex-nb's 1153.22: EEE, Green, power saving, URBs and
   buffers back to the driver's defaults): run `apply` after it and restart
   the NIC (dead-man), until the check's "written, NIC not restarted" line is

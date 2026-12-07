@@ -4,7 +4,7 @@
 use dstack::lso::standard::Standard;
 
 use super::super::nic_standard::{
-    Row, differences, must, rows, rows_from, service_of, standard_rows,
+    Row, differences, must, rows, rows_from, service_of, skipped, standard_rows,
 };
 use super::super::*;
 use super::Pc;
@@ -16,7 +16,7 @@ const FAKE: &str = r#"{
   "version": 42,
   "eee": {
     "name": "EEE off",
-    "windows": {"keywords": ["*EEE", "GreenX"], "off": ["0", "off"],
+    "windows": {"keywords": ["*EEE", "GreenX"], "off": ["0"],
                 "display_name": "eee", "display_off": "off", "display_on": "on"},
     "linux": {"off": ["disabled"]},
     "evidence": "owner rule"
@@ -159,7 +159,29 @@ fn a_standard_it_cannot_scope_or_set_is_an_error() {
     no_off.every_nic.windows.off.clear();
     assert_eq!(
         standard_rows(&no_off, FAKE),
-        Err("dstack's NIC standard: the rule \"power off\" has no off value".into())
+        Err(
+            "dstack's NIC standard: the rule \"power off\" has 0 off values, dasio sets one".into()
+        )
+    );
+    // Two off values: dasio would read the second, which passes the
+    // standard, as a mismatch.
+    let mut two = fake();
+    two.eee.windows.off.push("off".into());
+    assert_eq!(
+        standard_rows(&two, FAKE),
+        Err("dstack's NIC standard: the rule \"EEE off\" has 2 off values, dasio sets one".into())
+    );
+    // One driver held at two values by two entries.
+    let clash = FAKE.replace(
+        r#"{"file": "RtVlan640.sys"}], "status": "settled", "evidence": "e"},
+     "values": []}"#,
+        r#"{"file": "RT640X64.sys"}], "status": "settled", "evidence": "e"},
+     "values": [{"key": "*wakeonmagicpacket", "expected": "1"}]}"#,
+    );
+    assert_ne!(clash, FAKE);
+    assert_eq!(
+        standard_rows(&fake(), &clash),
+        Err("dstack's NIC standard: RT640X64 *wakeonmagicpacket is held as 0 and as 1".into())
     );
     assert!(
         standard_rows(&fake(), "{")
@@ -289,8 +311,23 @@ fn a_value_dasio_holds_otherwise_is_named_once() {
         vec![
             "rt640x64 *WakeOnMagicPacket: dasio 1, standard 0",
             "rt640x64 Open: dasio computed rss_cpus, standard 7",
-            "rtucx22x64 PendingTransmits: dasio Some(Dword(5)), standard 8",
-            "rtu56cx22x64 PendingTransmits: dasio Some(Dword(5)), standard 8",
+            "rtucx22x64 PendingTransmits: dasio 5 (0x5), standard 8",
+            "rtu56cx22x64 PendingTransmits: dasio 5 (0x5), standard 8",
+        ]
+    );
+    // An absent value judged otherwise than the chip's entry, beside or
+    // without another value.
+    let absent = own(
+        "[[registry]]\nkey = '{nic_class}'\nname = \"*InterruptModeration\"\nstring = \"0\"\n\
+         [[registry]]\nkey = '{nic_class}'\nname = \"*ReceiveBuffers\"\nstring = \"512\"\nabsent_ok = true\n",
+    );
+    assert_eq!(
+        differences(&fake(), FAKE, &absent).unwrap(),
+        vec![
+            "rt640x64 *ReceiveBuffers: dasio 512, standard 4096",
+            "rt640x64 *ReceiveBuffers: dasio absent fine, standard absent a problem",
+            "rtucx22x64 *InterruptModeration: dasio absent a problem, standard absent fine",
+            "rtu56cx22x64 *InterruptModeration: dasio absent a problem, standard absent fine",
         ]
     );
     // Two entries holding the same value for one driver: one line.
@@ -312,6 +349,25 @@ fn a_value_dasio_holds_otherwise_is_named_once() {
             "rt640x64 GigaLite: dasio 1, standard 0",
             "every NIC GigaLite: dasio 1, standard 0",
         ]
+    );
+}
+
+#[test]
+fn every_value_dasio_leaves_is_named_with_its_reason() {
+    assert_eq!(
+        skipped(FAKE).unwrap(),
+        vec![
+            "pcie-windows PnPCapabilities: compare is not equals",
+            "pcie-windows link:speed: a reading of the running adapter",
+            "pcie-windows *PriorityVlanTag: expected is not one string",
+            "pcie-windows Listed: expected is not one string",
+            "pcie-windows Reported: report",
+        ]
+    );
+    assert!(
+        skipped("[")
+            .unwrap_err()
+            .starts_with("dstack's NIC standard: ")
     );
 }
 
@@ -364,6 +420,9 @@ fn the_shipped_standard_gives_the_baseline_its_nic_values() {
         ("*ReceiveBuffers", "4096"),
         ("*TransmitBuffers", "4096"),
         ("*InterruptModeration", "0"),
+        ("*JumboPacket", "1514"),
+        ("*RSS", "1"),
+        ("*SpeedDuplex", "0"),
         ("GigaLite", "0"),
         ("PowerSavingMode", "0"),
         ("*EEE", "0"),
@@ -403,10 +462,37 @@ fn the_baseline_differs_from_the_standard_only_where_dasio_decided() {
     assert_eq!(
         differences(s, dstack::lso::standard::FILE, &own).unwrap(),
         vec![
+            // LSO is held off on every Dante NIC, a NIC without the keyword
+            // fine (dasio#24), where these two chips' entries want it there.
+            "rt640x64 *LsoV2IPv4: dasio absent fine, standard absent a problem",
+            "rt640x64 *LsoV2IPv6: dasio absent fine, standard absent a problem",
             // A PC hanging in a warm restart restarts as a shutdown plus a
             // magic packet (FOH, dasio#26).
             "rt640x64 *WakeOnMagicPacket: dasio 1, standard 0",
             "rt640x64 S5WakeOnLan: dasio 1, standard 0",
+            "rtu53cx22x64 *LsoV2IPv4: dasio absent fine, standard absent a problem",
+            "rtu53cx22x64 *LsoV2IPv6: dasio absent fine, standard absent a problem",
+        ]
+    );
+    // What the standard holds that dasio does not set, and why.
+    assert_eq!(
+        skipped(dstack::lso::standard::FILE).unwrap(),
+        vec![
+            "rtl8156b-windows PnPCapabilities: compare is not equals",
+            "rtl8156b-windows link:speed: a reading of the running adapter",
+            "rtl8156b-windows link:duplex: a reading of the running adapter",
+            "rtl8156b-windows *RscIPv4: expected is not one string",
+            "rtl8156b-windows *WakeOnMagicPacket: expected is not one string",
+            "rtl8125-rtl8168-windows PnPCapabilities: compare is not equals",
+            "rtl8125-rtl8168-windows link:speed: expected is not one string",
+            "rtl8125-rtl8168-windows link:duplex: a reading of the running adapter",
+            "rtl8125-rtl8168-windows *PriorityVlanTag: expected is not one string",
+            "rtl8125-rtl8168-windows CLKREQ: expected is not one string",
+            "rtl8153-windows PnPCapabilities: compare is not equals",
+            "rtl8153-windows link:speed: a reading of the running adapter",
+            "rtl8153-windows link:duplex: a reading of the running adapter",
+            "rtl8153-windows *RscIPv4: expected is not one string",
+            "rtl8153-windows *WakeOnMagicPacket: expected is not one string",
         ]
     );
     assert_eq!(

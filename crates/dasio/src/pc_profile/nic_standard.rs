@@ -124,13 +124,42 @@ pub fn service_of(file: &str) -> &str {
 }
 
 /// Whether the standard's value `v` is one dasio sets: one expected string,
-/// compared as equal, a decided value (not `report`) and a registry
-/// keyword (not a `link:` reading of the running adapter).
-fn taken(v: &Val) -> Option<&str> {
-    let expected = v.expected.as_str()?;
-    let equals = v.compare.as_deref().is_none_or(|c| c == "equals");
-    let decided = v.status.as_deref() != Some("report");
-    (equals && decided && !v.key.starts_with("link:")).then_some(expected)
+/// compared as equal, a value the standard holds (not `report`; an `open`
+/// one is taken on purpose: it is the standard's value until its
+/// measurement decides) and a registry keyword (not a `link:` reading of
+/// the running adapter). `Err` names why not ([`skipped`]).
+fn taken(v: &Val) -> Result<&str, &'static str> {
+    let Some(expected) = v.expected.as_str() else {
+        return Err("expected is not one string");
+    };
+    if !v.compare.as_deref().is_none_or(|c| c == "equals") {
+        return Err("compare is not equals");
+    }
+    if v.status.as_deref() == Some("report") {
+        return Err("report");
+    }
+    if v.key.starts_with("link:") {
+        return Err("a reading of the running adapter");
+    }
+    Ok(expected)
+}
+
+/// The standard's Windows values dasio does not set, one line each,
+/// `<entry id> <keyword>: <why>`, in the file's order: a test pins them, so
+/// a value the standard turns into one dasio leaves (a list, `report`)
+/// fails CI instead of leaving the PCs unseen.
+pub fn skipped(text: &str) -> Result<Vec<String>, String> {
+    let file: File =
+        serde_json::from_str(text).map_err(|e| format!("dstack's NIC standard: {e}"))?;
+    let mut out = Vec::new();
+    for a in file.adapters.iter().filter(|a| a.os == "windows") {
+        for v in &a.values {
+            if let Err(why) = taken(v) {
+                out.push(format!("{} {}: {why}", a.id, v.key));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Every value the standard holds for the Dante NIC on Windows, per chip
@@ -148,10 +177,23 @@ pub fn standard_rows(standard: &Standard, text: &str) -> Result<Vec<Row>, String
             ));
         }
         for v in &a.values {
-            let Some(value) = taken(v) else { continue };
+            let Ok(value) = taken(v) else { continue };
             for d in &a.driver.allowed {
+                let service = service_of(&d.file);
+                if let Some(other) = out.iter().find(|o: &&Row| {
+                    o.service
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(service))
+                        && o.name.eq_ignore_ascii_case(&v.key)
+                        && o.value != value
+                }) {
+                    return Err(format!(
+                        "dstack's NIC standard: {service} {} is held as {} and as {value}",
+                        v.key, other.value
+                    ));
+                }
                 out.push(Row {
-                    service: Some(service_of(&d.file).to_string()),
+                    service: Some(service.to_string()),
                     name: v.key.clone(),
                     value: value.to_string(),
                     absent_pass: v.absent.as_deref() == Some("pass"),
@@ -164,10 +206,13 @@ pub fn standard_rows(standard: &Standard, text: &str) -> Result<Vec<Row>, String
         }
     }
     for rule in [&standard.eee, &standard.every_nic] {
-        let Some(off) = rule.windows.off.first() else {
+        // dasio writes and compares one value: with several, a value the
+        // standard passes would read as a must-have mismatch.
+        let [off] = rule.windows.off.as_slice() else {
             return Err(format!(
-                "dstack's NIC standard: the rule {:?} has no off value",
-                rule.name
+                "dstack's NIC standard: the rule {:?} has {} off values, dasio sets one",
+                rule.name,
+                rule.windows.off.len()
             ));
         };
         for k in &rule.windows.keywords {
@@ -292,7 +337,10 @@ pub fn rows(own: &[RegEntry]) -> Result<Vec<RegEntry>, String> {
 
 /// Where the baseline's own row holds another value than the standard on
 /// the same keyword and an overlapping driver: one line each,
-/// `<service or every NIC> <keyword>: dasio <own>, standard <standard>`.
+/// `<service or every NIC> <keyword>: dasio <own>, standard <standard>`;
+/// and where it judges an absent value otherwise than the chip's entry
+/// (`... : dasio absent fine, standard absent a problem`; a wired rule
+/// always passes an absent keyword).
 pub fn differences(
     standard: &Standard,
     text: &str,
@@ -303,22 +351,32 @@ pub fn differences(
         let Some(e) = own_row(own, r.service.as_deref(), &r.name) else {
             continue;
         };
-        if e.string.as_deref() == Some(r.value.as_str()) {
-            continue;
+        let on = r.service.as_deref().unwrap_or("every NIC");
+        let mut lines = Vec::new();
+        if e.string.as_deref() != Some(r.value.as_str()) {
+            let mine = match (&e.string, &e.computed) {
+                (Some(s), _) => s.clone(),
+                (None, Some(c)) => format!("computed {c}"),
+                (None, None) => super::want_reg(e).map_or_else(String::new, |v| super::show(&v)),
+            };
+            lines.push(format!(
+                "{on} {}: dasio {mine}, standard {}",
+                r.name, r.value
+            ));
         }
-        let mine = match (&e.string, &e.computed) {
-            (Some(s), _) => s.clone(),
-            (None, Some(c)) => format!("computed {c}"),
-            (None, None) => format!("{:?}", super::want_reg(e)),
-        };
-        let line = format!(
-            "{} {}: dasio {mine}, standard {}",
-            r.service.as_deref().unwrap_or("every NIC"),
-            r.name,
-            r.value
-        );
-        if !out.contains(&line) {
-            out.push(line);
+        if r.service.is_some() && e.absent_ok != r.absent_pass {
+            let absent = |fine: bool| if fine { "fine" } else { "a problem" };
+            lines.push(format!(
+                "{on} {}: dasio absent {}, standard absent {}",
+                r.name,
+                absent(e.absent_ok),
+                absent(r.absent_pass)
+            ));
+        }
+        for line in lines {
+            if !out.contains(&line) {
+                out.push(line);
+            }
         }
     }
     Ok(out)

@@ -270,7 +270,8 @@ fn the_baseline_holds_eee_off_on_every_dante_nic() {
     // One row per driver family of dstack's NIC standard and one for every
     // other NIC (dasio#278), each must-have, none stopping the device on an
     // absent keyword.
-    assert!(only.registry.len() >= 3, "{:?}", only.registry);
+    // 4 drivers of the standard's chips, 3 keywords, and 3 every-NIC rows.
+    assert_eq!(only.registry.len(), 15, "{:?}", only.registry);
     assert!(
         only.registry.iter().all(|e| e.must && e.absent_ok),
         "{:?}",
