@@ -357,20 +357,6 @@ nic_service = "rt640x64"
 why = "the Dante NIC's receive-side scaling on the system CPUs only, without CPU 0 (every timer DPC) when there are 2 or more: per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120); FOH 1-3, dsg 0 (the CPU layout, dasio#128)"
 
 [[registry]]
-key = '{nic_class}'
-name = "*WakeOnMagicPacket"
-string = "1"
-nic_service = "rt640x64"
-why = "a PC that hangs in a warm restart (FOH at EXPO 6000) restarts as a shutdown plus a magic packet (dasio#26). dstack's NIC standard says 0 for this chip: dasio keeps 1, the difference is on dasio#278"
-
-[[registry]]
-key = '{nic_class}'
-name = "S5WakeOnLan"
-string = "1"
-nic_service = "rt640x64"
-why = "the magic packet wakes the PC from a full shutdown (S5), dasio#26. dstack's NIC standard says 0 for this chip: dasio keeps 1, the difference is on dasio#278"
-
-[[registry]]
 key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS\dstack Dante leg mDNS cap'
 name = "Version"
 string = "2.0"

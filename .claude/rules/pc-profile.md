@@ -60,8 +60,9 @@ paths:
   `eee` keyword: absent fine; `MUST_PRESENT`, the rt640x64 timing values:
   absent a problem). A baseline row with the same keyword on an overlapping
   driver wins and the standard's row is not added; where its value differs,
-  `differences` lists it and a test pins the list (today only rt640x64
-  `*WakeOnMagicPacket`/`S5WakeOnLan` 1, the WoL restart of dasio#26). A value
+  `differences` lists it and a test pins the list (today only LSO absent
+  fine on rt640x64 and rtu53cx22x64, dasio#24; the WoL rows of dasio#26 went
+  at v0.6.254, standard v11 holds them 1). A value
   the standard should change is asked of dstack, never typed into the
   baseline. `PnPCapabilities` (`compare: bits`) and `link:*` are not taken.
   Moving the dstack tag moves these values: read `differences` and the new

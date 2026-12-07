@@ -1,6 +1,8 @@
 //! A dasio PC wakes by a magic packet from a full shutdown (dasio#26): FOH
 //! hangs in a warm restart at its RAM's EXPO speed, so a remote restart is a
 //! shutdown plus Wake-on-LAN, and the baseline must not turn either off.
+//! Since dstack v0.6.254 (NIC standard v11) the values come from dstack's
+//! standard, not from dasio's own rows (dasio#278).
 
 use super::super::*;
 
