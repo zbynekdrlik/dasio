@@ -359,3 +359,38 @@ fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_to_the_system_c
     assert_eq!(gpu[0].dword, Some(4));
     assert_eq!(gpu[1].binary.as_deref(), Some("0f00000000000000"));
 }
+
+#[test]
+fn a_device_two_selectors_match_gets_each_value_once_from_the_first() {
+    let entries = profile(&format!(
+        "{}{}{}",
+        entry(HDA, "DevicePolicy", 4),
+        entry(
+            r"{device:class=system}\Interrupt Management\Affinity Policy",
+            "DevicePolicy",
+            5
+        ),
+        entry(
+            r"{device:class=System}\Interrupt Management\Affinity Policy",
+            "Other",
+            6
+        ),
+    ))
+    .registry;
+    let (out, _) = expand(&entries, &pc());
+    let got: Vec<(String, String, Option<u32>)> = out
+        .iter()
+        .map(|e| (e.key.clone(), e.name.clone(), e.dword))
+        .collect();
+    let a = pin_key(r"PCI\VEN_1002&DEV_1640\A");
+    let b = pin_key(r"PCI\VEN_1022&DEV_15E3\B");
+    assert_eq!(
+        got,
+        vec![
+            (a.clone(), "DevicePolicy".into(), Some(4)),
+            (b.clone(), "DevicePolicy".into(), Some(4)),
+            (a, "Other".into(), Some(6)),
+            (b, "Other".into(), Some(6)),
+        ]
+    );
+}

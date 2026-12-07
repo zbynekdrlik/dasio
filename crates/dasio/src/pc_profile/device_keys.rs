@@ -101,7 +101,8 @@ pub fn device_key(device: &str, rest: &str) -> String {
 }
 
 /// `entries` with every selector entry replaced by one literal entry per
-/// matching device (in the list's order, devices by instance path), and the
+/// matching device (in the list's order, devices by instance path; a device
+/// value two selectors give comes once, from the first), and the
 /// problem when the device list was unreadable (then the selector entries
 /// are left out: nothing is read or planned for them). The list is read
 /// once, and only when an entry has a selector.
@@ -133,10 +134,17 @@ pub fn expand(entries: &[RegEntry], r: &dyn Reader) -> (Vec<RegEntry>, Option<Pr
         let Ok((sel, rest)) = split(&e.key) else {
             continue;
         };
-        out.extend(devices.iter().filter(|d| sel.matches(d)).map(|d| RegEntry {
-            key: device_key(&d.instance, rest),
-            ..e.clone()
-        }));
+        for d in devices.iter().filter(|d| sel.matches(d)) {
+            let key = device_key(&d.instance, rest);
+            // A device two selectors match (a controller of service X and
+            // class Y) gets the value once: the first entry's.
+            if !out
+                .iter()
+                .any(|o| o.key.eq_ignore_ascii_case(&key) && o.name.eq_ignore_ascii_case(&e.name))
+            {
+                out.push(RegEntry { key, ..e.clone() });
+            }
+        }
     }
     (out, problem)
 }
