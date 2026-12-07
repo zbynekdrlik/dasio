@@ -221,11 +221,12 @@ fn the_shipped_baseline_computes_foh_s_nic_interrupts_and_rxd_cpu() {
         Value::Binary(vec![0x0f, 0, 0, 0, 0, 0, 0, 0])
     );
     assert_eq!(get("DevicePolicy"), Value::Dword(4));
-    // Only on the PCIe Realtek: a USB NIC's interrupts are its xHCI's.
+    // Only on the PCIe Realtek: a USB NIC's interrupts are its xHCI's
+    // (other devices' pins are `{device:...}` entries, dasio#26).
     assert!(
         b.registry
             .iter()
-            .filter(|e| e.key.contains("Affinity Policy"))
+            .filter(|e| e.key.starts_with("{nic_device}") && e.key.contains("Affinity Policy"))
             .all(|e| e.nic_service.as_deref() == Some("rt640x64"))
     );
 }
@@ -280,7 +281,13 @@ fn an_older_profile_s_own_values_win_over_the_computed_ones() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(p.instances, None);
     let one = |name: &str| {
-        let all: Vec<_> = p.registry.iter().filter(|e| e.name == name).collect();
+        // The site's and the Dante NIC's entries; other devices' pins
+        // are `{device:...}` entries of the same names (dasio#26).
+        let all: Vec<_> = p
+            .registry
+            .iter()
+            .filter(|e| e.name == name && !e.key.starts_with("{device:"))
+            .collect();
         assert_eq!(
             all.len(),
             1,
@@ -505,7 +512,13 @@ fn a_site_s_own_rss_values_win_over_the_computed_ones() {
     let p = load(&file, 32).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let one = |name: &str| {
-        let all: Vec<_> = p.registry.iter().filter(|e| e.name == name).collect();
+        // The site's and the Dante NIC's entries; other devices' pins
+        // are `{device:...}` entries of the same names (dasio#26).
+        let all: Vec<_> = p
+            .registry
+            .iter()
+            .filter(|e| e.name == name && !e.key.starts_with("{device:"))
+            .collect();
         assert_eq!(all.len(), 1, "{name}");
         want_reg(all[0]).unwrap()
     };
