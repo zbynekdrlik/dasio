@@ -1,7 +1,9 @@
 //! The PC's network interfaces and their link state, for `single_nic`
 //! (dasio#26): iphlpapi's `GetIfTable2`, one row per NDIS interface.
 
-use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+};
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::core::GUID;
 
@@ -28,9 +30,10 @@ fn text(w: &[u16]) -> String {
     String::from_utf16_lossy(&w[..end])
 }
 
-/// Every interface but a filter driver's: its GUID, name, description,
-/// whether it is physical (a connector present, the set `Get-NetAdapter
-/// -Physical` lists) and up (`OperStatus` up).
+/// Every interface but a filter driver's, hidden ones included: its GUID,
+/// name, description, whether it is physical (a connector present, as
+/// `Get-NetAdapter -Physical -IncludeHidden` lists) and up (`OperStatus`
+/// up).
 pub fn read() -> Result<Vec<Link>, String> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: a writable pointer; the call allocates the table, freed below.
@@ -44,9 +47,12 @@ pub fn read() -> Result<Vec<Link>, String> {
     if table.is_null() {
         return Err("GetIfTable2: no table".into());
     }
-    // SAFETY: the table the call returned holds `NumEntries` rows in a row.
+    // SAFETY: the table the call returned: `Table` is a C flexible array
+    // holding `NumEntries` rows in a row, so the rows are reached through a
+    // raw pointer to its start, never through the one-row Rust array.
     let rows = unsafe {
-        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+        let first = std::ptr::addr_of!((*table).Table).cast::<MIB_IF_ROW2>();
+        std::slice::from_raw_parts(first, (*table).NumEntries as usize)
     };
     let links = rows
         .iter()

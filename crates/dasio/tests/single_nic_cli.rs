@@ -1,6 +1,6 @@
 //! `single_nic` (dstack two-networks standard §6 item 1, dasio#26) on a
 //! GitHub-hosted Windows runner: the adapters dasio reads match
-//! `Get-NetAdapter -Physical`, and `dasio pc-profile check` names every
+//! `Get-NetAdapter -Physical -IncludeHidden`, and `dasio pc-profile check` names every
 //! physical adapter up beside the Dante NIC while `apply --plan` plans
 //! nothing for them. Read only: no adapter is touched.
 #![cfg(windows)]
@@ -19,13 +19,14 @@ struct Ps {
     up: bool,
 }
 
-/// `Get-NetAdapter -Physical`, one `guid|name|description|status` line each.
+/// `Get-NetAdapter -Physical -IncludeHidden` (dasio reads hidden adapters
+/// too), one `guid|name|description|status` line each.
 fn physical_by_powershell() -> Vec<Ps> {
     let out = Command::new("powershell")
         .args([
             "-NoProfile",
             "-Command",
-            "Get-NetAdapter -Physical | Sort-Object ifIndex | ForEach-Object { \"$($_.InterfaceGuid)|$($_.Name)|$($_.InterfaceDescription)|$($_.Status)\" }",
+            "Get-NetAdapter -Physical -IncludeHidden | Sort-Object ifIndex | ForEach-Object { \"$($_.InterfaceGuid)|$($_.Name)|$($_.InterfaceDescription)|$($_.Status)\" }",
         ])
         .output()
         .unwrap();
@@ -122,11 +123,13 @@ fn check_names_every_other_physical_adapter_up_and_plan_touches_none() {
     if others.is_empty() {
         assert!(lines.is_empty(), "{check}");
     } else {
+        // Named in the order Windows lists them, so each on its own.
         assert_eq!(lines.len(), 1, "{check}");
-        assert!(
-            lines[0].contains(&format!("also up: {}", others.join(", "))),
-            "{check}"
-        );
+        assert!(lines[0].contains("also up: "), "{check}");
+        for o in &others {
+            assert!(lines[0].contains(o.as_str()), "{o} not named:\n{check}");
+        }
+        assert_eq!(lines[0].matches("), ").count() + 1, others.len(), "{check}");
     }
     // Check only: the plan is the same with and without it.
     let plan = run("plan", &nic.guid, true, &["apply", "--plan"]);

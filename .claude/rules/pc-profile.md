@@ -309,8 +309,9 @@ paths:
   (dsg runs two NICs). `pc_profile::single_nic::check`: one non-must
   problem `single NIC (...): also up: <name> (<description>), ...` naming
   every PHYSICAL adapter up other than `nic_guid` (physical = connector
-  present and not a filter interface, the set `Get-NetAdapter -Physical`
-  lists; a vSwitch, tunnel or loopback up does not count), and one when
+  present and not a filter interface, hidden ones included: the set
+  `Get-NetAdapter -Physical -IncludeHidden` lists; a vSwitch, tunnel or
+  loopback up does not count), and one when
   the Dante NIC is not up or not there; an unreadable list or a profile
   without `nic_guid` is one line. Read (`GetIfTable2`,
   `pc_profile/windows/links.rs`) only when set. Check only: `apply` never

@@ -24,7 +24,8 @@ pub struct Link {
     /// Its description (the driver's adapter name).
     pub description: String,
     /// A physical adapter (a connector present, as `Get-NetAdapter
-    /// -Physical` lists it): not a virtual switch, tunnel or loopback.
+    /// -Physical -IncludeHidden` lists it, a hidden one too): not a virtual
+    /// switch, tunnel or loopback.
     pub physical: bool,
     /// Operationally up.
     pub up: bool,
