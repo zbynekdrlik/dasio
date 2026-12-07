@@ -6,7 +6,7 @@ A Windows ASIO driver whose audio goes straight to our own Dante device (one dev
 Design: `docs/design/2026-10-29-dante-asio-design.md`; MVP plan: `docs/plans/2026-10-29-dante-asio-mvp-plan.md`.
 
 - Branches: `dev` and `main` only; PRs dev → main; merge commits.
-- No local cargo: GitHub CI (`ubuntu-latest`, `windows-latest`) builds and tests.
+- GitHub CI (`ubuntu-latest`, `windows-latest`) is the gate. The dev box has cargo too (7.12.2026): `cargo fmt`, `cargo test -p dasio --lib`, `cargo clippy --target x86_64-pc-windows-gnu --all-targets` (compiles the Windows glue), `cargo deny`, `cargo mutants --in-diff` run before a push; Windows runtime tests only on CI.
 - CI runs only on pushes to main/dev and PRs into them. A worker branch gets its CI by being merged into dev, never through a draft PR into dev: that PR's version check fails at dev's own version and stays on the head SHA as a red check, leaving the dev→main PR UNSTABLE (PR #217).
 - Version: `[workspace.package].version`; dev > main on PRs (`scripts/check_version.py`). Cargo.lock holds it three times (asio-driver, dasio, shm): bump all three, or CI's `cargo deny --locked` fails.
 - No site data in the repo: addresses, real device and channel names live only in the PC's config.

@@ -394,3 +394,70 @@ fn a_device_two_selectors_match_gets_each_value_once_from_the_first() {
         ]
     );
 }
+
+/// FOH 7.12.2026: the site held a device's pin with a literal `Enum\...`
+/// key while the baseline holds the same value through a selector; both
+/// came out of the expansion, so `apply` wrote one value and `check`
+/// wanted the other, forever. The site's literal entry wins, as merge
+/// promises for the same key and name.
+#[test]
+fn a_literal_site_entry_wins_over_the_baseline_selector_on_the_same_device() {
+    let b = pin_key(r"PCI\VEN_1022&DEV_15E3\B");
+    let base = profile(&entry(HDA, "DevicePolicy", 4));
+    let site = profile(&entry(&b, "DevicePolicy", 5));
+    let merged = merge(&base, &site);
+    let (out, _) = expand(&merged.registry, &pc());
+    let on_b: Vec<Option<u32>> = out
+        .iter()
+        .filter(|e| e.key.eq_ignore_ascii_case(&b) && e.name == "DevicePolicy")
+        .map(|e| e.dword)
+        .collect();
+    assert_eq!(on_b, vec![Some(5)], "{out:?}");
+    // The other controller still gets the baseline's value.
+    let a = pin_key(r"PCI\VEN_1002&DEV_1640\A");
+    assert!(
+        out.iter()
+            .any(|e| e.key == a && e.name == "DevicePolicy" && e.dword == Some(4)),
+        "{out:?}"
+    );
+}
+
+/// The literal wins wherever it sits (before the selector too), only for
+/// its own value name, and keeps a must-have selector's `must`.
+#[test]
+fn a_literal_wins_in_any_order_for_its_name_only_and_keeps_must() {
+    let b = pin_key(r"PCI\VEN_1022&DEV_15E3\B");
+    let mut entries = profile(&format!(
+        "{}{}{}",
+        entry(&b, "DevicePolicy", 5),
+        entry(HDA, "DevicePolicy", 4),
+        entry(HDA, "Other", 7),
+    ))
+    .registry;
+    entries[1].must = true;
+    let (out, _) = expand(&entries, &pc());
+    let on_b: Vec<(&str, Option<u32>, bool)> = out
+        .iter()
+        .filter(|e| e.key.eq_ignore_ascii_case(&b))
+        .map(|e| (e.name.as_str(), e.dword, e.must))
+        .collect();
+    assert_eq!(
+        on_b,
+        vec![("DevicePolicy", Some(5), true), ("Other", Some(7), false)],
+        "{out:?}"
+    );
+    // A literal that beats no must-have selector stays as written.
+    let plain = profile(&format!(
+        "{}{}",
+        entry(&b, "DevicePolicy", 5),
+        entry(HDA, "DevicePolicy", 4)
+    ))
+    .registry;
+    let (out, _) = expand(&plain, &pc());
+    assert!(
+        out.iter()
+            .filter(|e| e.key.eq_ignore_ascii_case(&b))
+            .all(|e| !e.must),
+        "{out:?}"
+    );
+}

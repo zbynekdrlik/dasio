@@ -102,7 +102,8 @@ pub fn device_key(device: &str, rest: &str) -> String {
 
 /// `entries` with every selector entry replaced by one literal entry per
 /// matching device (in the list's order, devices by instance path; a device
-/// value two selectors give comes once, from the first), and the
+/// value two selectors give comes once, from the first; a literal entry for
+/// the same key and name wins over the selectors' value), and the
 /// problem when the device list was unreadable (then the selector entries
 /// are left out: nothing is read or planned for them). The list is read
 /// once, and only when an entry has a selector.
@@ -125,6 +126,7 @@ pub fn expand(entries: &[RegEntry], r: &dyn Reader) -> (Vec<RegEntry>, Option<Pr
     };
     devices.sort_by(|a, b| a.instance.cmp(&b.instance));
     let mut out = Vec::with_capacity(entries.len());
+    let mut must: Vec<(String, String)> = Vec::new();
     for e in entries {
         if !has_selector(&e.key) {
             out.push(e.clone());
@@ -137,13 +139,32 @@ pub fn expand(entries: &[RegEntry], r: &dyn Reader) -> (Vec<RegEntry>, Option<Pr
         for d in devices.iter().filter(|d| sel.matches(d)) {
             let key = device_key(&d.instance, rest);
             // A device two selectors match (a controller of service X and
-            // class Y) gets the value once: the first entry's.
-            if !out
-                .iter()
-                .any(|o| o.key.eq_ignore_ascii_case(&key) && o.name.eq_ignore_ascii_case(&e.name))
-            {
+            // class Y) gets the value once: the first entry's. A literal
+            // entry for the same key and name, anywhere in the list (a site's
+            // own pin after the baseline's selector), wins over every selector.
+            let same = |o: &RegEntry| {
+                o.key.eq_ignore_ascii_case(&key) && o.name.eq_ignore_ascii_case(&e.name)
+            };
+            let literal = entries.iter().any(|o| !has_selector(&o.key) && same(o));
+            if literal {
+                // The literal keeps what dasio needs: a must-have selector
+                // stays must-have on the device it would have pinned.
+                if e.must {
+                    must.push((key, e.name.clone()));
+                }
+                continue;
+            }
+            if !out.iter().any(same) {
                 out.push(RegEntry { key, ..e.clone() });
             }
+        }
+    }
+    for o in &mut out {
+        if must
+            .iter()
+            .any(|(k, n)| o.key.eq_ignore_ascii_case(k) && o.name.eq_ignore_ascii_case(n))
+        {
+            o.must = true;
         }
     }
     (out, problem)
