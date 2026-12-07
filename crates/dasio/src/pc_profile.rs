@@ -11,7 +11,10 @@
 //!   list of strings (REG_MULTI_SZ, e.g. a NIC's `SubnetMask`), or binary
 //!   as hex). `{nic_class}` and `{nic_device}` in a key stand for
 //!   the Dante NIC's class key and its Enum `Device Parameters` key, found
-//!   from `nic_guid`. Also under [`SYSTEM_HIVE`] (dasio#191): SYSTEM's own
+//!   from `nic_guid`. `{device:service=X}` / `{device:class=X}` stands for
+//!   the `Device Parameters` key of every present PCI device of that driver
+//!   service or setup class, one entry each ([`device_keys`], dasio#26).
+//!   Also under [`SYSTEM_HIVE`] (dasio#191): SYSTEM's own
 //!   hive, the HKCU of dasio's process, where a driver dasio loads keeps
 //!   its per-user settings (the SoundGrid ASIO buffer).
 //! - `[[ini]]`: one `key=value` line of an ini file (Process Lasso's).
@@ -57,6 +60,7 @@ use serde::Deserialize;
 pub mod absent;
 mod baseline;
 pub mod device;
+pub mod device_keys;
 pub mod hold;
 pub mod keep;
 pub mod layout;
@@ -74,6 +78,7 @@ pub use baseline::{
     BASELINE, MUST_HAVE, baseline, baseline_only, load, load_merged, merge, must_have_failure,
 };
 pub use device::{Adapter, DevState, DeviceEntry, Devices};
+pub use device_keys::PciDevice;
 pub use layout::{Layout, resolve};
 pub use nic_driver::NicDriverEntry;
 pub use os_text::{parse_bcdedit, parse_task_xml};
@@ -199,7 +204,9 @@ impl Profile {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RegEntry {
-    /// `HKLM\...`, possibly with `{nic_class}` / `{nic_device}`.
+    /// `HKLM\...`, possibly with `{nic_class}` / `{nic_device}`, or a
+    /// device selector `{device:service=X}` / `{device:class=X}`
+    /// ([`device_keys`]).
     pub key: String,
     pub name: String,
     #[serde(default)]
@@ -367,6 +374,10 @@ pub trait Reader {
     fn reserved_cpus(&self) -> Result<Option<u64>, String>;
     /// The PC's devices, for `[[device]]` ([`device`]).
     fn devices(&self) -> &dyn Devices;
+    /// The present PCI devices with their driver service and setup class,
+    /// for `{device:...}` keys ([`device_keys`], dasio#26); read only for a
+    /// profile naming one.
+    fn pci_devices(&self) -> Result<Vec<PciDevice>, String>;
     /// Every running process the keeper could open to set, with the PC's
     /// CPUs, for `others_affinity` ([`keep::others_problem`], dasio#185);
     /// read only for a profile naming it.
@@ -514,6 +525,9 @@ fn parse_with(text: &str, need_nic_guid: bool) -> Result<Profile, String> {
                 "registry {}\\{}: give exactly one of dword, string, binary (binary as hex), multi_sz, qword",
                 r.key, r.name
             ));
+        }
+        if device_keys::has_selector(&r.key) {
+            device_keys::split(&r.key).map_err(|e| format!("registry {e}"))?;
         }
         if need_nic_guid && on_nic(&r.key) && p.nic_guid.is_none() {
             return Err(format!("registry {}: needs nic_guid", r.key));
@@ -720,7 +734,11 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
                 .any(|e| e.must && (e.nic_service.is_some() || nic_unread(e, r))),
         });
     }
-    for e in &p.registry {
+    // Each `{device:...}` entry as one entry per matching device
+    // (dasio#26); an unreadable device list is one problem.
+    let (registry, unread) = device_keys::expand(&p.registry, r);
+    out.extend(unread);
+    for e in &registry {
         let Some(want) = want_reg(e) else { continue };
         if !applies(e, r) || nic_unread(e, r) {
             continue;
@@ -939,7 +957,10 @@ fn driver_owned(key: &str, name: &str) -> bool {
 /// missing-NIC problem names it).
 pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
     let mut out = Vec::new();
-    for e in &p.registry {
+    // A device list that cannot be read plans nothing for its entries (the
+    // check names it).
+    let (registry, _) = device_keys::expand(&p.registry, r);
+    for e in &registry {
         let Some(want) = want_reg(e) else { continue };
         if !applies(e, r) || e.check_only || driver_owned(&e.key, &e.name) || nic_unread(e, r) {
             continue;
@@ -989,6 +1010,15 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
 pub fn takes_effect(a: &Action) -> &'static str {
     match a {
         Action::Reg { key, .. } if key.starts_with("{nic_") => "a restart of the Dante NIC",
+        // A device's own parameters (its interrupt pin, `{device:...}`,
+        // dasio#26) are read when its driver starts.
+        Action::Reg { key, .. }
+            if key
+                .to_ascii_lowercase()
+                .starts_with(r"hklm\system\currentcontrolset\enum\") =>
+        {
+            "a restart of that device (or a reboot)"
+        }
         // apply sets a power-plan value with powercfg and activates the
         // plan (dasio#128).
         a if powercfg_commands(a).is_some() => {

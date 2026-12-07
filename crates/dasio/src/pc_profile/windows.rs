@@ -279,6 +279,10 @@ impl Reader for Pc {
         self
     }
 
+    fn pci_devices(&self) -> Result<Vec<super::PciDevice>, String> {
+        device::pci_devices()
+    }
+
     fn absent(&self, e: &AbsentEntry) -> Result<Vec<String>, String> {
         let one = |there: bool, what: &str| {
             if there {

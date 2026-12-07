@@ -6,13 +6,14 @@
 //! too.
 
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_DISABLE_PERSIST, CM_DISABLE_UI_NOT_OK, CM_DRP_CONFIGFLAGS, CM_Disable_DevNode,
-    CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW,
-    CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_ID_List_SizeW,
-    CM_Get_Device_ID_ListW, CM_Get_Device_IDW, CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL,
-    CM_LOCATE_DEVNODE_PHANTOM, CM_Locate_DevNodeW, CM_Set_DevNode_Registry_PropertyW,
-    CONFIGFLAG_DISABLED, CONFIGRET, CR_BUFFER_SMALL, CR_NO_SUCH_DEVNODE, CR_NO_SUCH_VALUE,
-    CR_REMOVE_VETOED, CR_SUCCESS, DN_HAS_PROBLEM, MAX_DEVICE_ID_LEN,
+    CM_DISABLE_PERSIST, CM_DISABLE_UI_NOT_OK, CM_DRP_CLASS, CM_DRP_CONFIGFLAGS, CM_DRP_SERVICE,
+    CM_Disable_DevNode, CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_ENUMERATOR,
+    CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Registry_PropertyW,
+    CM_Get_DevNode_Status, CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_Get_Device_IDW,
+    CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL, CM_LOCATE_DEVNODE_PHANTOM, CM_Locate_DevNodeW,
+    CM_Set_DevNode_Registry_PropertyW, CONFIGFLAG_DISABLED, CONFIGRET, CR_BUFFER_SMALL,
+    CR_NO_SUCH_DEVNODE, CR_NO_SUCH_VALUE, CR_REMOVE_VETOED, CR_SUCCESS, DN_HAS_PROBLEM,
+    MAX_DEVICE_ID_LEN,
 };
 use windows_sys::Win32::Devices::Properties::{
     DEVPKEY_Device_Children, DEVPKEY_Device_LastArrivalDate, DEVPKEY_Device_RemovalRelations,
@@ -21,6 +22,7 @@ use windows_sys::Win32::Devices::Properties::{
 use windows_sys::Win32::Foundation::DEVPROPKEY;
 
 use super::super::device::{Adapter, DevState, Devices, PROBLEM_DISABLED};
+use super::super::device_keys::PciDevice;
 use super::super::multi_sz_from_wide;
 use super::{Pc, from_wide, wide};
 
@@ -157,11 +159,70 @@ pub fn chain(id: &str) -> Vec<String> {
 }
 
 /// The present devices of the network adapters' setup class
-/// (`CM_Get_Device_ID_List`, class + present filter), read again (a few
-/// times) when the list grew between its size and its read.
+/// (`CM_Get_Device_ID_List`, class + present filter).
 fn net_ids() -> Result<Vec<String>, String> {
-    let w = wide(NET_CLASS_GUID);
-    let flags = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
+    id_list(
+        NET_CLASS_GUID,
+        CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT,
+    )
+}
+
+/// A devnode's string property `prop` (`CM_DRP_SERVICE`, `CM_DRP_CLASS`);
+/// `None` when it has none.
+fn drp_text(dev: u32, prop: u32, what: &str) -> Result<Option<String>, String> {
+    // A service name is at most 256 units (MAX_SERVICE_NAME_LEN), a class
+    // name 32 (MAX_CLASS_NAME_LEN); one more for the NUL.
+    let mut buf = [0u16; 257];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    let mut kind = 0u32;
+    // SAFETY: a buffer of `len` bytes for a REG_SZ property.
+    let cr = unsafe {
+        CM_Get_DevNode_Registry_PropertyW(
+            dev,
+            prop,
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            0,
+        )
+    };
+    match cr {
+        CR_SUCCESS => Ok(Some(from_wide(&buf)).filter(|s| !s.is_empty())),
+        CR_NO_SUCH_VALUE => Ok(None),
+        cr => Err(cr_text(what, cr)),
+    }
+}
+
+/// The present devices the PCI bus enumerated, with their driver service
+/// and setup class, for `{device:...}` keys (dasio#26):
+/// `CM_Get_Device_ID_List` by enumerator, which lists phantoms (a card once
+/// seen) too, each kept when its devnode is present (`CM_Locate_DevNode`
+/// without the phantom flag, as `[[device]]` reads it). The class is the
+/// configuration manager's (`CM_DRP_CLASS`): the Enum key's `Class` value
+/// is not there on Windows Server 2025 (runner, 7.12.2026).
+pub fn pci_devices() -> Result<Vec<PciDevice>, String> {
+    let mut out = Vec::new();
+    for id in id_list("PCI", CM_GETIDLIST_FILTER_ENUMERATOR)? {
+        let Some((dev, true)) = locate(&id).map_err(|e| format!("{id}: {e}"))? else {
+            continue;
+        };
+        let text = |prop, what| drp_text(dev, prop, what).map_err(|e| format!("{id}: {e}"));
+        let service = text(CM_DRP_SERVICE, "reading Service")?;
+        let class = text(CM_DRP_CLASS, "reading Class")?;
+        out.push(PciDevice {
+            instance: id,
+            service,
+            class,
+        });
+    }
+    Ok(out)
+}
+
+/// The devices `filter` (a class GUID or an enumerator, as `flags` say)
+/// lists, read again (a few times) when the list grew between its size and
+/// its read.
+fn id_list(filter: &str, flags: u32) -> Result<Vec<String>, String> {
+    let w = wide(filter);
     for _ in 0..LIST_TRIES {
         let mut len = 0u32;
         // SAFETY: an out length and a NUL-terminated filter.

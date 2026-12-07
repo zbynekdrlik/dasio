@@ -631,6 +631,36 @@ fn what_stops_with_a_device_is_its_children_and_its_removal_relations() {
 }
 
 #[test]
+fn every_present_pci_device_is_read_with_its_service_and_class() {
+    // dasio#26: `{device:...}` keys match the present PCI devices by driver
+    // service and setup class, as Windows' own PnP module lists them.
+    use dasio::pc_profile::{Reader, parse, windows::Pc};
+    let pc = Pc::new(&parse("name = \"ci\"\n").unwrap());
+    let line = |id: &str, service: Option<&str>, class: Option<&str>| {
+        format!("{id}|{}|{}", service.unwrap_or(""), class.unwrap_or("")).to_ascii_uppercase()
+    };
+    let mut ours: Vec<String> = pc
+        .pci_devices()
+        .unwrap()
+        .iter()
+        .map(|d| line(&d.instance, d.service.as_deref(), d.class.as_deref()))
+        .collect();
+    ours.sort();
+    let mut windows: Vec<String> = ps(
+        "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'PCI\\*' } | ForEach-Object { \"$($_.InstanceId)|$($_.Service)|$($_.Class)\" }",
+    )
+    .iter()
+    .map(|l| l.to_ascii_uppercase())
+    .collect();
+    windows.sort();
+    eprintln!("PCI devices: {ours:?}");
+    // The runner has PCI devices (7.12.2026: two stornvme NVMe, one mlx5
+    // NIC): an empty list would prove nothing.
+    assert!(!ours.is_empty(), "no present PCI device read");
+    assert_eq!(ours, windows);
+}
+
+#[test]
 fn check_refuses_a_network_adapter_and_a_device_the_dante_nic_hangs_on() {
     // dasio#181: through the exe, read only (--plan disables nothing): an
     // adapter of the runner that is not the Dante NIC (no matter its
