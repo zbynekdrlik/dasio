@@ -1,7 +1,7 @@
 //! Device selectors in `[[registry]]` keys (dasio#26): `{device:service=X}`
 //! or `{device:class=X}` stands for the `Device Parameters` key of EVERY
-//! present PCI device whose driver service (Enum key `Service`) or setup
-//! class (Enum key `Class`) is `X`, case ignored, as `{nic_device}` stands
+//! present PCI device whose driver service (`CM_DRP_SERVICE`) or setup
+//! class (`CM_DRP_CLASS`) is `X`, case ignored, as `{nic_device}` stands
 //! for the Dante NIC's. The baseline pins the interrupts of the GPU, the HD
 //! Audio controllers, NVMe and PCI audio cards to the system CPUs with it
 //! (FOH B49, 7.12.2026: set by hand before, so a reinstall lost them).
@@ -25,9 +25,9 @@ const ENUM: &str = r"HKLM\SYSTEM\CurrentControlSet\Enum\";
 pub struct PciDevice {
     /// Its device instance path, e.g. `PCI\VEN_1002&DEV_164E&...\4&...`.
     pub instance: String,
-    /// Its driver service (Enum key `Service`), when it has one.
+    /// Its driver service (`CM_DRP_SERVICE`), when it has one.
     pub service: Option<String>,
-    /// Its setup class name (Enum key `Class`), when it has one.
+    /// Its setup class name (`CM_DRP_CLASS`), when it has one.
     pub class: Option<String>,
 }
 

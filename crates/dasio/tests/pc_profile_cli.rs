@@ -654,6 +654,9 @@ fn every_present_pci_device_is_read_with_its_service_and_class() {
     .collect();
     windows.sort();
     eprintln!("PCI devices: {ours:?}");
+    // The runner has PCI devices (7.12.2026: two stornvme NVMe, one mlx5
+    // NIC): an empty list would prove nothing.
+    assert!(!ours.is_empty(), "no present PCI device read");
     assert_eq!(ours, windows);
 }
 

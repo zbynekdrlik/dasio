@@ -261,8 +261,9 @@ paths:
   (dasio#26, 0.1.198+; in a site file an older dasio reports each such
   entry as a problem, `only HKLM\ ... keys`). The key
   stands for the `Enum\<instance>\Device Parameters` key of EVERY present
-  PCI device (`PCI\` instance path, `CM_Locate_DevNode` present) whose Enum
-  `Service` / `Class` is X (case ignored); `pc_profile::device_keys::expand`
+  PCI device (`PCI\` instance path, `CM_Locate_DevNode` present) whose
+  driver service / setup class (`CM_DRP_SERVICE` / `CM_DRP_CLASS`; the Enum
+  key's `Class` value is not there on Server 2025) is X (case ignored); `pc_profile::device_keys::expand`
   turns the entry into one literal entry per device before the check and
   the plan, so a problem names the device's own key and `apply` prints
   `takes effect after a restart of that device (or a reboot)`. No such
