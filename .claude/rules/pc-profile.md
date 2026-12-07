@@ -291,7 +291,10 @@ paths:
   turns the entry into one literal entry per device before the check and
   the plan, so a problem names the device's own key and `apply` prints
   `takes effect after a restart of that device (or a reboot)`. No such
-  device: no entry, no problem. The device list unreadable: ONE non-must
+  device: no entry, no problem. A site's literal `Enum\...` entry for the
+  same key and name wins over a selector's expansion (0.1.202, dasio#26: FOH's
+  site NVMe pins and the baseline's `service=stornvme` made apply and check
+  disagree forever); better still, drop such a site copy. The device list unreadable: ONE non-must
   problem, its entries not read or planned. A malformed selector is a
   parse error. The baseline pins DevicePolicy 4 + AssignmentSetOverride
   `system_cpus` for `class=Display` (GPU), `service=HDAudBus` (the HD
