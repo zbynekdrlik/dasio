@@ -702,3 +702,35 @@ fn a_line_carries_the_largest_peak_and_the_first_events_grid() {
     assert_eq!(l.len(), 1);
     assert_eq!((l[0].steps, l[0].grid), (9000, 1000 % 128));
 }
+
+#[test]
+fn a_line_counts_the_recent_lines_on_its_grid_over_ticks() {
+    let mut t = Tracker::default();
+    // Three lines on grid 5, the third exactly CLUSTER after the first.
+    let l = t.lines(&jumps_at(&[(0, 5), (1, 128 + 7)]), 128);
+    assert_eq!((l[0].cluster, l[1].cluster), (1, 1));
+    let l = t.lines(&jumps_at(&[(0, 128 * 10 + 5)]), 128);
+    assert_eq!(l[0].cluster, 2);
+    assert!(!candidate(l[0].cluster));
+    let l = t.lines(&jumps_at(&[(0, CLUSTER + 5)]), 128);
+    assert_eq!((l[0].grid, l[0].cluster), (5, 3));
+    assert!(candidate(l[0].cluster));
+    // A block after that, the first (CLUSTER + 128 back) has left; the
+    // line at 1285 and the one at CLUSTER + 5 are still counted.
+    let l = t.lines(&jumps_at(&[(1, CLUSTER + 128 + 5)]), 128);
+    assert_eq!((l[0].grid, l[0].cluster), (5, 3));
+    // Two lines of one tick on one grid count each other in order.
+    let mut t = Tracker::default();
+    let l = t.lines(&jumps_at(&[(0, 256 + 9), (1, 9)]), 128);
+    assert_eq!((l[0].at, l[0].cluster, l[1].cluster), (9, 1, 2));
+}
+
+#[test]
+fn recent_and_candidate_have_exact_edges() {
+    assert!(recent(0, CLUSTER));
+    assert!(!recent(0, CLUSTER + 1));
+    assert!(recent(10, 5));
+    assert!(!candidate(CANDIDATE - 1));
+    assert!(candidate(CANDIDATE));
+    assert_eq!((CLUSTER, CANDIDATE), (480_000, 3));
+}

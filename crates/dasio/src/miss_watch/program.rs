@@ -70,6 +70,13 @@ const WARM: u64 = 4 + 2 * DELAY as u64;
 const SPAN: u64 = WARM + 1;
 /// Fixed-point scale of the summed `e` (2^32 per unit).
 const FIXED: f64 = 4_294_967_296.0;
+/// The stretch, in samples, over which a line counts the lines on its grid
+/// ([`Line::cluster`]): 5 s at 96 kHz.
+pub const CLUSTER: u64 = 480_000;
+/// Lines on one grid within [`CLUSTER`] (this one included) that make a
+/// master candidate (dasio#207, 7.12.2026: 4 h of music on mbc, 885 events,
+/// one such cluster at a block of 128; music's own steps land anywhere).
+pub const CANDIDATE: usize = 3;
 
 /// One event on one program channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -372,12 +379,31 @@ pub struct Line {
     /// and that modulo the host block; none for that channel's first event.
     pub since_prev: Option<u64>,
     pub rem: Option<u64>,
+    /// The lines on this line's grid whose `at` is at most [`CLUSTER`]
+    /// samples before this one's, this one included (over earlier ticks
+    /// too): the host's misses come in runs on one grid, music's steps do
+    /// not ([`candidate`]).
+    pub cluster: usize,
 }
 
-/// The run loop's memory of each channel's last event.
+/// Whether a line with `cluster` lines on its grid is a master candidate.
+pub fn candidate(cluster: usize) -> bool {
+    cluster >= CANDIDATE
+}
+
+/// Whether a line at `then` is still within [`CLUSTER`] of a line at `now`.
+pub fn recent(then: u64, now: u64) -> bool {
+    now.saturating_sub(then) <= CLUSTER
+}
+
+/// The run loop's memory of each channel's last event and of the recent
+/// lines' places.
 #[derive(Default)]
 pub struct Tracker {
     last: Vec<Option<u64>>,
+    /// `(at, grid)` of the lines of the last [`CLUSTER`] samples, oldest
+    /// first.
+    recent: std::collections::VecDeque<(u64, u64)>,
 }
 
 impl Tracker {
@@ -410,10 +436,18 @@ impl Tracker {
                         channels: vec![j.channel],
                         since_prev: since,
                         rem: since.map(|s| s % block as u64),
+                        cluster: 0,
                     });
                 }
             }
             self.last[j.channel] = Some(j.at);
+        }
+        for l in &mut out {
+            while self.recent.front().is_some_and(|&(a, _)| !recent(a, l.at)) {
+                self.recent.pop_front();
+            }
+            self.recent.push_back((l.at, l.grid));
+            l.cluster = self.recent.iter().filter(|&&(_, g)| g == l.grid).count();
         }
         out
     }

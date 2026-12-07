@@ -126,6 +126,15 @@ paths:
   multiple of 64 apart). The carried peak is exact
   (`ProgramJump.steps`, pinned in the splice test; derived with a Python
   model of the same integer signal).
+- `same_grid_5s` and `candidate` on the jump line (0.1.203): the lines on this
+  line's `grid` in the last 5 s (`CLUSTER` = 480000 samples), this one
+  included, counted across ticks by `Tracker`; `candidate=true` at 3 or more.
+  Measured on mbc 7.12.2026 (09-13Z, 885 events of music, 0 real misses by the
+  tone): with `at % 128` one cluster of 3 in 4 h (11:03:36Z, steps at -48 to -51 dBFS);
+  with 64 more. So run the watch with `block` = the host's real block (master:
+  128), not a divisor of it. Music with a loop period of whole blocks repeats
+  one grid too, but seconds apart (11:32Z: 240000 samples), so not within 5 s.
+  An isolated single miss is never a candidate: that one needs the pilot tone.
 - Measured (live run 24.11.2026): quiet program material (floor -84 to -94
   dBFS) fired 24-32 dB events at `K = 16` with scattered `grid` values,
   while a signal start on a silent channel reads 70-72 dB on both channels

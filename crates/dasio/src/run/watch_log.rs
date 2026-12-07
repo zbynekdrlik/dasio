@@ -223,12 +223,16 @@ impl Reader {
                 grid = l.grid,
                 since_prev = l.since_prev,
                 rem = l.rem,
+                same_grid_5s = l.cluster,
+                candidate = program::candidate(l.cluster),
                 ago_ms = now.map(|n| miss_watch::age_ms(l.at, n, rate)),
                 held_ms = due.jump_held_ms,
                 "a watched program output jumped: a step in the audio, db = its peak over the \
                  quiet around it, peak_dbfs = the peak itself (under about -50 is a step nobody \
                  hears), grid = at modulo the block (the host's misses share one value), rem = the distance to the channel's previous jump modulo the \
-                 host block (0 = a whole number of blocks, like the host's misses) (dasio#207)"
+                 host block (0 = a whole number of blocks, like the host's misses), same_grid_5s = the \
+                 jumps on this grid in the last 5 s, this one included (candidate = 3 or more: \
+                 the host's misses come in runs on one grid, music's steps do not) (dasio#207)"
             );
         }
     }
