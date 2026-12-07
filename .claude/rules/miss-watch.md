@@ -127,8 +127,9 @@ paths:
   (`ProgramJump.steps`, pinned in the splice test; derived with a Python
   model of the same integer signal).
 - `same_grid_5s` and `candidate` on the jump line (0.1.203): the lines on this
-  line's `grid` in the last 5 s (`CLUSTER` = 480000 samples), this one
-  included, counted across ticks by `Tracker`; `candidate=true` at 3 or more.
+  line's `grid` in the 5 s up to it (`CLUSTER_S` x the device rate), this one
+  included, counted across ticks by `Tracker` (a held line that comes after a
+  later one counts only what lies before it); `candidate=true` at 3 or more.
   Measured on mbc 7.12.2026 (09-13Z, 885 events of music, 0 real misses by the
   tone): with `at % 128` one cluster of 3 in 4 h (11:03:36Z, steps at -48 to -51 dBFS);
   with 64 more. So run the watch with `block` = the host's real block (master:

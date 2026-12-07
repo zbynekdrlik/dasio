@@ -197,7 +197,7 @@ impl Reader {
 
     /// The program jumps due now, as a jump or, in an RX stall, as its cut.
     fn log_jumps(&mut self, w: &Setup, due: &Due, now: Option<u64>, rate: u32) {
-        for l in self.program_lines.lines(&due.jumps, w.cfg.block) {
+        for l in self.program_lines.lines(&due.jumps, w.cfg.block, rate) {
             if due.label == Label::Stall {
                 warn!(
                     watch = %w.cfg.name,
@@ -231,8 +231,9 @@ impl Reader {
                  quiet around it, peak_dbfs = the peak itself (under about -50 is a step nobody \
                  hears), grid = at modulo the block (the host's misses share one value), rem = the distance to the channel's previous jump modulo the \
                  host block (0 = a whole number of blocks, like the host's misses), same_grid_5s = the \
-                 jumps on this grid in the last 5 s, this one included (candidate = 3 or more: \
-                 the host's misses come in runs on one grid, music's steps do not) (dasio#207)"
+                 jumps on this grid in the 5 s up to this one, this one included (candidate = enough \
+                 of them for a run of host misses: those come in runs on one grid, music's steps \
+                 do not) (dasio#207)"
             );
         }
     }

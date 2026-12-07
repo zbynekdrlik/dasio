@@ -147,14 +147,14 @@ fn the_splice_lines_carry_the_distance_to_the_previous_one_and_its_remainder() {
     let (jumps, _) = run(&[splice(&splice(&base, 5000, 128), 6281, 128)]);
     assert_eq!(places(&jumps), vec![(0, 5002), (0, 6282)]);
     close(jumps[1].ratio, 383267.92912959383);
-    let lines = Tracker::default().lines(&jumps, 128);
+    let lines = Tracker::default().lines(&jumps, 128, 96_000);
     assert_eq!(lines.len(), 2);
     assert_eq!((lines[0].since_prev, lines[0].rem), (None, None));
     assert_eq!((lines[1].since_prev, lines[1].rem), (Some(1280), Some(0)));
     // 1279 samples later: not a whole number of blocks.
     let (jumps, _) = run(&[splice(&splice(&base, 5000, 128), 6280, 128)]);
     assert_eq!(places(&jumps), vec![(0, 5002), (0, 6281)]);
-    let lines = Tracker::default().lines(&jumps, 128);
+    let lines = Tracker::default().lines(&jumps, 128, 96_000);
     assert_eq!((lines[1].since_prev, lines[1].rem), (Some(1279), Some(127)));
 }
 
@@ -234,7 +234,7 @@ fn two_channels_spliced_at_one_sample_are_one_line_naming_both() {
     let b = splice(&sine(N, 1300.0, 0.3, 0.4), 5000, 128);
     let (jumps, _) = run(&[a, b]);
     assert_eq!(places(&jumps), vec![(0, 5002), (1, 5002)]);
-    let lines = Tracker::default().lines(&jumps, 128);
+    let lines = Tracker::default().lines(&jumps, 128, 96_000);
     assert_eq!(lines.len(), 1);
     assert_eq!((lines[0].at, &lines[0].channels[..]), (5002, &[0, 1][..]));
     close(lines[0].ratio, 91814.59164884218);
@@ -246,7 +246,7 @@ fn peaks_one_sample_apart_on_two_channels_are_still_one_line() {
     let b = splice(&sine(N, 1200.0, 0.3, 0.4), 5000, 128);
     let (jumps, _) = run(&[a, b]);
     assert_eq!(places(&jumps), vec![(0, 5002), (1, 5001)]);
-    let lines = Tracker::default().lines(&jumps, 128);
+    let lines = Tracker::default().lines(&jumps, 128, 96_000);
     assert_eq!(lines.len(), 1);
     assert_eq!((lines[0].at, &lines[0].channels[..]), (5001, &[0, 1][..]));
 }
@@ -502,7 +502,7 @@ fn programs_keep_one_set_of_figures_per_channel() {
 fn lines_group_events_within_one_sample_of_the_first_and_no_further() {
     let mut t = Tracker::default();
     // 1000, 1001 are one line; 1002 is 2 from the first: its own.
-    let lines = t.lines(&jumps_at(&[(2, 1001), (0, 1000), (1, 1002)]), 128);
+    let lines = t.lines(&jumps_at(&[(2, 1001), (0, 1000), (1, 1002)]), 128, 96_000);
     assert_eq!(lines.len(), 2);
     assert_eq!((lines[0].at, &lines[0].channels[..]), (1000, &[0, 2][..]));
     assert_eq!((lines[1].at, &lines[1].channels[..]), (1002, &[1][..]));
@@ -510,7 +510,7 @@ fn lines_group_events_within_one_sample_of_the_first_and_no_further() {
     // largest ratio.
     let mut j = jumps_at(&[(0, 5000), (0, 5001)]);
     j[1].ratio = 250.0;
-    let lines = Tracker::default().lines(&j, 128);
+    let lines = Tracker::default().lines(&j, 128, 96_000);
     assert_eq!(lines.len(), 1);
     assert_eq!((&lines[0].channels[..], lines[0].ratio), (&[0][..], 250.0));
 }
@@ -518,17 +518,17 @@ fn lines_group_events_within_one_sample_of_the_first_and_no_further() {
 #[test]
 fn the_distance_to_the_previous_event_is_per_channel_and_survives_ticks() {
     let mut t = Tracker::default();
-    let l = t.lines(&jumps_at(&[(0, 1000), (1, 1000)]), 100);
+    let l = t.lines(&jumps_at(&[(0, 1000), (1, 1000)]), 100, 96_000);
     assert_eq!(l.len(), 1);
     assert_eq!(l[0].since_prev, None);
     // Next tick: only channel 1 again, 750 later; channel 0 is not asked.
-    let l = t.lines(&jumps_at(&[(1, 1750)]), 100);
+    let l = t.lines(&jumps_at(&[(1, 1750)]), 100, 96_000);
     assert_eq!((l[0].since_prev, l[0].rem), (Some(750), Some(50)));
     // Channel 0 comes back: its own previous event is 1000, not 1750.
-    let l = t.lines(&jumps_at(&[(0, 2000)]), 100);
+    let l = t.lines(&jumps_at(&[(0, 2000)]), 100, 96_000);
     assert_eq!((l[0].since_prev, l[0].rem), (Some(1000), Some(0)));
     // A line takes the distance of its first (earliest) event's channel.
-    let l = t.lines(&jumps_at(&[(0, 3001), (1, 3000)]), 100);
+    let l = t.lines(&jumps_at(&[(0, 3001), (1, 3000)]), 100, 96_000);
     assert_eq!(
         (&l[0].channels[..], l[0].since_prev),
         (&[0, 1][..], Some(1250))
@@ -698,39 +698,53 @@ fn a_line_carries_the_largest_peak_and_the_first_events_grid() {
     let mut j = jumps_at(&[(0, 1000), (1, 1001)]);
     j[0].steps = 3000;
     j[1].steps = 9000;
-    let l = Tracker::default().lines(&j, 128);
+    let l = Tracker::default().lines(&j, 128, 96_000);
     assert_eq!(l.len(), 1);
     assert_eq!((l[0].steps, l[0].grid), (9000, 1000 % 128));
 }
 
 #[test]
 fn a_line_counts_the_recent_lines_on_its_grid_over_ticks() {
+    const C: u64 = 480_000; // 5 s at 96 kHz
     let mut t = Tracker::default();
-    // Three lines on grid 5, the third exactly CLUSTER after the first.
-    let l = t.lines(&jumps_at(&[(0, 5), (1, 128 + 7)]), 128);
+    // Three lines on grid 5, the third exactly 5 s after the first.
+    let l = t.lines(&jumps_at(&[(0, 5), (1, 128 + 7)]), 128, 96_000);
     assert_eq!((l[0].cluster, l[1].cluster), (1, 1));
-    let l = t.lines(&jumps_at(&[(0, 128 * 10 + 5)]), 128);
+    let l = t.lines(&jumps_at(&[(0, 128 * 10 + 5)]), 128, 96_000);
     assert_eq!(l[0].cluster, 2);
     assert!(!candidate(l[0].cluster));
-    let l = t.lines(&jumps_at(&[(0, CLUSTER + 5)]), 128);
+    let l = t.lines(&jumps_at(&[(0, C + 5)]), 128, 96_000);
     assert_eq!((l[0].grid, l[0].cluster), (5, 3));
     assert!(candidate(l[0].cluster));
-    // A block after that, the first (CLUSTER + 128 back) has left; the
-    // line at 1285 and the one at CLUSTER + 5 are still counted.
-    let l = t.lines(&jumps_at(&[(1, CLUSTER + 128 + 5)]), 128);
+    // A block after that, the first (C + 128 back) has left; the
+    // line at 1285 and the one at C + 5 are still counted.
+    let l = t.lines(&jumps_at(&[(1, C + 128 + 5)]), 128, 96_000);
     assert_eq!((l[0].grid, l[0].cluster), (5, 3));
+    // A held line earlier than lines already seen counts only what lies
+    // up to 5 s before it, not the later ones.
+    let mut t = Tracker::default();
+    t.lines(&jumps_at(&[(0, 5)]), 128, 96_000);
+    t.lines(&jumps_at(&[(0, C + 128 * 4 + 5)]), 128, 96_000);
+    let l = t.lines(&jumps_at(&[(1, C + 128 + 5)]), 128, 96_000);
+    assert_eq!((l[0].grid, l[0].cluster), (5, 1));
+    // A later line counts both, whatever order they came in.
+    let l = t.lines(&jumps_at(&[(1, C + 128 * 6 + 5)]), 128, 96_000);
+    assert_eq!(l[0].cluster, 3);
     // Two lines of one tick on one grid count each other in order.
     let mut t = Tracker::default();
-    let l = t.lines(&jumps_at(&[(0, 256 + 9), (1, 9)]), 128);
+    let l = t.lines(&jumps_at(&[(0, 256 + 9), (1, 9)]), 128, 96_000);
     assert_eq!((l[0].at, l[0].cluster, l[1].cluster), (9, 1, 2));
 }
 
 #[test]
 fn recent_and_candidate_have_exact_edges() {
-    assert!(recent(0, CLUSTER));
-    assert!(!recent(0, CLUSTER + 1));
-    assert!(recent(10, 5));
+    assert!(recent(0, 480_000, 96_000));
+    assert!(!recent(0, 480_001, 96_000));
+    assert!(recent(0, 240_000, 48_000));
+    assert!(!recent(0, 240_001, 48_000));
+    assert!(recent(5, 5, 96_000));
+    assert!(!recent(6, 5, 96_000));
     assert!(!candidate(CANDIDATE - 1));
     assert!(candidate(CANDIDATE));
-    assert_eq!((CLUSTER, CANDIDATE), (480_000, 3));
+    assert_eq!((CLUSTER_S, CANDIDATE), (5, 3));
 }
