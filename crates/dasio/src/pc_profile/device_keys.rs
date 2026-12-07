@@ -126,6 +126,7 @@ pub fn expand(entries: &[RegEntry], r: &dyn Reader) -> (Vec<RegEntry>, Option<Pr
     };
     devices.sort_by(|a, b| a.instance.cmp(&b.instance));
     let mut out = Vec::with_capacity(entries.len());
+    let mut must: Vec<(String, String)> = Vec::new();
     for e in entries {
         if !has_selector(&e.key) {
             out.push(e.clone());
@@ -145,9 +146,25 @@ pub fn expand(entries: &[RegEntry], r: &dyn Reader) -> (Vec<RegEntry>, Option<Pr
                 o.key.eq_ignore_ascii_case(&key) && o.name.eq_ignore_ascii_case(&e.name)
             };
             let literal = entries.iter().any(|o| !has_selector(&o.key) && same(o));
-            if !literal && !out.iter().any(same) {
+            if literal {
+                // The literal keeps what dasio needs: a must-have selector
+                // stays must-have on the device it would have pinned.
+                if e.must {
+                    must.push((key, e.name.clone()));
+                }
+                continue;
+            }
+            if !out.iter().any(same) {
                 out.push(RegEntry { key, ..e.clone() });
             }
+        }
+    }
+    for o in &mut out {
+        if must
+            .iter()
+            .any(|(k, n)| o.key.eq_ignore_ascii_case(k) && o.name.eq_ignore_ascii_case(n))
+        {
+            o.must = true;
         }
     }
     (out, problem)
