@@ -36,6 +36,7 @@ mod device;
 mod exe;
 mod extras;
 pub mod keep;
+pub mod links;
 
 const NET_CLASS: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
@@ -318,6 +319,10 @@ impl Reader for Pc {
 
     fn processes(&self) -> Result<super::keep::Processes, String> {
         keep::processes()
+    }
+
+    fn links(&self) -> Result<Vec<super::Link>, String> {
+        links::read()
     }
 
     fn free_bytes(&self, drive: &str) -> Result<u64, String> {

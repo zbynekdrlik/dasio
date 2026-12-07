@@ -302,6 +302,24 @@ paths:
   cold boot. Read at the driver's start: judge it after a reboot (FOH:
   shutdown + WoL). Never a selector matching the Dante NIC: its
   `{nic_device}` entries already hold it.
+- **A one-leg PC: `single_nic = true`** (dasio#26, 0.1.201+; an older
+  dasio refuses the whole profile). dstack's two-networks standard §6
+  item 1 (dstack#155, owner 7.12.2026: FOH and mbc stay one-leg on a pure
+  Dante switch port, no LAN leg). A site-profile key, never the baseline
+  (dsg runs two NICs). `pc_profile::single_nic::check`: one non-must
+  problem `single NIC (...): also up: <name> (<description>), ...` naming
+  every PHYSICAL adapter up other than `nic_guid` (physical = connector
+  present and not a filter interface, hidden ones included: the set
+  `Get-NetAdapter -Physical -IncludeHidden` lists; a vSwitch, tunnel or
+  loopback up does not count), and one when
+  the Dante NIC is not up or not there; an unreadable list or a profile
+  without `nic_guid` is one line. Read (`GetIfTable2`,
+  `pc_profile/windows/links.rs`) only when set. Check only: `apply` never
+  enables or disables an adapter and `apply --plan` is the same with or
+  without it (a runner test pins that). dstack's §6 item 5 (the mDNS cap)
+  is in the baseline since 8fe371a; item 8 (live flows, late 0) is
+  runtime, not the profile. FOH and mbc set it (owner 7.12.2026); add the
+  key to a site profile only after that PC runs 0.1.201+.
 - `computed`, `must`, `instances` and placeholder affinities need dasio
   0.1.107+ on the PC: an older one refuses the whole profile.
 - Tests: a site profile (`parse`/`load`) with a `{nic_class}`/`{nic_device}`

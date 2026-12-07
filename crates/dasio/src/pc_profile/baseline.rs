@@ -215,6 +215,7 @@ pub fn baseline_only(base: &Profile) -> Profile {
         device: Vec::new(),
         no_ini: Vec::new(),
         others_affinity: None,
+        single_nic: false,
         layout: None,
     };
     merge(base, &empty)
