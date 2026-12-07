@@ -21,6 +21,7 @@ mod nic_standard;
 mod power;
 mod process_integrity;
 mod reserved;
+mod single_nic;
 mod system_hive;
 mod wake;
 
@@ -76,6 +77,12 @@ struct Pc {
     pci_err: Option<String>,
     /// How often `pci_devices()` was called.
     pci_reads: std::cell::Cell<u32>,
+    /// The network interfaces, for `single_nic`; `links()` fails with
+    /// `links_err`.
+    links: Vec<Link>,
+    links_err: Option<String>,
+    /// How often `links()` was called.
+    links_reads: std::cell::Cell<u32>,
 }
 
 impl Reader for Pc {
@@ -174,6 +181,13 @@ impl Reader for Pc {
         match &self.processes_err {
             Some(e) => Err(e.clone()),
             None => Ok(self.running.clone()),
+        }
+    }
+    fn links(&self) -> Result<Vec<Link>, String> {
+        self.links_reads.set(self.links_reads.get() + 1);
+        match &self.links_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.links.clone()),
         }
     }
 }

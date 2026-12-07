@@ -44,6 +44,10 @@
 //!   instance path, site data, dasio#181); `apply` disables it now and for
 //!   every boot, never one that can cut a network path ([`device`]).
 //!
+//! A site profile's `single_nic = true` makes the check name every
+//! physical adapter up beside the Dante NIC, and the Dante NIC not up
+//! ([`single_nic`], dasio#26); checked only, never applied.
+//!
 //! Besides, the service holds the services Windows turns back on by itself
 //! (UsoSvc, dasio#158; DoSvc, dasio#26) off before each check ([`hold`]).
 //!
@@ -71,6 +75,7 @@ mod os_text;
 pub(crate) mod power;
 mod process;
 pub mod reserved;
+pub mod single_nic;
 #[cfg(windows)]
 pub mod windows;
 
@@ -88,6 +93,7 @@ pub use process::{
     ExtraAccess, Extras, GPU_PRIORITIES, INTEGRITIES, IO_PRIORITIES, IO_READ, MEMORY_PRIORITIES,
     ProcEntry, ProcState, boost_name, integrity_name, level_name, level_value,
 };
+pub use single_nic::Link;
 
 /// Where the service looks for the profile.
 pub const DEFAULT_PATH: &str = r"C:\ProgramData\dasio\pc-profile.toml";
@@ -177,6 +183,12 @@ pub struct Profile {
     /// ([`keep::catch_all_takes`], [`keep::others_wanted`]).
     #[serde(default)]
     pub others_affinity: Option<String>,
+    /// A one-leg PC (dstack two-networks standard §6 item 1, owner
+    /// 7.12.2026, dasio#26): the Dante NIC (`nic_guid`) must be up and no
+    /// other physical adapter may be ([`single_nic`]). Site data only,
+    /// never the baseline (dsg runs two NICs); checked, never applied.
+    #[serde(default)]
+    pub single_nic: bool,
     /// The PC's CPU layout, put in by [`resolve`] (never read from a
     /// file): the check judges each instance's CPUs by it
     /// ([`layout::shares`], dasio#199).
@@ -197,6 +209,7 @@ impl Profile {
             + self.nic_driver.len()
             + self.device.len()
             + usize::from(self.others_affinity.is_some())
+            + usize::from(self.single_nic)
     }
 }
 
@@ -390,6 +403,10 @@ pub trait Reader {
     /// CPUs, for `others_affinity` ([`keep::others_problem`], dasio#185);
     /// read only for a profile naming it.
     fn processes(&self) -> Result<keep::Processes, String>;
+    /// Every network interface but a filter driver's, with its link state,
+    /// for `single_nic` ([`single_nic`], dasio#26); read only for a profile
+    /// setting it.
+    fn links(&self) -> Result<Vec<Link>, String>;
 }
 
 /// A key on the Dante NIC's own registry keys (its class or device key).
@@ -898,6 +915,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(absent::check(&p.absent, r));
     out.extend(nic_restart::check(p, r));
     out.extend(reserved::check(p, r));
+    out.extend(single_nic::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, r));
     out.extend(device::check(&p.device, r.devices()));
     out
