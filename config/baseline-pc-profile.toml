@@ -259,6 +259,54 @@ nic_service = "rt640x64"
 why = "the Dante NIC's interrupts on the system CPUs, off dasio's and the DAW's (FOH 0-3; the CPU layout, dasio#128)"
 
 [[registry]]
+key = '{device:class=Display}\Interrupt Management\Affinity Policy'
+name = "DevicePolicy"
+dword = 4
+why = "the GPU's interrupts on a fixed CPU set (IrqPolicySpecifiedProcessors); every matching PCI device, none is fine (dasio#26; FOH's AMD Radeon: dxgkrnl ISR/DPC on band Ableton's CPUs 20-23 before, 0-3 after, kernel traces B49 7.12.2026)"
+
+[[registry]]
+key = '{device:class=Display}\Interrupt Management\Affinity Policy'
+name = "AssignmentSetOverride"
+computed = "system_cpus"
+why = "the GPU's interrupts on the system CPUs, off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+
+[[registry]]
+key = '{device:service=HDAudBus}\Interrupt Management\Affinity Policy'
+name = "DevicePolicy"
+dword = 4
+why = "each HD Audio controller's interrupts on a fixed CPU set (IrqPolicySpecifiedProcessors); every matching PCI device, none is fine (dasio#26; FOH's onboard and GPU HDMI controllers: HDAudBus on CPU 20 before, 0-3 after, kernel traces B49 7.12.2026)"
+
+[[registry]]
+key = '{device:service=HDAudBus}\Interrupt Management\Affinity Policy'
+name = "AssignmentSetOverride"
+computed = "system_cpus"
+why = "each HD Audio controller's interrupts on the system CPUs, off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+
+[[registry]]
+key = '{device:service=stornvme}\Interrupt Management\Affinity Policy'
+name = "DevicePolicy"
+dword = 4
+why = "each NVMe controller's interrupts on a fixed CPU set (IrqPolicySpecifiedProcessors); every matching PCI device, none is fine (dasio#26; FOH's 3 controllers held 0-3 since B123, kernel traces B49 7.12.2026)"
+
+[[registry]]
+key = '{device:service=stornvme}\Interrupt Management\Affinity Policy'
+name = "AssignmentSetOverride"
+computed = "system_cpus"
+why = "each NVMe controller's interrupts on the system CPUs, off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+
+[[registry]]
+key = '{device:class=MEDIA}\Interrupt Management\Affinity Policy'
+name = "DevicePolicy"
+dword = 4
+why = "each PCI audio card's interrupts on a fixed CPU set (IrqPolicySpecifiedProcessors); every matching PCI device, none is fine (dasio#26; FOH's Yamaha AIC128-D: ISR/DPC on CPUs 24-27 before, 0-3 after, kernel traces B49 7.12.2026)"
+
+[[registry]]
+key = '{device:class=MEDIA}\Interrupt Management\Affinity Policy'
+name = "AssignmentSetOverride"
+computed = "system_cpus"
+why = "each PCI audio card's interrupts on the system CPUs, off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+
+[[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
 name = "ReservedCpuSets"
 computed = "dasio_cpus"

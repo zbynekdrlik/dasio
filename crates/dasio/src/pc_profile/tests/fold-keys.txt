@@ -44,6 +44,14 @@ registry|{nic_class}|S5WakeOnLan
 registry|{nic_class}|WolShutdownLinkSpeed
 registry|{nic_device}\Interrupt Management\Affinity Policy|DevicePolicy
 registry|{nic_device}\Interrupt Management\Affinity Policy|AssignmentSetOverride
+registry|{device:class=Display}\Interrupt Management\Affinity Policy|DevicePolicy
+registry|{device:class=Display}\Interrupt Management\Affinity Policy|AssignmentSetOverride
+registry|{device:service=HDAudBus}\Interrupt Management\Affinity Policy|DevicePolicy
+registry|{device:service=HDAudBus}\Interrupt Management\Affinity Policy|AssignmentSetOverride
+registry|{device:service=stornvme}\Interrupt Management\Affinity Policy|DevicePolicy
+registry|{device:service=stornvme}\Interrupt Management\Affinity Policy|AssignmentSetOverride
+registry|{device:class=MEDIA}\Interrupt Management\Affinity Policy|DevicePolicy
+registry|{device:class=MEDIA}\Interrupt Management\Affinity Policy|AssignmentSetOverride
 registry|{nic_device}\Interrupt Management\MessageSignaledInterruptProperties|MSISupported
 registry|{nic_device}\Interrupt Management\MessageSignaledInterruptProperties|MessageNumberLimit
 registry|HKLM\SYSTEM\CurrentControlSet\Services\GigabyteUpdateService|Start

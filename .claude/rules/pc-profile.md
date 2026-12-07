@@ -257,6 +257,26 @@ paths:
   second entry for the same value, and the two fight. FOH's profile gets
   `instances = 2` only with its second instance (above: master Live moves
   off 8-11 first, dasio#199).
+- **Other devices' interrupts: `{device:service=X}` / `{device:class=X}`**
+  (dasio#26, 0.1.198+; in a site file an older dasio reports each such
+  entry as a problem, `only HKLM\ ... keys`). The key
+  stands for the `Enum\<instance>\Device Parameters` key of EVERY present
+  PCI device (`PCI\` instance path, `CM_Locate_DevNode` present) whose Enum
+  `Service` / `Class` is X (case ignored); `pc_profile::device_keys::expand`
+  turns the entry into one literal entry per device before the check and
+  the plan, so a problem names the device's own key and `apply` prints
+  `takes effect after a restart of that device (or a reboot)`. No such
+  device: no entry, no problem. The device list unreadable: ONE non-must
+  problem, its entries not read or planned. A malformed selector is a
+  parse error. The baseline pins DevicePolicy 4 + AssignmentSetOverride
+  `system_cpus` for `class=Display` (GPU), `service=HDAudBus` (the HD
+  Audio controllers; their codecs are `HDAUDIO\`, not matched),
+  `service=stornvme` (an NVMe on a vendor driver needs its own selector)
+  and `class=MEDIA` (a PCI audio card, FOH's AIC128-D): set by hand on FOH
+  7.12.2026 (B49), kernel traces showed their ISR/DPC on 0-3 after the
+  cold boot. Read at the driver's start: judge it after a reboot (FOH:
+  shutdown + WoL). Never a selector matching the Dante NIC: its
+  `{nic_device}` entries already hold it.
 - `computed`, `must`, `instances` and placeholder affinities need dasio
   0.1.107+ on the PC: an older one refuses the whole profile.
 - Tests: a site profile (`parse`/`load`) with a `{nic_class}`/`{nic_device}`

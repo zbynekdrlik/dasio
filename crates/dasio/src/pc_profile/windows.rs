@@ -279,6 +279,29 @@ impl Reader for Pc {
         self
     }
 
+    fn pci_devices(&self) -> Result<Vec<super::PciDevice>, String> {
+        // Each device's driver service and setup class from its Enum key,
+        // where Windows keeps both (dasio#26); one not there reads as none.
+        let text = |id: &str, name: &str| match read(
+            &format!(r"SYSTEM\CurrentControlSet\Enum\{id}"),
+            name,
+        ) {
+            Ok(Some(Value::String(s))) => Ok(Some(s)),
+            Ok(_) => Ok(None),
+            Err(e) => Err(format!("{id} {name}: {e}")),
+        };
+        device::pci_ids()?
+            .into_iter()
+            .map(|id| -> Result<super::PciDevice, String> {
+                Ok(super::PciDevice {
+                    service: text(&id, "Service")?,
+                    class: text(&id, "Class")?,
+                    instance: id,
+                })
+            })
+            .collect()
+    }
+
     fn absent(&self, e: &AbsentEntry) -> Result<Vec<String>, String> {
         let one = |there: bool, what: &str| {
             if there {

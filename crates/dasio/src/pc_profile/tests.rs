@@ -6,6 +6,7 @@ mod absent_caller;
 mod absent_kind;
 mod cpu_share;
 mod device_guard;
+mod device_keys;
 mod device_kind;
 mod fold;
 mod hold;
@@ -68,6 +69,12 @@ struct Pc {
     processes_err: Option<String>,
     /// How often `processes()` was called.
     processes_reads: std::cell::Cell<u32>,
+    /// The present PCI devices, for `{device:...}` keys; `pci_devices()`
+    /// fails with `pci_err`.
+    pci: Vec<PciDevice>,
+    pci_err: Option<String>,
+    /// How often `pci_devices()` was called.
+    pci_reads: std::cell::Cell<u32>,
 }
 
 impl Reader for Pc {
@@ -94,6 +101,13 @@ impl Reader for Pc {
     }
     fn devices(&self) -> &dyn Devices {
         &self.dev
+    }
+    fn pci_devices(&self) -> Result<Vec<PciDevice>, String> {
+        self.pci_reads.set(self.pci_reads.get() + 1);
+        match &self.pci_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.pci.clone()),
+        }
     }
     fn absent(&self, e: &AbsentEntry) -> Result<Vec<String>, String> {
         if let Some(err) = &self.absent_err {
