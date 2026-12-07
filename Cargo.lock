@@ -221,6 +221,7 @@ dependencies = [
  "dstack-endpoint",
  "dstack-resample",
  "serde",
+ "serde_json",
  "shm",
  "toml",
  "tracing",

@@ -43,6 +43,25 @@ paths:
   unreadable driver service gives that line only when driver-scoped
   entries need the driver (must-have only through a driver-scoped
   must-have); its keys are read as ever.
+- **The Dante NIC's values come from dstack's NIC standard** (dasio#278,
+  0.1.199+): `pc_profile::nic_standard` turns `dstack::lso::standard::FILE`
+  (dstack's `docs/nic-standard.json`, embedded; dstack's own `Entry` does not
+  parse `values`, so dasio reads them) into `{nic_class}` rows at
+  `baseline()`: per chip, each Windows value with one expected string,
+  `compare` equals, not `report`, not `link:*`, scoped `nic_service` = each
+  allowed driver file's stem (`rt640x64`, `rtucx22x64`, `rtu56cx22x64`,
+  `rtu53cx22x64`); and each `eee`/`every_nic` keyword driver-free,
+  `absent_ok`, left to a driver whose chip entry holds it (`RegEntry::not_on`,
+  internal only). Must-have stays dasio's table (`MUST_EVERY_NIC` + every
+  `eee` keyword: absent fine; `MUST_PRESENT`, the rt640x64 timing values:
+  absent a problem). A baseline row with the same keyword on an overlapping
+  driver wins and the standard's row is not added; where its value differs,
+  `differences` lists it and a test pins the list (today only rt640x64
+  `*WakeOnMagicPacket`/`S5WakeOnLan` 1, the WoL restart of dasio#26). A value
+  the standard should change is asked of dstack, never typed into the
+  baseline. `PnPCapabilities` (`compare: bits`) and `link:*` are not taken.
+  Moving the dstack tag moves these values: read `differences` and the new
+  rows before a rollout (an `apply` writes them).
 - **Power-plan values go through powercfg** (dasio#128, mbc 16.11.2026):
   `apply` sets an `{active_scheme}\<subgroup>\<setting>` `ACSettingIndex`
   / `DCSettingIndex` DWORD with `powercfg /setacvalueindex|/setdcvalueindex

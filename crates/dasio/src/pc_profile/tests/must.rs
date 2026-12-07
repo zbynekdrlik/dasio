@@ -164,7 +164,15 @@ fn a_set_must_have_item_is_no_problem() {
 #[test]
 fn the_shipped_baseline_s_must_haves_are_the_nic_s_timing_and_test_signing() {
     let b = baseline().unwrap();
-    let must = |name: &str| b.registry.iter().find(|e| e.name == name).unwrap().must;
+    // FOH's PCIe Realtek's row (or the driver-free one): dstack's NIC
+    // standard gives each driver family its own row (dasio#278).
+    let must = |name: &str| {
+        b.registry
+            .iter()
+            .find(|e| e.name == name && e.nic_service.as_deref().is_none_or(|s| s == "rt640x64"))
+            .unwrap()
+            .must
+    };
     for n in [
         "*InterruptModeration",
         "*EEE",
@@ -259,7 +267,15 @@ fn the_baseline_holds_eee_off_on_every_dante_nic() {
         registry: b.registry,
         ..parse("name = \"pc\"\nnic_guid = \"{G}\"\n").unwrap()
     };
-    assert_eq!(only.registry.len(), 3, "{:?}", only.registry);
+    // One row per driver family of dstack's NIC standard and one for every
+    // other NIC (dasio#278), each must-have, none stopping the device on an
+    // absent keyword.
+    assert!(only.registry.len() >= 3, "{:?}", only.registry);
+    assert!(
+        only.registry.iter().all(|e| e.must && e.absent_ok),
+        "{:?}",
+        only.registry
+    );
     let mut usb = Pc {
         nic_service: Some("rtu56cx22x64".into()),
         ..Pc::default()
@@ -313,18 +329,34 @@ fn the_baseline_holds_flow_control_off_and_the_usb_nic_values_on_every_dante_nic
         registry: b.registry,
         ..parse("name = \"pc\"\nnic_guid = \"{G}\"\n").unwrap()
     };
-    assert_eq!(only.registry.len(), 4, "{:?}", only.registry);
+    // dstack's NIC standard (dasio#278): each on alex-nb's RTL8153 driver
+    // by its chip's row, must-have only for flow control.
     for (n, _, must) in wants {
-        let e = only.registry.iter().find(|e| e.name == n).unwrap();
+        let e = only
+            .registry
+            .iter()
+            .find(|e| e.name == n && e.nic_service.as_deref() == Some("rtu53cx22x64"))
+            .unwrap();
         assert_eq!(e.must, must, "{n}");
-        assert!(e.absent_ok && e.nic_service.is_none(), "{n}: {e:?}");
     }
     let mut usb = Pc {
         nic_service: Some("rtu53cx22x64".into()),
         ..Pc::default()
     };
-    // A NIC without the keywords.
-    assert_eq!(texts(&check(&only, &usb)), Vec::<String>::new());
+    // A NIC without the keywords: the standard's RTL8153 row wants the
+    // queue values there (the every-NIC rules pass a keyword the driver
+    // does not offer).
+    let absent = texts(&check(&only, &usb));
+    assert_eq!(absent.len(), 2, "{absent:?}");
+    for (t, n, v) in [
+        (&absent[0], "PendingTransmits", "8"),
+        (&absent[1], "TransmitBufferLen", "64"),
+    ] {
+        let want = format!(
+            "registry {{nic_class}}\\{n}: absent (the profile wants \"{v}\") — dstack's NIC standard v"
+        );
+        assert!(t.starts_with(&want), "{t}");
+    }
     // alex-nb's RTL8153 as it came (25.11.2026).
     for (n, v) in [
         ("*FlowControl", "3"),
@@ -388,9 +420,11 @@ fn a_missing_dante_nic_is_one_problem_with_driver_free_nic_entries() {
     assert_eq!(found[0].what, "the Dante NIC {G}");
     assert!(found[0].must);
     assert_eq!(plan(&only, &gone), Vec::new());
-    // With the NIC there, they are read and written again.
+    // With the NIC there, they are read and written again: a driver no
+    // entry of dstack's NIC standard names (an Intel), so only the
+    // driver-free rows apply (dasio#278).
     let mut usb = Pc {
-        nic_service: Some("rtu56cx22x64".into()),
+        nic_service: Some("e1d68x64".into()),
         ..Pc::default()
     };
     usb.reg.insert(

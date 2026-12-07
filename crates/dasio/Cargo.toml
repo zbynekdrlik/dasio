@@ -23,6 +23,9 @@ dstack-resample = { git = "https://github.com/zbynekdrlik/dstack", tag = "v0.6.2
 shm = { path = "../shm" }
 asio-driver = { path = "../asio-driver" }
 serde = { version = "1.0", features = ["derive"] }
+# dstack's NIC standard's per-chip values (dasio#278): the embedded file
+# is JSON, and dstack's own parse leaves the values out.
+serde_json = "1.0"
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
