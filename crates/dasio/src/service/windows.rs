@@ -72,6 +72,14 @@ fn status(state: ServiceState, code: u32, wait: Duration) -> ServiceStatus {
     }
 }
 
+/// Why the address watch stopped the device.
+enum Moved {
+    /// The place's address moved to this one.
+    To(std::net::Ipv4Addr),
+    /// The watch panicked.
+    WatchDied,
+}
+
 fn service_main(_args: Vec<OsString>) {
     let Some(args) = ARGS.get() else {
         error!("the service started without its arguments");
@@ -148,54 +156,118 @@ fn service_main(_args: Vec<OsString>) {
     // link reset it comes back later. The device starts once it is there.
     // The address (`--ip`, or `--iface`'s interface) is looked up among the
     // box's interfaces each time; the reason it is not there yet is logged
-    // when it changes.
-    let mut found = None;
-    let mut said: Option<String> = None;
-    let waiting_since = std::time::Instant::now();
-    let held = || match crate::place::address(
-        &args.place,
-        waiting_since.elapsed() >= crate::place::LINK_LOCAL_AFTER,
-    ) {
-        Ok(ip) => {
-            found = Some(ip);
-            address_held(std::net::IpAddr::V4(ip))
-        }
-        Err(e) => {
-            if said.as_deref() != Some(e.as_str()) {
-                warn!(%e, "the device's address is not on this box yet");
-                said = Some(e);
+    // when it changes. While the device runs, a watch looks at the place's
+    // address: when it moved (a DHCP lease after the link-local start, a
+    // new lease after a replug: alex-nb 11.12.2026, dasio#287), the device
+    // stops and the service ends with an error, so the SCM's recovery
+    // action starts it again on the new address (a fresh process, as a
+    // parked bridge driver does).
+    let result = {
+        let mut found = None;
+        let mut said: Option<String> = None;
+        let waiting_since = std::time::Instant::now();
+        let held = || match crate::place::address(
+            &args.place,
+            waiting_since.elapsed() >= crate::place::LINK_LOCAL_AFTER,
+        ) {
+            Ok(ip) => {
+                found = Some(ip);
+                address_held(std::net::IpAddr::V4(ip))
             }
-            false
+            Err(e) => {
+                if said.as_deref() != Some(e.as_str()) {
+                    warn!(%e, "the device's address is not on this box yet");
+                    said = Some(e);
+                }
+                false
+            }
+        };
+        if !wait_for_address(held, &stop, std::thread::sleep) {
+            info!("service stopped before the address came");
+            if let Err(e) = h.set_service_status(status(ServiceState::Stopped, 0, Duration::ZERO)) {
+                error!(%e, "Stopped not reported");
+            }
+            return;
+        }
+        let Some(ip) = found else {
+            // wait_for_address returns true only after `held` said so, which
+            // set `found`.
+            error!("the device's address was held but not recorded");
+            if let Err(e) = h.set_service_status(status(ServiceState::Stopped, 1, Duration::ZERO)) {
+                error!(%e, "Stopped not reported");
+            }
+            return;
+        };
+        info!(%ip, place = ?args.place, "the device's address");
+        if ip.is_link_local() {
+            warn!(%ip, "the device runs on a link-local address: no DHCP lease came (a network without DHCP, or a DHCP server down); it restarts on a lease when one comes");
+        }
+        let run_stop = Arc::new(AtomicBool::new(false));
+        let moved: Arc<OnceLock<Moved>> = Arc::new(OnceLock::new());
+        let watch = {
+            let (stop, run_stop, moved, place) = (
+                Arc::clone(&stop),
+                Arc::clone(&run_stop),
+                Arc::clone(&moved),
+                args.place.clone(),
+            );
+            std::thread::spawn(move || {
+                // A panic here would leave the service deaf to a Stop: the
+                // device is stopped and the run ends with an error then.
+                let watched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut said: Option<String> = None;
+                    while !run_stop.load(Ordering::Acquire) {
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        match dstack::host::interfaces() {
+                            Ok(addrs) => {
+                                said = None;
+                                if let Some(to) = crate::place::moved_to(&place, ip, &addrs) {
+                                    warn!(from = %ip, %to, "the device's address moved: the device stops for a restart on the new one");
+                                    let _ = moved.set(Moved::To(to));
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let e = e.to_string();
+                                if said.as_deref() != Some(e.as_str()) {
+                                    warn!(%e, "the address watch could not read the box's interfaces");
+                                    said = Some(e);
+                                }
+                            }
+                        }
+                        std::thread::sleep(super::ADDRESS_POLL);
+                    }
+                }));
+                if watched.is_err() {
+                    let _ = moved.set(Moved::WatchDied);
+                }
+                run_stop.store(true, Ordering::Release);
+            })
+        };
+        let result = crate::run::run(
+            args.instance,
+            args.config.clone(),
+            ip,
+            args.clock,
+            args.tuning,
+            Arc::clone(&run_stop),
+        );
+        run_stop.store(true, Ordering::Release);
+        if watch.join().is_err() {
+            error!("the address watch panicked");
+        }
+        match moved.get() {
+            Some(Moved::To(to)) if !stop.load(Ordering::Acquire) => Err(format!(
+                "the device's address moved from {ip} to {to}: the service ends for the SCM to start it on the new one (the run ended {result:?})"
+            )),
+            Some(Moved::WatchDied) if !stop.load(Ordering::Acquire) => Err(format!(
+                "the address watch panicked: the device stopped (the run ended {result:?})"
+            )),
+            _ => result,
         }
     };
-    if !wait_for_address(held, &stop, std::thread::sleep) {
-        info!("service stopped before the address came");
-        if let Err(e) = h.set_service_status(status(ServiceState::Stopped, 0, Duration::ZERO)) {
-            error!(%e, "Stopped not reported");
-        }
-        return;
-    }
-    let Some(ip) = found else {
-        // wait_for_address returns true only after `held` said so, which
-        // set `found`.
-        error!("the device's address was held but not recorded");
-        if let Err(e) = h.set_service_status(status(ServiceState::Stopped, 1, Duration::ZERO)) {
-            error!(%e, "Stopped not reported");
-        }
-        return;
-    };
-    info!(%ip, place = ?args.place, "the device's address");
-    if ip.is_link_local() {
-        warn!(%ip, "the device runs on a link-local address: no DHCP lease came (a network without DHCP, or a DHCP server down)");
-    }
-    let result = crate::run::run(
-        args.instance,
-        args.config.clone(),
-        ip,
-        args.clock,
-        args.tuning,
-        stop,
-    );
     let code = exit_code(&result);
     match &result {
         Ok(()) => info!("service stopped"),
