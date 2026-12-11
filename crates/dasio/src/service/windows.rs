@@ -72,6 +72,14 @@ fn status(state: ServiceState, code: u32, wait: Duration) -> ServiceStatus {
     }
 }
 
+/// Why the address watch stopped the device.
+enum Moved {
+    /// The place's address moved to this one.
+    To(std::net::Ipv4Addr),
+    /// The watch panicked.
+    WatchDied,
+}
+
 fn service_main(_args: Vec<OsString>) {
     let Some(args) = ARGS.get() else {
         error!("the service started without its arguments");
@@ -195,7 +203,7 @@ fn service_main(_args: Vec<OsString>) {
             warn!(%ip, "the device runs on a link-local address: no DHCP lease came (a network without DHCP, or a DHCP server down); it restarts on a lease when one comes");
         }
         let run_stop = Arc::new(AtomicBool::new(false));
-        let moved: Arc<OnceLock<std::net::Ipv4Addr>> = Arc::new(OnceLock::new());
+        let moved: Arc<OnceLock<Moved>> = Arc::new(OnceLock::new());
         let watch = {
             let (stop, run_stop, moved, place) = (
                 Arc::clone(&stop),
@@ -204,19 +212,37 @@ fn service_main(_args: Vec<OsString>) {
                 args.place.clone(),
             );
             std::thread::spawn(move || {
-                while !run_stop.load(Ordering::Acquire) {
-                    if stop.load(Ordering::Acquire) {
-                        run_stop.store(true, Ordering::Release);
-                        break;
+                // A panic here would leave the service deaf to a Stop: the
+                // device is stopped and the run ends with an error then.
+                let watched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut said: Option<String> = None;
+                    while !run_stop.load(Ordering::Acquire) {
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        match dstack::host::interfaces() {
+                            Ok(addrs) => {
+                                if let Some(to) = crate::place::moved_to(&place, ip, &addrs) {
+                                    warn!(from = %ip, %to, "the device's address moved: the device stops for a restart on the new one");
+                                    let _ = moved.set(Moved::To(to));
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let e = e.to_string();
+                                if said.as_deref() != Some(e.as_str()) {
+                                    warn!(%e, "the address watch could not read the box's interfaces");
+                                    said = Some(e);
+                                }
+                            }
+                        }
+                        std::thread::sleep(super::ADDRESS_POLL);
                     }
-                    if let Some(to) = crate::place::moved(&place, ip) {
-                        warn!(from = %ip, %to, "the device's address moved: the device stops for a restart on the new one");
-                        let _ = moved.set(to);
-                        run_stop.store(true, Ordering::Release);
-                        break;
-                    }
-                    std::thread::sleep(super::ADDRESS_POLL);
+                }));
+                if watched.is_err() {
+                    let _ = moved.set(Moved::WatchDied);
                 }
+                run_stop.store(true, Ordering::Release);
             })
         };
         let result = crate::run::run(
@@ -232,8 +258,11 @@ fn service_main(_args: Vec<OsString>) {
             error!("the address watch panicked");
         }
         match moved.get() {
-            Some(to) if !stop.load(Ordering::Acquire) => Err(format!(
+            Some(Moved::To(to)) if !stop.load(Ordering::Acquire) => Err(format!(
                 "the device's address moved from {ip} to {to}: the service ends for the SCM to start it on the new one (the run ended {result:?})"
+            )),
+            Some(Moved::WatchDied) => Err(format!(
+                "the address watch panicked: the device stopped (the run ended {result:?})"
             )),
             _ => result,
         }
