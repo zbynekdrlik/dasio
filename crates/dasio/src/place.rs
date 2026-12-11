@@ -138,8 +138,20 @@ pub fn address_in(
 /// DHCP keeps the one it runs on), and an interface with no address now
 /// gives none (a replug: the device keeps waiting on its own).
 pub fn moved_to(place: &Place, running: Ipv4Addr, addrs: &[IfAddr]) -> Option<Ipv4Addr> {
-    let _ = (place, running, addrs);
-    None
+    if matches!(place, Place::Ip(_)) {
+        return None;
+    }
+    match address_in(place, addrs, false) {
+        Ok(ip) if ip != running => Some(ip),
+        _ => None,
+    }
+}
+
+/// [`moved_to`] with this box's interfaces now; an interface list that
+/// cannot be read gives no move.
+pub fn moved(place: &Place, running: Ipv4Addr) -> Option<Ipv4Addr> {
+    let addrs = dstack::host::interfaces().ok()?;
+    moved_to(place, running, &addrs)
 }
 
 /// How long the service waits for a DHCP lease before it takes a named
@@ -429,6 +441,25 @@ mod tests {
         assert_eq!(moved_to(&iface, lease, &[]), None);
         // An address the operator named never moves.
         assert_eq!(moved_to(&Place::Ip(apipa), apipa, &one(apipa)), None);
+    }
+
+    #[test]
+    fn the_watch_reads_this_boxs_interfaces() {
+        // `moved` is `moved_to` over this box's interfaces now: an
+        // interface's own address is no move, another address is.
+        let addrs = dstack::host::interfaces().expect("this box's interfaces");
+        let a = addrs
+            .iter()
+            .find(|a| !a.ip.is_link_local() && !a.ip.is_loopback())
+            .expect("an interface with a routable address");
+        let iface = Place::Iface(a.name.clone());
+        let elsewhere = Ipv4Addr::new(192, 0, 2, 1);
+        assert_eq!(moved(&iface, a.ip), moved_to(&iface, a.ip, &addrs));
+        assert_eq!(
+            moved(&iface, elsewhere),
+            moved_to(&iface, elsewhere, &addrs)
+        );
+        assert!(moved(&iface, elsewhere).is_some());
     }
 
     /// A test run (`DSTACK_TEST_LOOPBACK=1`), live (`DSTACK_LIVE_TEST=1`)
