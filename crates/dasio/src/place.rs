@@ -142,8 +142,9 @@ pub fn moved_to(place: &Place, running: Ipv4Addr, addrs: &[IfAddr]) -> Option<Ip
         return None;
     };
     // The interface's routable addresses: one is the move target; none
-    // (a replug, link-local only) or several (which one is the device's
-    // is not this watch's call) give no move.
+    // (a replug, link-local only) or several (a fresh start refuses an
+    // interface with several addresses too, so a restart would only wait)
+    // give no move.
     let mut routable = addrs
         .iter()
         .filter(|a| &a.name == name && !a.ip.is_link_local());
@@ -447,6 +448,8 @@ mod tests {
         // Two routable addresses: not this watch's call.
         let two = [one(lease), one(other)].concat();
         assert_eq!(moved_to(&iface, apipa, &two), None);
+        let third = Ipv4Addr::new(10, 77, 7, 130);
+        assert_eq!(moved_to(&iface, third, &two), None);
         // Another interface's lease is not the device's.
         let wifi = vec![IfAddr {
             name: "Wi-Fi".into(),

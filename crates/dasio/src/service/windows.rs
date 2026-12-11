@@ -222,6 +222,7 @@ fn service_main(_args: Vec<OsString>) {
                         }
                         match dstack::host::interfaces() {
                             Ok(addrs) => {
+                                said = None;
                                 if let Some(to) = crate::place::moved_to(&place, ip, &addrs) {
                                     warn!(from = %ip, %to, "the device's address moved: the device stops for a restart on the new one");
                                     let _ = moved.set(Moved::To(to));
@@ -261,7 +262,7 @@ fn service_main(_args: Vec<OsString>) {
             Some(Moved::To(to)) if !stop.load(Ordering::Acquire) => Err(format!(
                 "the device's address moved from {ip} to {to}: the service ends for the SCM to start it on the new one (the run ended {result:?})"
             )),
-            Some(Moved::WatchDied) => Err(format!(
+            Some(Moved::WatchDied) if !stop.load(Ordering::Acquire) => Err(format!(
                 "the address watch panicked: the device stopped (the run ended {result:?})"
             )),
             _ => result,
