@@ -129,6 +129,19 @@ pub fn address_in(
     }
 }
 
+/// While the device runs: the address its place gives now, when that is
+/// another address than the one it runs on (dasio#287). alex-nb,
+/// 11.12.2026: the USB NIC came up after the 60 s wait with only its
+/// link-local address, the device took it, and the DHCP lease that came
+/// later never reached it: the keys were silent until a manual restart. A
+/// link-local address is never an address to move to (a network without
+/// DHCP keeps the one it runs on), and an interface with no address now
+/// gives none (a replug: the device keeps waiting on its own).
+pub fn moved_to(place: &Place, running: Ipv4Addr, addrs: &[IfAddr]) -> Option<Ipv4Addr> {
+    let _ = (place, running, addrs);
+    None
+}
+
 /// How long the service waits for a DHCP lease before it takes a named
 /// interface's link-local address (a Dante network without DHCP).
 pub const LINK_LOCAL_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
@@ -386,6 +399,36 @@ mod tests {
             address_in(&Place::Iface("Ethernet".into()), &leased, false),
             Ok(Ipv4Addr::new(10, 77, 7, 108))
         );
+    }
+
+    #[test]
+    fn a_device_on_link_local_moves_to_the_lease_that_came_later() {
+        // alex-nb, 11.12.2026 (dasio#287): the device ran on 169.254.252.68
+        // and DHCP gave 10.77.7.109 afterwards.
+        let iface = Place::Iface("Ethernet 4".into());
+        let apipa = Ipv4Addr::new(169, 254, 252, 68);
+        let lease = Ipv4Addr::new(10, 77, 7, 109);
+        let one = |ip| {
+            vec![IfAddr {
+                name: "Ethernet 4".into(),
+                ip,
+                netmask: Ipv4Addr::new(255, 255, 0, 0),
+            }]
+        };
+        assert_eq!(moved_to(&iface, apipa, &one(lease)), Some(lease));
+        // Still only the link-local address: nothing to move to.
+        assert_eq!(moved_to(&iface, apipa, &one(apipa)), None);
+        // The address it runs on: no move.
+        assert_eq!(moved_to(&iface, lease, &one(lease)), None);
+        // A new lease after a replug: the new address.
+        let other = Ipv4Addr::new(10, 77, 7, 120);
+        assert_eq!(moved_to(&iface, lease, &one(other)), Some(other));
+        // A routable device whose NIC fell back to link-local keeps its own.
+        assert_eq!(moved_to(&iface, lease, &one(apipa)), None);
+        // The interface gone: no move.
+        assert_eq!(moved_to(&iface, lease, &[]), None);
+        // An address the operator named never moves.
+        assert_eq!(moved_to(&Place::Ip(apipa), apipa, &one(apipa)), None);
     }
 
     /// A test run (`DSTACK_TEST_LOOPBACK=1`), live (`DSTACK_LIVE_TEST=1`)
