@@ -51,6 +51,10 @@
 //! the watch's look. The device answers dstack's bridge-figures request on
 //! the info port 8700; without the source it answers nothing.
 //!
+//! **The gains** (dasio#294): the instance folder's `gains.toml`
+//! ([`crate::gains`]) scales the driver's side and the TX thread's fill,
+//! read live by the run loop.
+//!
 //! [`FromAsio`]: dstack_asio::bridge::FromAsio
 //! [`DanteSide`]: dstack_asio::bridge::DanteSide
 //! [`AsioSide`]: dstack_asio::bridge::AsioSide
@@ -74,6 +78,7 @@ use tracing::{error, info, warn};
 
 use crate::app_status::BridgeFacts;
 use crate::asrc_seed::{self, Keeper};
+use crate::gains::{self, Gained, Live, Table};
 use crate::kind::BridgeConfig;
 use crate::logfile::{COUNTS_EVERY, Every, STATUS_EVERY};
 use crate::run::profile::ProfileWatch;
@@ -128,6 +133,14 @@ pub fn run(
     let stop_event = StopEvent::create(instance).map_err(|e| format!("the stop event: {e}"))?;
     let (prepared, media, engine_tx) = start_device(cfg, ip, clock, tuning)?;
     let cfg = prepared.config().clone();
+    // The gains before the driver's first open: the subscriptions are
+    // known from the device's state by now.
+    let levels = Arc::new(Mutex::new(start_gains(
+        at.dir,
+        &media,
+        cfg.rx.len(),
+        cfg.tx.len(),
+    )?));
     let timing = crate::timing(&cfg);
     let stats = Arc::new(PumpStats::new(timing, cfg.sample_rate));
     media.attach_engine(Arc::clone(&stats));
@@ -140,7 +153,8 @@ pub fn run(
     let pull_stats = b.to_asio_pull_stats();
     // Before the pump's side, the device's start and the driver's first
     // open (dstack v0.6.167): the TX thread fills the from-ASIO channels.
-    let from_pull = pull_from_driver(&mut b, &media, engine_tx, timing, cfg.encoding)?;
+    let from_gain = lock(&levels).from_asio();
+    let from_pull = pull_from_driver(&mut b, &media, engine_tx, timing, &cfg, from_gain)?;
     let dante = b
         .dante_side()
         .ok_or("the bridge's pump side was taken already")?;
@@ -178,6 +192,7 @@ pub fn run(
         bridge.driver.clone(),
         channels,
         Arc::clone(&shared),
+        lock(&levels).to_asio(),
         Arc::clone(&runner_stop),
     ) {
         Ok(started) => started,
@@ -212,6 +227,7 @@ pub fn run(
             rx_figures: rx_arrival.arrival(),
             kernel_tx: tuning.kernel_tx,
             phase: phase_counts.status(),
+            levels: Arc::clone(&levels),
         };
         Arc::new(move || from.read())
     };
@@ -246,6 +262,9 @@ pub fn run(
     let mut keep = Every::new(crate::to_asio_pull::KEEP_EVERY, start, false);
     // The look for a new ASRC seed to keep (dasio#120).
     let mut save = Every::new(asrc_seed::SAVE_EVERY, start, false);
+    // The read of the gains file (dasio#294).
+    let mut read_gains = Every::new(gains::READ_EVERY, start, false);
+    let gains_path = at.dir.join(gains::FILE);
     // The underrun counts at the last counts tick (dstack v0.6.173).
     let mut underruns = UnderrunWatch::new();
     let profile = ProfileWatch::new(own);
@@ -263,6 +282,10 @@ pub fn run(
         if save.due(now) {
             save_seed(&shared, &mut keeper, &seed_path);
         }
+        let read = read_gains
+            .due(now)
+            .then(|| std::fs::read_to_string(&gains_path));
+        follow_gains(&levels, read, &sources(&media), now);
         if now >= profile_due {
             profile_due = now + Duration::from_secs(crate::pc_profile::CHECK_EVERY_S);
             profile.start_in_process(&pc_problems);
@@ -416,6 +439,7 @@ struct FactsFrom {
     rx_figures: crate::rx_arrival::Arrival,
     kernel_tx: bool,
     phase: Arc<Mutex<counts::StatusSplit>>,
+    levels: Arc<Mutex<Live>>,
 }
 
 impl FactsFrom {
@@ -434,6 +458,7 @@ impl FactsFrom {
             rx_figures,
             kernel_tx,
             phase,
+            levels,
         } = self;
         let s = lock(status).clone();
         let shown = lock(phase).shown(&s, to_stats.underruns(), from_stats.underruns());
@@ -447,6 +472,7 @@ impl FactsFrom {
             resets: shown.resets,
             late_bins: shown.late_bins,
             startup: shown.startup,
+            gains: lock(levels).shown().clone(),
             ..BridgeFacts::of(
                 driver,
                 &s,
@@ -527,6 +553,61 @@ fn seed_bridge(b: &mut Bridge, path: &Path) -> Keeper {
     Keeper::new(start.seed)
 }
 
+/// Each RX channel's source: its subscription's Dante device.
+fn sources(media: &dstack::daemon::media::Media) -> Vec<Option<String>> {
+    media
+        .rx_channels()
+        .into_iter()
+        .map(|c| c.subscription.map(|s| s.tx_device))
+        .collect()
+}
+
+/// The gains of the instance folder `dir` (dasio#294) for a device with
+/// `rx` and `tx` channels, logged; a file that does not read is a start
+/// error (never unity by accident).
+fn start_gains(
+    dir: &Path,
+    media: &dstack::daemon::media::Media,
+    rx: usize,
+    tx: usize,
+) -> Result<Live, String> {
+    let read = std::fs::read_to_string(dir.join(gains::FILE));
+    let live = Live::new(gains::Keeper::new(read, rx, tx)?, sources(media));
+    log_gains(&live.state());
+    Ok(live)
+}
+
+fn log_gains(c: &gains::Changed) {
+    if c.warn {
+        warn!(gains = %c.text, "the bridge's gains: a device with a gain is patched to no channel");
+    } else {
+        info!(gains = %c.text, "the bridge's gains");
+    }
+}
+
+/// The run loop's pass over the gains: the file's `read` when one was due,
+/// and the subscriptions' `sources`.
+fn follow_gains(
+    levels: &Mutex<Live>,
+    read: Option<std::io::Result<String>>,
+    sources: &[Option<String>],
+    now: Instant,
+) {
+    let (why, changed) = {
+        let mut live = lock(levels);
+        (
+            read.and_then(|r| live.file_read(r)),
+            live.refresh(sources, now),
+        )
+    };
+    if let Some(why) = why {
+        warn!(%why, "the gains file cannot be used: the gains stay as they are");
+    }
+    if let Some(c) = changed {
+        log_gains(&c);
+    }
+}
+
 /// Writes the bridge's ASRC seed to `path` when it changed since the file
 /// was read or last written (dasio#120): from the run loop, never the
 /// driver's thread (a file write); a failed write is retried next time.
@@ -581,8 +662,8 @@ fn pull_to_driver(
 /// dstack issue 364, v0.6.167): the pull taken out of the pump's side
 /// (before `dante_side` and the driver's first open) and claimed as the
 /// TX fill of `engine_tx` (one TX channel per from-ASIO channel, in TX
-/// order, `kind.rs`) at the pump's own `timing` and `bits`, before the
-/// device's start builds the TX thread. A refusal is a start error: the
+/// order, `kind.rs`) at the pump's own `timing` and `cfg`'s encoding, each
+/// channel at its gain of `gain` (dasio#294), before the device's start builds the TX thread. A refusal is a start error: the
 /// pull went with it, there is no pump path left to fall back to. A bridge
 /// with no channel from ASIO has nothing to pull: `None`. Returns the
 /// fill's counts (the status' `tx_pull`).
@@ -591,7 +672,8 @@ fn pull_from_driver(
     media: &dstack::daemon::media::Media,
     engine_tx: Vec<usize>,
     timing: Timing,
-    bits: u8,
+    cfg: &dstack::device::DeviceConfig,
+    gain: Arc<Table>,
 ) -> Result<Option<Arc<TxFillStats>>, String> {
     if b.spec().from_asio == 0 {
         return Ok(None);
@@ -600,10 +682,10 @@ fn pull_from_driver(
         .pull_from_asio()
         .map_err(|e| format!("the from-ASIO pull: {e}"))?;
     let fill = TxFill::new(
-        Box::new(from),
+        Box::new(Gained::new(from, gain, cfg.sample_rate)),
         engine_tx,
         timing,
-        bits,
+        cfg.encoding,
         Arc::clone(&media.rx),
     );
     let stats = Arc::clone(fill.stats());
@@ -651,12 +733,13 @@ fn stop_device(stop: &AtomicBool, pump: JoinHandle<()>, device: host::Host) {
 
 /// The runner's thread `asio-bridge`: a [`WinDevice`] made there (its COM
 /// STA lives on that thread), a [`Runner`] of `driver` with `channels`
-/// whose every open builds the driver's side from `bridge`, looping until
-/// `stop`. Returns the thread and the runner's status.
+/// whose every open builds the driver's side from `bridge` at the gains of
+/// `gain` (dasio#294), looping until `stop`. Returns the thread and the runner's status.
 fn spawn_runner(
     driver: String,
     channels: Channels,
     bridge: Arc<Mutex<Bridge>>,
+    gain: Arc<Table>,
     stop: Arc<AtomicBool>,
 ) -> Result<(JoinHandle<()>, Arc<Mutex<Status>>), String> {
     let (tx, rx) = mpsc::channel();
@@ -666,6 +749,7 @@ fn spawn_runner(
         .spawn(move || {
             let make: MakeProcess = Box::new(move |opened: &Opened| {
                 let side = lock(&bridge).asio_side(opened)?;
+                let side = Gained::new(side, Arc::clone(&gain), opened.rate as u32);
                 Ok(Box::new(side) as Box<dyn Process>)
             });
             let runner = Runner::new(WinDevice::new(), &driver, channels, make);

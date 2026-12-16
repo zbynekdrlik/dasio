@@ -129,3 +129,68 @@ fn a_bridge_after_its_window_shows_the_boot_s_underruns_apart() {
     assert!(dstack::ctl::app_object(&j).is_some(), "{j}");
     assert_eq!(bridge_state(&f), "ok", "start-up counts never warn");
 }
+
+#[test]
+fn a_bridge_shows_its_gains_and_a_gains_file_it_cannot_use() {
+    // dasio#294: nothing without a gain.
+    assert!(!bridge_line(&bridge_running()).contains("gain"));
+    assert!(!bridge_json(&bridge_running()).contains("gains_db"));
+    let mut f = BridgeFacts {
+        gains: crate::gains::Shown {
+            text: "player -20.0 dB, TX 1 -6.0 dB".into(),
+            to_asio: vec![-20.0, 0.0],
+            from_asio: vec![-6.0],
+            problem: None,
+            unpatched: false,
+        },
+        ..bridge_running()
+    };
+    assert!(
+        bridge_line(&f).contains(" · gain player -20.0 dB, TX 1 -6.0 dB · "),
+        "{}",
+        bridge_line(&f)
+    );
+    let j = bridge_json(&f);
+    assert!(
+        j.contains("\"to_asio_gains_db\":[-20.0,0.0],\"from_asio_gains_db\":[-6.0],"),
+        "{j}"
+    );
+    assert_eq!(bridge_state(&f), "ok");
+    f.gains.problem = Some("gains.toml: broken".into());
+    assert!(bridge_line(&f).contains(" · gains file not used (gains.toml: broken)"));
+    assert_eq!(bridge_state(&f), "warn");
+    f.gains.problem = None;
+    f.gains.unpatched = true;
+    assert_eq!(bridge_state(&f), "warn");
+    f.gains.text = "g".repeat(200);
+    assert!(bridge_line(&f).contains(&format!(" · gain {} · ", "g".repeat(200))));
+    // One short line each, whatever the file holds.
+    f.gains.text = "g".repeat(500);
+    f.gains.problem = Some(format!("{}\nthe second line", "p".repeat(300)));
+    let l = bridge_line(&f);
+    assert!(
+        l.contains(&format!(" · gain {}… · gains file", "g".repeat(200))),
+        "{l}"
+    );
+    assert!(l.contains(&format!("({}…)", "p".repeat(200))), "{l}");
+}
+
+#[test]
+fn the_bridge_instance_plays_both_directions_at_their_gains() {
+    // dasio#294: without these the bridge would run at unity, every other
+    // test green.
+    let src = include_str!("../../run_bridge.rs").replace("\r\n", "\n");
+    let at = |what: &str| {
+        assert_eq!(src.matches(what).count(), 1, "{what}: once");
+        src.find(what).unwrap()
+    };
+    let start = at("Mutex::new(start_gains(");
+    let tx = at("let from_gain = lock(&levels).from_asio();");
+    let pull = at("engine_tx, timing, &cfg, from_gain)");
+    let rx = at("        lock(&levels).to_asio(),\n        Arc::clone(&runner_stop),");
+    assert!(start < tx && tx < pull && pull < rx, "before both users");
+    at("Box::new(Gained::new(from, gain, cfg.sample_rate)),");
+    at("let side = Gained::new(side, Arc::clone(&gain), opened.rate as u32);");
+    let pass = at("        follow_gains(&levels, read, &sources(&media), now);");
+    assert!(at("let why = loop {") < pass && pass < at("runner_stop.store(true"));
+}

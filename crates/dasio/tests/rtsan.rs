@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
 use dasio::bridge::{Bridge, Link, to_f64};
+use dasio::gains::{Gained, Table};
 use dasio::miss_watch::{Config, Kind, Setup, ToneKind, Watched};
 use dstack_audio_io::{Block, Process};
 
@@ -203,6 +204,25 @@ fn the_output_watch_is_realtime_safe() {
         loops.iter().any(|l| l.lag == 2 * FRAMES as u32),
         "the program loop ran: {loops:?}"
     );
+}
+
+/// The bridge's gains in the driver's callback and the TX thread
+/// (dasio#294): at a gain, on a ramp to a new one, after it.
+#[test]
+fn the_gains_are_realtime_safe() {
+    let table = Arc::new(Table::new(&[-20.0, 0.0]));
+    let mut p = Gained::new(Nothing, Arc::clone(&table), 96_000);
+    let mut output = [1.0f64; 2 * FRAMES];
+    for b in 0..100 {
+        if b == 10 {
+            table.set(&[0.0, -6.0]);
+        }
+        output.fill(1.0);
+        p.process(&mut Block::new(FRAMES, &[], &mut output));
+    }
+    p.discontinuity();
+    assert_eq!(output[0], 1.0, "the ramp ended on 0 dB");
+    assert!(output[FRAMES] < 0.502, "{}", output[FRAMES]);
 }
 
 /// Allocates in a real-time context: a violation under the sanitizer.

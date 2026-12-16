@@ -158,6 +158,7 @@ fn bridge_running() -> BridgeFacts {
         to_asio_target_ns: 0,
         from_asio_target_ns: 0,
         startup: Part::default(),
+        gains: crate::gains::Shown::default(),
     }
 }
 
@@ -213,6 +214,7 @@ fn the_bridge_facts_come_from_the_runner_s_status() {
             from_asio_target_ns: 0,
             // The run loop's split gives it (dasio#28).
             startup: Part::default(),
+            gains: crate::gains::Shown::default(),
         }
     );
     let running = dstack_asio::Status {

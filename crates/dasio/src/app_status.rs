@@ -511,6 +511,8 @@ pub struct BridgeFacts {
     /// `late_bins` above are its counts while it is on, the running ones
     /// after it, with its own here ([`BRIDGE_STARTUP`] order).
     pub startup: Part<3>,
+    /// The bridge's gains (dasio#294); empty without any.
+    pub gains: crate::gains::Shown,
 }
 
 impl BridgeFacts {
@@ -549,6 +551,7 @@ impl BridgeFacts {
             to_asio_target_ns: 0,
             from_asio_target_ns: 0,
             startup: Part::default(),
+            gains: crate::gains::Shown::default(),
         }
     }
 }
@@ -637,6 +640,48 @@ fn delays_suffix(f: &BridgeFacts) -> String {
         " · {side} → Dante {:.1} ms · Dante → {side} {:.1} ms",
         d.asio_to_dante_us as f64 / 1_000.0,
         d.dante_to_asio_us as f64 / 1_000.0
+    )
+}
+
+/// The first line of `text`, at most 200 characters (`…` marks a cut): dstack drops a whole
+/// app status over 4096 bytes. The log has it all.
+fn short(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("");
+    match line.char_indices().nth(200) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
+}
+
+/// The bridge's gains in the line (dasio#294); empty without any.
+fn gains_suffix(g: &crate::gains::Shown) -> String {
+    let gains = if g.text.is_empty() {
+        String::new()
+    } else {
+        format!(" · gain {}", short(&g.text))
+    };
+    match &g.problem {
+        Some(why) => format!("{gains} · gains file not used ({})", short(why)),
+        None => gains,
+    }
+}
+
+/// The gains' JSON keys (dasio#294), each followed by a comma: every RX and
+/// TX channel's gain in dB, only with a gain in the file.
+fn gains_json(g: &crate::gains::Shown) -> String {
+    if g.text.is_empty() {
+        return String::new();
+    }
+    let list = |l: &[f64]| {
+        l.iter()
+            .map(|d| format!("{d:.1}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    format!(
+        "\"to_asio_gains_db\":[{}],\"from_asio_gains_db\":[{}],",
+        list(&g.to_asio),
+        list(&g.from_asio)
     )
 }
 
@@ -806,9 +851,10 @@ pub fn bridge_line(f: &BridgeFacts) -> String {
         }
     };
     format!(
-        "bridge to \"{}\": {now}{}{} · underruns to ASIO {} / from ASIO {} · resets {}{}{}{}{}{}",
+        "bridge to \"{}\": {now}{}{}{} · underruns to ASIO {} / from ASIO {} · resets {}{}{}{}{}{}",
         f.driver,
         delays_suffix(f),
+        gains_suffix(&f.gains),
         readiness(f.pc_problems, f.tx, f.rx, None).suffix(),
         f.to_asio_underruns,
         f.from_asio_underruns,
@@ -823,12 +869,15 @@ pub fn bridge_line(f: &BridgeFacts) -> String {
 
 /// The icon's state of a bridge instance: `ok` while the driver runs the
 /// bridge (every frame through the filter, no PC profile problem, the
-/// from-ASIO pull not faulted), `warn` otherwise.
+/// from-ASIO pull not faulted, the gains file used and each of its
+/// devices patched), `warn` otherwise.
 pub fn bridge_state(f: &BridgeFacts) -> &'static str {
     if f.running
         && !f.tx.bad()
         && !f.pc_problems.is_some_and(|n| n > 0)
         && !pull_faulted(f.from_asio_pull)
+        && f.gains.problem.is_none()
+        && !f.gains.unpatched
     {
         "ok"
     } else {
@@ -866,7 +915,7 @@ pub fn bridge_json(f: &BridgeFacts) -> String {
             "{{\"line\":\"{}\",\"state\":\"{}\",\"low_latency\":\"{}\",\"kind\":\"bridge\",\"daw_attached\":false,{}",
             "\"driver\":\"{}\",\"running\":{},\"reason\":\"{}\",\"rate\":{},",
             "\"buffer_frames\":{},\"to_asio_underruns\":{},\"from_asio_underruns\":{},",
-            "\"resets\":{},{}{}{}\"pc_profile_problems\":{},{}{}{}{}{}{}}}"
+            "\"resets\":{},{}{}{}{}\"pc_profile_problems\":{},{}{}{}{}{}{}}}"
         ),
         escaped(&bridge_line(f)),
         bridge_state(f),
@@ -882,6 +931,7 @@ pub fn bridge_json(f: &BridgeFacts) -> String {
         f.resets,
         late_bins_json(&f.late_bins),
         delays_json(f),
+        gains_json(&f.gains),
         converter_json(f.to_asio_converter_delay_ns, f.from_asio_converter_delay_ns),
         f.pc_problems.map_or(-1, i64::from),
         age_json(f.from_asio_age),
