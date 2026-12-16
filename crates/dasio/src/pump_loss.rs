@@ -205,13 +205,16 @@ impl Tracker {
     }
 }
 
-/// `us` as whole blocks of `block` frames at `rate` Hz, rounded down: the
-/// switches a host at that block lost in it.
+/// `us` as blocks of `block` frames at `rate` Hz, to the nearest one: the
+/// switches a host at that block lost in it. Nearest, as `Lost` cuts whole
+/// blocks' time to whole µs (14 blocks of 333.3 µs are 4666 µs): rounded
+/// down, every such time read one block short.
 pub fn blocks_of(us: u64, rate: u32, block: u32) -> u64 {
     if block == 0 {
         return 0;
     }
-    us * u64::from(rate) / 1_000_000 / u64::from(block)
+    let block_scaled = u64::from(block) * 1_000_000;
+    (us * u64::from(rate) + block_scaled / 2) / block_scaled
 }
 
 #[cfg(test)]
