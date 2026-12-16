@@ -16,6 +16,7 @@ mod keep_others;
 mod layout;
 mod must;
 mod networks;
+mod networks_stored;
 mod nic_driver_kind;
 mod nic_restart;
 mod nic_standard;
@@ -82,9 +83,9 @@ struct Pc {
     /// `links_err`.
     links: Vec<Link>,
     links_err: Option<String>,
-    /// What `networks()` gives, and the `whole` of each call.
+    /// What `networks()` gives, and the `scan` of each call.
     networks: Vec<Result<super::networks::Networks, String>>,
-    networks_reads: std::cell::RefCell<Vec<bool>>,
+    networks_reads: std::cell::RefCell<Vec<super::networks::Scan>>,
     /// How often `links()` was called.
     links_reads: std::cell::Cell<u32>,
 }
@@ -194,8 +195,11 @@ impl Reader for Pc {
             None => Ok(self.links.clone()),
         }
     }
-    fn networks(&self, whole: bool) -> Vec<Result<super::networks::Networks, String>> {
-        self.networks_reads.borrow_mut().push(whole);
+    fn networks(
+        &self,
+        scan: super::networks::Scan,
+    ) -> Vec<Result<super::networks::Networks, String>> {
+        self.networks_reads.borrow_mut().push(scan);
         self.networks.clone()
     }
 }

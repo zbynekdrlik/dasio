@@ -326,8 +326,11 @@ impl Reader for Pc {
         links::read()
     }
 
-    fn networks(&self, whole: bool) -> Vec<Result<super::networks::Networks, String>> {
-        networks::read(whole)
+    fn networks(
+        &self,
+        scan: super::networks::Scan,
+    ) -> Vec<Result<super::networks::Networks, String>> {
+        networks::read(scan)
     }
 
     fn free_bytes(&self, drive: &str) -> Result<u64, String> {

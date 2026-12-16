@@ -241,7 +241,12 @@ fn child_check(own: usize) -> Result<crate::pc_profile::ChildCheck, String> {
     let plain = exe.with_file_name("dasio.exe");
     let exe = if plain.exists() { plain } else { exe };
     let child = std::process::Command::new(exe)
-        .args(["pc-profile", "check"])
+        // dstack's network script beside live audio: rarely (dasio#298).
+        .args([
+            "pc-profile",
+            "check",
+            crate::pc_profile::networks::REUSE_ARG,
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

@@ -416,9 +416,9 @@ pub trait Reader {
     /// setting it.
     fn links(&self) -> Result<Vec<Link>, String>;
     /// The networks of each Dante adapter dasio's installed instances run
-    /// on ([`networks`], dasio#298), or why one is not known; `whole` = with
-    /// dstack's script, which starts a process.
-    fn networks(&self, whole: bool) -> Vec<Result<networks::Networks, String>>;
+    /// on ([`networks`], dasio#298), or why one is not known; `scan` =
+    /// whether dstack's script, a process, is run.
+    fn networks(&self, scan: networks::Scan) -> Vec<Result<networks::Networks, String>>;
 }
 
 /// A key on the Dante NIC's own registry keys (its class or device key).

@@ -10,7 +10,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
     ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WAIT_OBJECT_0,
@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::networks::{
     DefaultRoute, LEG_COMMAND, LEG_LIMIT_S, LEG_SCRIPT, LegReport, Legs, Networks, SELF_HEAL_TASK,
-    addresses, is_leg_rule, legs, parse_leg, place_of, profile_on,
+    Scan, addresses, is_leg_rule, legs, parse_leg, place_of, profile_on, settle, stored,
 };
 use super::super::{Layout, Value};
 use super::{cpu_count, file_there, links, resume, system_root, system32, wide};
@@ -41,11 +41,11 @@ const FIREWALL: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Paramete
 const FIREWALL_POLICY: &str = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
 
 /// The networks of each address an enabled instance serves on.
-pub fn read(whole: bool) -> Vec<Result<Networks, String>> {
+pub fn read(scan: Scan) -> Vec<Result<Networks, String>> {
     let found = (1..=INSTANCES).filter_map(instance_address).collect();
     addresses(found)
         .into_iter()
-        .map(|ip| read_for(ip?, whole))
+        .map(|ip| read_for(ip?, scan))
         .collect()
 }
 
@@ -75,8 +75,8 @@ fn instance_address(n: u32) -> Option<Result<Ipv4Addr, String>> {
     .map(|r| r.map_err(|e| format!("dasio-{n}: {e}")))
 }
 
-/// The networks of a device on `ip`; `whole` = with dstack's script.
-pub fn read_for(ip: Ipv4Addr, whole: bool) -> Result<Networks, String> {
+/// The networks of a device on `ip`.
+pub fn read_for(ip: Ipv4Addr, scan: Scan) -> Result<Networks, String> {
     let (dante, vlan) = crate::kernel_tx::windows::dante_adapter(ip)?;
     let ifaces = links::by_index()?;
     let adapter = ifaces
@@ -86,6 +86,32 @@ pub fn read_for(ip: Ipv4Addr, whole: bool) -> Result<Networks, String> {
         .ok_or_else(|| format!("{ip}: interface {dante} is not in the PC's list"))?;
     let legs = default_routes(&ifaces).and_then(|routes| legs(dante, vlan, &routes));
     let two = legs == Ok(Legs::Two);
+    let (profiles_off, group_rules) = (profiles_off(), group_rules());
+    let leg = matches!(scan, Scan::Reuse | Scan::Whole).then(|| {
+        let mode = legs.as_ref().map_or(Legs::One, |l| *l).mode();
+        // Beside this exe: the installed one's or the bundle's.
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let script = exe.with_file_name(LEG_SCRIPT);
+        if !file_there(&script.to_string_lossy())? {
+            return Err(format!("{} is not there", script.display()));
+        }
+        let bytes = std::fs::read(&script).map_err(|e| format!("{}: {e}", script.display()))?;
+        let key = stored::Key {
+            mode: mode.into(),
+            adapter: adapter.clone(),
+            script: stored::fingerprint(&bytes),
+        };
+        let store = stored::open(Path::new(stored::STORE_PATH), stored::STORE_WAIT);
+        // After the wait for another check's run, which is not in the
+        // future then.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        stored::report(store, key, scan == Scan::Reuse, now, || {
+            run_leg(&script, mode, &adapter, two, LEG_LIMIT_S)
+                .map(|r| settle(r, &profiles_off, &group_rules))
+        })
+    });
     Ok(Networks {
         route: if two {
             crate::kernel_tx::windows::route_of(ip)
@@ -94,16 +120,10 @@ pub fn read_for(ip: Ipv4Addr, whole: bool) -> Result<Networks, String> {
         } else {
             Ok(())
         },
-        profiles_off: profiles_off(),
-        group_rules: group_rules(),
+        profiles_off,
+        group_rules,
         self_heal: system32().and_then(|dir| file_there(&format!(r"{dir}\Tasks\{SELF_HEAL_TASK}"))),
-        leg: whole.then(|| {
-            let mode = legs.as_ref().map_or(Legs::One, |l| *l).mode();
-            // Beside this exe: the installed one's or the bundle's.
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let script = exe.with_file_name(LEG_SCRIPT);
-            run_leg(&script, mode, &adapter, two, LEG_LIMIT_S)
-        }),
+        leg,
         adapter,
         legs,
     })
@@ -227,8 +247,9 @@ pub fn group_rules() -> Result<usize, String> {
 }
 
 /// Runs dstack's `script` in one Windows PowerShell, below normal, with no
-/// window, on the system CPUs (never dasio's or the DAW's: the script takes
-/// seconds of CPU), at most `limit_s`.
+/// window, on the system CPUs (never dasio's or the DAW's), at most
+/// `limit_s`. Its WMI work runs in WmiPrvSE, where none of that holds: that
+/// is why it runs rarely ([`stored`]).
 pub fn run_leg(
     script: &Path,
     mode: &str,
@@ -237,9 +258,6 @@ pub fn run_leg(
     limit_s: u32,
 ) -> Result<LegReport, String> {
     let cpus = Layout::of(cpu_count()?, 1).system_mask() as usize;
-    if !file_there(&script.to_string_lossy())? {
-        return Err(format!("{} is not there", script.display()));
-    }
     let shell = format!(
         r"{}\System32\WindowsPowerShell\v1.0\powershell.exe",
         system_root()?

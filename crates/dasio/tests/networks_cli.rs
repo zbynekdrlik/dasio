@@ -5,7 +5,7 @@
 
 use std::process::Command;
 
-use dasio::pc_profile::networks::Legs;
+use dasio::pc_profile::networks::{Legs, Scan};
 use dasio::pc_profile::windows::networks::{group_rules, profiles_off, read_for, run_leg};
 
 mod pinned_dstack;
@@ -62,7 +62,7 @@ fn an_active_block_rule_of_the_group_is_counted_and_a_disabled_one_is_not() {
 #[test]
 fn the_runner_is_a_one_network_pc_and_install_passes_it() {
     let ip = routed();
-    let n = read_for(ip, false).unwrap();
+    let n = read_for(ip, Scan::InProcess).unwrap();
     assert_eq!(n.legs, Ok(Legs::One), "{n:?}");
     assert_eq!(n.leg, None);
     assert_eq!(n.self_heal, Ok(false));
@@ -80,7 +80,7 @@ fn the_runner_is_a_one_network_pc_and_install_passes_it() {
 
 #[test]
 fn dstack_s_own_script_runs_and_its_findings_are_read() {
-    let adapter = read_for(routed(), false).unwrap().adapter;
+    let adapter = read_for(routed(), Scan::InProcess).unwrap().adapter;
     let script = pinned_dstack::script("dante-leg.ps1");
     // The runner has no mDNS cap and no self-heal task.
     let r = run_leg(&script, Legs::One.mode(), &adapter, true, 60).unwrap();
@@ -119,7 +119,7 @@ fn a_script_that_hangs_is_ended_at_the_limit() {
 #[test]
 fn a_missing_script_is_an_error_not_silence() {
     // Cargo's target folder holds no dante-leg.ps1.
-    let n = read_for(routed(), true).unwrap();
+    let n = read_for(routed(), Scan::Whole).unwrap();
     let why = n.leg.unwrap().unwrap_err();
     assert!(why.contains("dante-leg.ps1 is not there"), "{why}");
 }

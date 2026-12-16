@@ -339,6 +339,16 @@ paths:
     until dstack's script is run there again.
   - One PowerShell, below normal on the system CPUs, ended after 60 s. Not
     at the device's start (`Scan::Off`: no finding is must-have).
+  - **The script never runs every 10 min beside audio**: its WMI work is in
+    WmiPrvSE, which dasio's affinity and priority do not reach. The
+    service's check (`--reuse-leg-report`) repeats the last report per
+    mode, adapter and script from
+    `C:\ProgramData\dasio\dante-leg-reports.json`: a clean one 24 h, any
+    other 1 h (`networks/stored.rs`). A store that cannot be written = a
+    finding, not a run. After a repair run `dasio pc-profile check` elevated:
+    it runs the script now and the service takes its report over.
+  - Read at every check: the firewall profiles, the group's presence, the
+    VLAN route, the self-heal task's presence (its state is the report's).
   - Two networks also: the start's own route rule (`kernel_tx::route_of`:
     VLAN ID, NIC, `*PriorityVLANTag`) and the task `dstack LAN self-heal`
     in state Running.

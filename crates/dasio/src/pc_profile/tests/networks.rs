@@ -138,50 +138,76 @@ fn each_line_of_the_script_is_a_finding() {
             format!("{CHECK}: 'x': gone"),
         ]
     );
-    // No group: its one line, not one per rule; the others stay.
-    n.group_rules = Ok(0);
-    n.leg = report(
-        Ok(1),
-        &[
-            "the group holds 0 rules, not 12",
-            "'x': gone",
-            "the firewall profile 'Public' is off",
-        ],
-    );
-    assert_eq!(
-        said(&n),
-        [
-            format!("{CHECK}: the group holds 0 rules, not 12"),
-            format!("{CHECK}: the firewall profile 'Public' is off"),
-        ]
-    );
-    // A failure without a line is said too.
-    n.leg = report(Ok(3), &[]);
-    assert_eq!(said(&n), [format!("{CHECK}: exit 3 with no reason given")]);
 }
 
 #[test]
-fn a_script_without_an_answer_is_a_finding_and_dasio_reads_the_firewall_itself() {
+fn a_kept_report_leaves_out_what_dasio_reads_itself() {
+    let full = || LegReport {
+        exit: Ok(1),
+        errors: [
+            "the group holds 0 rules, not 12",
+            "'x': 0 rules with that name",
+            "the firewall profile 'Public' is off: the group does nothing there",
+            "the firewall profile 'Private' is off: the group does nothing there",
+            "the mDNS cap 'y': 0 QoS policies with that name",
+        ]
+        .map(String::from)
+        .to_vec(),
+        task: None,
+    };
+    let kept = |off: Result<Vec<String>, String>, rules| settle(full(), &off, &rules).errors;
+    let all = full().errors;
+    // The registry says neither: every line stays.
+    assert_eq!(kept(Ok(Vec::new()), Ok(12)), all);
+    assert_eq!(kept(Err("a".into()), Err("b".into())), all);
+    // Each is left out only for its own reading.
+    assert_eq!(
+        kept(Ok(vec!["Public".into()]), Ok(12)),
+        [&all[..2], &all[3..]].concat()
+    );
+    assert_eq!(kept(Ok(Vec::new()), Ok(0)), all[2..]);
+    // All of it read by dasio: no line, and no "no reason" either; the
+    // exit code still says it was not clean.
+    let mut r = full();
+    r.errors.truncate(3);
+    let r = settle(r, &Ok(vec!["Public".into()]), &Ok(0));
+    assert_eq!((r.exit, r.errors), (Ok(1), Vec::new()));
+    // A failure without a line gets one, a success none.
+    let bare = |exit| {
+        let r = LegReport {
+            exit,
+            errors: Vec::new(),
+            task: None,
+        };
+        settle(r, &Ok(Vec::new()), &Ok(12)).errors
+    };
+    assert_eq!(bare(Ok(3)), ["exit 3 with no reason given"]);
+    assert!(bare(Ok(0)).is_empty());
+    assert!(bare(Err("threw".into())).is_empty());
+}
+
+#[test]
+fn dasio_reads_the_firewall_itself_beside_any_report() {
     let mut n = good();
     n.profiles_off = Ok(vec!["Domain".into(), "Public".into()]);
     n.group_rules = Ok(0);
     n.self_heal = Ok(false);
-    n.leg = Some(Err(r"C:\x\dante-leg.ps1 is not there".into()));
     let own = [
         "the Windows firewall profiles: off: Domain, Public".to_string(),
         "the firewall group 'dstack Dante leg': no active Block rule".into(),
         "the task 'dstack LAN self-heal': absent".into(),
     ];
-    let mut want = vec![format!(
-        r"{CHECK}: not checked: C:\x\dante-leg.ps1 is not there"
-    )];
+    // A clean report of hours ago does not hide it.
+    assert_eq!(said(&n), own);
+    n.leg = Some(Err("the script is not there".into()));
+    let mut want = vec![format!("{CHECK}: not checked: the script is not there")];
     want.extend(own.clone());
     assert_eq!(said(&n), want);
     // It threw.
     n.leg = report(Err("no network adapter named 'Dante89'".into()), &[]);
     want[0] = format!("{CHECK}: not checked: no network adapter named 'Dante89'");
     assert_eq!(said(&n), want);
-    // The bridge's scan starts no script: only what dasio reads.
+    // The bridge's scan starts no script.
     n.leg = None;
     assert_eq!(said(&n), own);
     n.profiles_off = Err("a".into());
@@ -429,7 +455,13 @@ fn a_check_reads_the_networks_as_its_scan_says() {
     ];
     assert_eq!(found(&p), want);
     assert_eq!(found(&in_process(&p)), want);
-    assert_eq!(*pc.networks_reads.borrow(), [true, false]);
+    p.networks = Scan::Reuse;
+    assert_eq!(found(&p), want);
+    assert_eq!(found(&in_process(&p)), want);
+    assert_eq!(
+        *pc.networks_reads.borrow(),
+        [Scan::Whole, Scan::InProcess, Scan::Reuse, Scan::InProcess]
+    );
     // Every loaded profile is checked, a site file or not.
     let none = std::path::Path::new("/no/such/pc-profile.toml");
     assert_eq!(load(none, 12).unwrap().networks, Scan::Whole);
@@ -445,4 +477,18 @@ fn the_start_does_not_wait_for_the_script() {
     .unwrap();
     let whole = s.find("Ok(mut p) if whole =>").expect("the start's scan");
     assert!(s[whole..whole + 120].contains("networks::Scan::Off"));
+}
+
+/// The service's 10-min check (Windows glue, not compiled here) asks for
+/// the stored report: the script's WMI work is not for every 10 min beside
+/// live audio.
+#[test]
+fn the_service_s_check_asks_for_the_stored_report() {
+    let s = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/run/profile.rs"),
+    )
+    .unwrap();
+    let child = &s[s.find("fn child_check(").expect("the child's check")..];
+    let args = &child[..child.find(".spawn()").unwrap()];
+    assert!(args.contains("networks::REUSE_ARG"), "{args}");
 }

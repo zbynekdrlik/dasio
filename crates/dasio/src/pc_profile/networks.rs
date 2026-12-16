@@ -12,8 +12,12 @@
 //! repair on a live PC can cut it off. `install.ps1` refuses a two-network
 //! PC without the firewall group ([`install_verdict`]).
 //!
-//! The script is one PowerShell process: [`Scan::Whole`] only, in the
-//! check's child process. A bridge checks in its media process
+//! The script is one PowerShell process, run in the check's child process:
+//! always by [`Scan::Whole`], rarely by the service's [`Scan::Reuse`], which
+//! repeats the last report in between ([`stored`]). The firewall profiles and
+//! the group's presence are read from the registry by every check, so either
+//! gone is named within 10 min.
+//! A bridge checks in its media process
 //! ([`Scan::InProcess`]), which starts none (dasio#106): there the firewall
 //! profiles, the group's presence, the VLAN and the task's presence are
 //! read from the registry and the disk.
@@ -24,8 +28,11 @@
 use std::net::Ipv4Addr;
 
 use dstack::daemon::Place;
+use serde::{Deserialize, Serialize};
 
 use super::{Problem, Profile, Reader, Value};
+
+pub mod stored;
 
 /// dstack's script, beside dasio.exe (`tools/windows/dante-leg.ps1` of the
 /// pinned dstack; CI puts it into the bundle).
@@ -34,6 +41,9 @@ pub const LEG_SCRIPT: &str = "dante-leg.ps1";
 pub const LEG_GROUP: &str = "dstack Dante leg";
 /// The scheduled task of dstack's `lan-selfheal.ps1` (`$script:TaskName`).
 pub const SELF_HEAL_TASK: &str = "dstack LAN self-heal";
+/// `dasio pc-profile check`'s argument for [`Scan::Reuse`], given by the
+/// service's 10-min check.
+pub const REUSE_ARG: &str = "--reuse-leg-report";
 /// The longest the script may run; past it the process is ended.
 pub const LEG_LIMIT_S: u32 = 60;
 
@@ -59,7 +69,10 @@ pub enum Scan {
     Off,
     /// Without a process: the bridge's check.
     InProcess,
-    /// With dstack's script.
+    /// With dstack's script, its last report repeated while it stands
+    /// ([`stored`]): the service's check.
+    Reuse,
+    /// With dstack's script run now.
     Whole,
 }
 
@@ -111,7 +124,7 @@ pub fn legs(
 }
 
 /// What the script's process said.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegReport {
     /// Its exit code, or why it ended without one (it threw).
     pub exit: Result<i32, String>,
@@ -213,8 +226,6 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
             "a route for Dante's frames through dasio's filter",
         ));
     }
-    // The script judged the firewall when it came to an end.
-    let mut judged = false;
     if let Some(leg) = &n.leg {
         let mode = n.legs.as_ref().map_or(Legs::One, |l| *l).mode();
         let mut say = |found: String| {
@@ -227,35 +238,48 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
         match leg {
             Err(e) => say(format!("not checked: {e}")),
             Ok(LegReport { exit: Err(e), .. }) => say(format!("not checked: {e}")),
-            Ok(LegReport {
-                exit: Ok(code),
-                errors,
-                ..
-            }) => {
-                judged = true;
-                // Without the group every rule is missing: the script's
-                // "holds 0 rules" line says it once.
-                let gone = n.group_rules == Ok(0);
-                for e in errors.iter().filter(|e| !(gone && e.starts_with('\''))) {
-                    say(e.clone());
-                }
-                if *code != 0 && errors.is_empty() {
-                    say(format!("exit {code} with no reason given"));
-                }
-            }
+            Ok(LegReport { errors, .. }) => errors.iter().cloned().for_each(say),
         }
     }
-    if two && !judged {
-        out.extend(firewall(n));
-    }
     if two {
+        out.extend(firewall(n));
         out.extend(self_heal(n));
     }
     out
 }
 
-/// The firewall of a two-network PC as dasio reads it itself, where the
-/// script gave no answer.
+/// A script's report as it is kept and reported, with the profiles and the
+/// group as read at its run: without the lines [`firewall`] says itself
+/// (said twice otherwise, and a kept line would outlive the repair), and
+/// with one for a failure that gave none.
+pub fn settle(
+    mut report: LegReport,
+    profiles_off: &Result<Vec<String>, String>,
+    group_rules: &Result<usize, String>,
+) -> LegReport {
+    if let Ok(code) = report.exit
+        && code != 0
+        && report.errors.is_empty()
+    {
+        report
+            .errors
+            .push(format!("exit {code} with no reason given"));
+    }
+    let off = profiles_off.as_deref().unwrap_or_default();
+    // Without the group every rule is missing too, one line each.
+    let gone = *group_rules == Ok(0);
+    report.errors.retain(|e| {
+        let profile = off
+            .iter()
+            .any(|p| e.starts_with(&format!("the firewall profile '{p}' is off")));
+        let group = gone && (e.starts_with("the group holds ") || e.starts_with('\''));
+        !profile && !group
+    });
+    report
+}
+
+/// The firewall of a two-network PC as dasio reads it itself, at every
+/// check.
 fn firewall(n: &Networks) -> Vec<Problem> {
     let mut out = Vec::new();
     let off = match &n.profiles_off {
@@ -314,7 +338,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     if p.networks == Scan::Off {
         return Vec::new();
     }
-    r.networks(p.networks == Scan::Whole)
+    r.networks(p.networks)
         .into_iter()
         .flat_map(|n| match n {
             Ok(n) => problems(&n),
