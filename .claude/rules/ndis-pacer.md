@@ -54,9 +54,8 @@ paths:
   type (`reg add` without `/t` makes a REG_SZ) keeps only its own default
   (TxMaxOut 200, never unbounded; RxdCpu -1; the switches off), shows in `rxd.ps1 status` ParamBad (bit 0 RxdEnable, 1 RxdCpu,
   2 TxMaxOut, 3 RxRingEnable; status v3) and is logged with DbgPrintEx. In one shared
-  query it had turned rxd off and left media TX unbounded. Prove it on
-  mbc at the next filter install: a REG_SZ RxRingEnable, then ParamBad 8,
-  rxd on, `ktx.ps1 status` TxMaxOut 200; then the REG_DWORD back.
+  query it had turned rxd off and left media TX unbounded (proven fixed on
+  mbc, 16.12.2026).
 - The decisions (parse, match, the ring's producer, steal or not, the port
   set, the NBL chain work through a next-linked node) are
   `core/rx_ring.c`, host-tested and fuzzed in `pacer-core` (100 % of its
@@ -111,6 +110,18 @@ paths:
   BadSlot) 0; all zero Frames prove nothing (a wrong port or address). The
   ports are the device's RX ports (dcontroller's `carriage` shows
   `-> <IP>:<port>`). It refuses to start while another ring is open.
+  Call it with `&` (through `-File` the port list arrives as one string).
+- A NIC may hand the filter several packets of a flow as ONE frame (UDP
+  receive coalescing): on mbc (RTL8156B) 16.12.2026 about 0.3-1 % of the
+  frames, always whole multiples of the 201-byte packet, up to 9 in a slot;
+  a run of 10 or more does not fit a slot (TooBig, about 1/s) and goes up.
+  `netsh int udp set global uro=disabled` changes nothing: the NIC's driver
+  does it, with no switch of its own. So a reader that takes a slot as one
+  packet loses audio, and steal mode needs the filter to split the runs.
+- RxRingEnable is read at the driver's load; `sc stop dasiopacer` + `sc
+  start dasiopacer` with the dasio service stopped reloads it in under 1 s,
+  with no reinstall (mbc 16.12.2026). The REG_SZ proof is done there:
+  ParamBad 8, rxd on, TxMaxOut 200.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC

@@ -75,6 +75,11 @@ function Read-Rings($Device) {
     $raw = [DasioRxProbe]::Call($Device, [DasioRxProbe]::STATUS, $null, 8 * $names.Count * 64)
     ConvertTo-StatusRecords -Values (ConvertTo-StatusValues $raw "rxring") -Layouts $layouts -What "rxring"
 }
+# A shell started for remote work runs below normal on few CPUs: one wait of
+# 126 ms fills 4096 slots at 32,500 packets/s (mbc, 16.12.2026).
+$me = Get-Process -Id $PID
+$me.ProcessorAffinity = [IntPtr]((([int64]1) -shl [Math]::Min(62, [Environment]::ProcessorCount)) - 1)
+$me.PriorityClass = "High"
 $device = [DasioRxProbe]::Device()
 try {
     if (@(Read-Rings $device).Count -ne 0) { throw "a ring is already open: its counts could not be told from this one's" }
@@ -98,12 +103,13 @@ try {
     }
     foreach ($n in $Port) {
         if (-not $reader.Ports.ContainsKey($n)) {
-            [pscustomobject][ordered]@{ Port = $n; Frames = 0; PayloadBytes = 0; GapMaxUs = $null; ReadAgeMeanUs = $null; ReadAgeMaxUs = $null; TimeBack = 0 }
+            [pscustomobject][ordered]@{ Port = $n; Frames = 0; PayloadBytes = 0; Lengths = ""; GapMaxUs = $null; ReadAgeMeanUs = $null; ReadAgeMaxUs = $null; TimeBack = 0 }
             continue
         }
         $p = $reader.Ports[$n]
         [pscustomobject][ordered]@{
-            Port = $p.Port; Frames = $p.Frames; PayloadBytes = $p.PayloadBytes; GapMaxUs = $p.GapMax / 10
+            Port = $p.Port; Frames = $p.Frames; PayloadBytes = $p.PayloadBytes
+            Lengths = (@($p.Lengths.Keys) | ForEach-Object { "$_ x$($p.Lengths[$_])" }) -join ", "; GapMaxUs = $p.GapMax / 10
             ReadAgeMeanUs = [Math]::Round($p.AgeSum / $p.Frames / 10, 1); ReadAgeMaxUs = $p.AgeMax / 10; TimeBack = $p.TimeBack
         }
     }

@@ -62,6 +62,8 @@ try {
     Equal $r.Ports.Count 2 "the ports seen"
     Equal $r.Ports[40000].Frames 3 "port 40000's frames"
     Equal $r.Ports[40000].PayloadBytes 300 "port 40000's bytes"
+    Equal $r.Ports[40000].Lengths[100] 3 "port 40000's frames of 100 bytes"
+    Equal $r.Ports[40000].Lengths.Count 1 "port 40000's lengths"
     Equal $r.Ports[40000].GapMax 3000 "port 40000's longest gap"
     Equal $r.Ports[40000].AgeMax 5000 "port 40000's oldest frame"
     Equal $r.Ports[40000].AgeSum 8000 "port 40000's ages"
