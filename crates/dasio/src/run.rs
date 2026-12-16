@@ -789,7 +789,7 @@ fn kernel_tx(media: &dstack::daemon::media::Media, ip: std::net::Ipv4Addr) -> Re
         error!(%e, "the device does not start");
         e
     })?;
-    let if_index = k.if_index();
+    let crate::kernel_tx::TxRoute { if_index, tag } = k.route();
     if !media.set_frame_sender(Arc::new(k)) {
         let e =
             "dstack refused dasio's NDIS filter as the frame sender: dasio does not run without it"
@@ -799,6 +799,7 @@ fn kernel_tx(media: &dstack::daemon::media::Media, ip: std::net::Ipv4Addr) -> Re
     }
     info!(
         if_index,
+        vlan = tag,
         "audio TX goes through dasio's NDIS filter (kernel TX)"
     );
     Ok(())

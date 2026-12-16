@@ -410,6 +410,37 @@ FilterDeviceIoControl(
             }
             break;
 
+        case IOCTL_DASIO_TX_TAG_STATUS:
+            // One record per bound adapter: this filter tags media frames
+            // (dasio#151), and the last send's tag.
+            OutputBuffer = (PUCHAR)Irp->AssociatedIrp.SystemBuffer;
+            OutputBufferLength = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
+            FILTER_ACQUIRE_LOCK(&FilterListLock, bFalse);
+            for (Link = FilterModuleList.Flink; Link != &FilterModuleList; Link = Link->Flink)
+            {
+                PDASIO_TX_TAG_STATUS Out;
+                BOOLEAN bTrue = TRUE;
+                pFilter = CONTAINING_RECORD(Link, MS_FILTER, FilterModuleLink);
+                if (InfoLength + (ULONG)sizeof(DASIO_TX_TAG_STATUS) > OutputBufferLength)
+                {
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                    break;
+                }
+                Out = (PDASIO_TX_TAG_STATUS)(OutputBuffer + InfoLength);
+                FILTER_ACQUIRE_LOCK(&pFilter->Lock, bTrue);
+                Out->Version = DASIO_TX_TAG_STATUS_VERSION;
+                Out->IfIndex = pFilter->MiniportIfIndex;
+                Out->TxTag = pFilter->TxTag;
+                FILTER_RELEASE_LOCK(&pFilter->Lock, bTrue);
+                InfoLength += (ULONG)sizeof(DASIO_TX_TAG_STATUS);
+            }
+            FILTER_RELEASE_LOCK(&FilterListLock, bFalse);
+            if (Status == STATUS_BUFFER_TOO_SMALL)
+            {
+                InfoLength = 0;
+            }
+            break;
+
         case IOCTL_DASIO_TX_SEND:
             // The dasio service's frames on the adapter with the given
             // IfIndex. The filter is found under the list lock and held by
@@ -426,6 +457,7 @@ FilterDeviceIoControl(
             }
             {
                 ULONG IfIndex = ((PDASIO_TX_SEND)InputBuffer)->IfIndex;
+                ULONG Tag = ((PDASIO_TX_SEND)InputBuffer)->Tag;
                 ULONG Accepted = 0;
                 Status = STATUS_NOT_FOUND;
                 PMS_FILTER Found = NULL;
@@ -445,7 +477,7 @@ FilterDeviceIoControl(
                 {
                     KIRQL OldIrql;
                     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-                    Status = txSendAtDispatch(Found, InputBuffer + sizeof(DASIO_TX_SEND),
+                    Status = txSendAtDispatch(Found, Tag, InputBuffer + sizeof(DASIO_TX_SEND),
                                               InputBufferLength - (ULONG)sizeof(DASIO_TX_SEND), &Accepted);
                     KeLowerIrql(OldIrql);
                     InterlockedDecrement(&Found->TxRefs);

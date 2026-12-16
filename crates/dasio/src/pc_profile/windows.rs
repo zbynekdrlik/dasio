@@ -823,6 +823,15 @@ fn write_in(root: HKEY, key: &str, name: &str, v: &Value) -> Result<(), String> 
     }
 }
 
+/// The value `name` of the adapter `guid`'s driver key (dasio#151: a VLAN
+/// adapter's `VlanID`, a NIC's `*PriorityVLANTag`); `None` when it has none.
+pub(crate) fn nic_value(guid: &str, name: &str) -> Result<Option<Value>, String> {
+    match find_nic_class(guid) {
+        Some(key) => read(&key, name),
+        None => Ok(None),
+    }
+}
+
 /// The net class subkey whose NetCfgInstanceId is `guid`.
 fn find_nic_class(guid: &str) -> Option<String> {
     let mut h: HKEY = std::ptr::null_mut();

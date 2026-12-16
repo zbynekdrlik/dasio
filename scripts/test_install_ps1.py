@@ -118,6 +118,20 @@ class RollbackNamesMixedState(unittest.TestCase):
 UNINSTALL = (Path(__file__).parent / "uninstall.ps1").read_text(encoding="utf-8")
 
 
+class FilterUnderAVlanAdapter(unittest.TestCase):
+    """dasio#151: Dante on a VLAN adapter, the filter on the NIC under it."""
+
+    def test_the_nic_comes_from_dasio_s_own_rule_when_the_filter_is_not_on_the_dante_adapter(self):
+        self.assertRegex(CODE, r'tx-nic --ip \$danteAddrs\[0\]\.IPAddress 2>&1')
+        self.assertIn('if ($txNicExit -ne 0 -or -not $found) {', CODE)
+        self.assertIn('$nicAlias = $alias', CODE)
+
+    def test_the_baseline_checks_the_nic_with_the_filter_not_the_vlan_adapter(self):
+        self.assertIn("$adapterGuid = (Get-NetAdapter | Where-Object { $_.Name -ceq $nicAlias }", CODE)
+        after = CODE[CODE.index("$adapterGuid = (Get-NetAdapter") :]
+        self.assertNotRegex(after, r"\$alias\b")
+
+
 class DriverFixDelivery(unittest.TestCase):
     """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
 

@@ -75,6 +75,11 @@
 #define IOCTL_DASIO_RX_CLOSE                CTL_CODE(FILE_DEVICE_PHYSICAL_NETCARD, 25, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_DASIO_RX_STATUS               _NDIS_CONTROL_CODE(26, METHOD_BUFFERED)
 
+// dasio: which bound adapters tag media frames (dasio#151): one
+// DASIO_TX_TAG_STATUS per adapter. An older filter answers success with no
+// output.
+#define IOCTL_DASIO_TX_TAG_STATUS           _NDIS_CONTROL_CODE(27, METHOD_BUFFERED)
+
 
 #define MAX_FILTER_INSTANCE_NAME_LENGTH     256
 #define MAX_FILTER_CONFIG_KEYWORD_LENGTH    256
@@ -240,6 +245,18 @@ typedef struct _DASIO_KTX_STATUS
     ULONG64         LastNoSlotTime;   // 100 ns interrupt time of the last one
 } DASIO_KTX_STATUS, *PDASIO_KTX_STATUS;
 
+// dasio: one bound adapter's media TX tag (dasio#151), all fields 64 bit. A
+// record at all says this filter honours DASIO_TX_SEND's Tag. Its own IOCTL
+// and not a newer DASIO_KTX_STATUS: a dasio older than the tag reads no
+// record of a version it does not know and would not start on this filter.
+#define DASIO_TX_TAG_STATUS_VERSION         1
+typedef struct _DASIO_TX_TAG_STATUS
+{
+    ULONG64         Version;
+    ULONG64         IfIndex;
+    ULONG64         TxTag;            // the Tag of the last send that sent a frame: its VLAN ID, 0 = untagged
+} DASIO_TX_TAG_STATUS, *PDASIO_TX_TAG_STATUS;
+
 // dasio: media TX. IfIndex names the adapter; the frames follow this
 // header, each as a 2-byte little-endian length and an Ethernet II frame
 // carrying IPv4 (pacer_tx_next). The filter writes the adapter's own MAC
@@ -247,10 +264,16 @@ typedef struct _DASIO_KTX_STATUS
 // filter has free slots: the output's count says how many, and the rest
 // were not sent (the caller sends them another way). A malformed input
 // sends nothing (STATUS_INVALID_PARAMETER).
+// Tag (dasio#151, was a reserved 0): the 802.1Q VLAN ID of every frame of
+// the call in bits 0-11 (1..4094), 0 = untagged, every other bit 0
+// (pacer_tx_tag). A tagged frame goes down with the VLAN in the NBL's
+// Ieee8021QNetBufferListInfo (the miniport inserts the tag) and keeps its
+// own source MAC (the VLAN adapter's, which ARP gives for the address);
+// an untagged one gets the adapter's MAC as its source.
 typedef struct _DASIO_TX_SEND
 {
     ULONG           IfIndex;
-    ULONG           Reserved;
+    ULONG           Tag;
 } DASIO_TX_SEND, *PDASIO_TX_SEND;
 
 // dasio: deferred receive. The miniport's receive DPC hands its NBLs to the

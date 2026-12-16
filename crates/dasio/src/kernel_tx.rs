@@ -21,8 +21,35 @@ pub const DEVICE_PATH: &str = r"\\.\dasiopacer";
 pub const MIN_FRAME: usize = 42;
 pub const MAX_FRAME: usize = 1514;
 
-/// The input's header: the adapter's IfIndex and a reserved word.
+/// The input's header: the adapter's IfIndex and the 802.1Q tag word
+/// (dasio#151: the VLAN ID, 0 = untagged; a filter older than the tag
+/// reads it as reserved and ignores it).
 pub const HEADER: usize = 8;
+
+/// The highest VLAN ID (802.1Q reserves 4095; `PACER_TX_VLAN_MAX`).
+pub const VLAN_MAX: u16 = 4094;
+
+/// The most u64 fields a status record has (the newest version's).
+pub const MAX_STATUS_FIELDS: usize = 27;
+
+/// `IOCTL_DASIO_TX_TAG_STATUS` (filteruser.h): `_NDIS_CONTROL_CODE(27,
+/// METHOD_BUFFERED)`. One `DASIO_TX_TAG_STATUS` per bound adapter.
+pub const IOCTL_DASIO_TX_TAG_STATUS: u32 = ctl_code(0x17, 27, 0, 0);
+
+/// The u64 fields of a `DASIO_TX_TAG_STATUS`: Version, IfIndex, TxTag.
+pub const TAG_FIELDS: usize = 3;
+
+/// The adapters whose filter tags media frames, from an
+/// `IOCTL_DASIO_TX_TAG_STATUS` reply. A filter older than the tag ignores
+/// the tag word (it would send untagged) and answers with nothing.
+pub fn parse_tagging(reply: &[u8]) -> Vec<u32> {
+    let (words, _) = reply.as_chunks::<8>();
+    let (records, _) = words.as_chunks::<TAG_FIELDS>();
+    records
+        .iter()
+        .map(|r| u64::from_le_bytes(r[1]) as u32)
+        .collect()
+}
 
 /// Windows' `CTL_CODE(device, function, method, access)`: its fields
 /// never overlap, so the sum is the macro's bitwise or.
@@ -45,7 +72,7 @@ fn status_fields(version: u64) -> Option<usize> {
         1 => Some(16),
         2 => Some(20),
         3 => Some(25),
-        4 => Some(27),
+        4 => Some(MAX_STATUS_FIELDS),
         _ => None,
     }
 }
@@ -210,12 +237,14 @@ pub enum PackError {
     /// The batch does not fit the buffer's capacity (packing never
     /// allocates: it runs on the TX thread).
     Full,
+    /// A VLAN ID above [`VLAN_MAX`] (the filter would refuse the input).
+    Tag(u16),
 }
 
-/// Packs `frames` for `if_index` into `buf`, replacing what it held:
-/// the header, then each frame as a 2-byte little-endian length and its
-/// bytes. Never grows `buf`.
-pub fn pack(frames: &[&[u8]], if_index: u32, buf: &mut Vec<u8>) -> Result<(), PackError> {
+/// Packs `frames` for `if_index` with the VLAN `tag` (0 = untagged) into
+/// `buf`, replacing what it held: the header, then each frame as a 2-byte
+/// little-endian length and its bytes. Never grows `buf`.
+pub fn pack(frames: &[&[u8]], if_index: u32, tag: u16, buf: &mut Vec<u8>) -> Result<(), PackError> {
     let need = HEADER + frames.iter().map(|f| 2 + f.len()).sum::<usize>();
     for (i, f) in frames.iter().enumerate() {
         let ipv4 = f.len() >= MIN_FRAME
@@ -227,12 +256,15 @@ pub fn pack(frames: &[&[u8]], if_index: u32, buf: &mut Vec<u8>) -> Result<(), Pa
             return Err(PackError::Frame(i));
         }
     }
+    if tag > VLAN_MAX {
+        return Err(PackError::Tag(tag));
+    }
     if need > buf.capacity() {
         return Err(PackError::Full);
     }
     buf.clear();
     buf.extend_from_slice(&if_index.to_le_bytes());
-    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&u32::from(tag).to_le_bytes());
     for f in frames {
         buf.extend_from_slice(&(f.len() as u16).to_le_bytes());
         buf.extend_from_slice(f);
@@ -269,6 +301,151 @@ impl Relookup {
         }
         self.last_ms = Some(now_ms);
         true
+    }
+}
+
+/// The VLAN ID of the Dante adapter from its driver key's `VlanID` value
+/// (dasio#151; what `Get-NetAdapter` shows as VlanID: Realtek's VLAN
+/// adapter writes it as a string, RtVlan's "89" on mbc). No value, or 0,
+/// is no VLAN. Anything else must be a VLAN ID.
+pub fn vlan_of(value: Option<&crate::pc_profile::Value>) -> Result<u16, String> {
+    use crate::pc_profile::Value;
+    let n = match value {
+        None => return Ok(0),
+        Some(Value::Dword(n)) => u64::from(*n),
+        Some(Value::String(s)) if s.trim().is_empty() => return Ok(0),
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| format!("the adapter's VlanID {s:?} is not a number"))?,
+        Some(other) => {
+            return Err(format!("the adapter's VlanID is not a number: {other:?}"));
+        }
+    };
+    if n > u64::from(VLAN_MAX) {
+        return Err(format!(
+            "the adapter's VlanID {n} is not a VLAN ID (0..={VLAN_MAX})"
+        ));
+    }
+    Ok(n as u16)
+}
+
+/// Every adapter below `dante` in the interface `stack` (pairs of higher
+/// and lower IfIndex, `GetIfStackTable`), nearest first. Windows puts each
+/// filter between a VLAN adapter and its NIC into the stack as an interface
+/// of its own: on a one-NIC PC at SNV the VLAN adapter 11 reached its NIC
+/// 14 over 26, 25, 24 and 23 (read 16.12.2026, dasio#151).
+pub fn below(dante: u32, stack: &[(u32, u32)]) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut next = vec![dante];
+    while !next.is_empty() {
+        let mut lower = Vec::new();
+        for &(high, low) in stack {
+            // 0 marks the stack's ends, no interface.
+            if next.contains(&high) && low != 0 && low != dante && !found.contains(&low) {
+                found.push(low);
+                lower.push(low);
+            }
+        }
+        next = lower;
+    }
+    found
+}
+
+/// Whether the NIC puts the filter's VLAN tag into the frame: its driver
+/// key's `*PriorityVLANTag` must be 2 (VLAN) or 3 (priority and VLAN), a
+/// string like every standard NDIS keyword. At 0 or 1 the frame would leave
+/// untagged, on the LAN (dasio#151).
+pub fn inserts_tags(value: Option<&crate::pc_profile::Value>) -> Result<(), String> {
+    use crate::pc_profile::Value;
+    let on = match value {
+        Some(Value::String(s)) => matches!(s.trim(), "2" | "3"),
+        Some(Value::Dword(n)) => matches!(n, 2 | 3),
+        _ => false,
+    };
+    if on {
+        return Ok(());
+    }
+    Err(format!(
+        "*PriorityVLANTag is {value:?}, not 2 or 3: the NIC would send Dante's frames untagged, \
+         on the LAN; set \"Priority & VLAN\" on (dasio#151)"
+    ))
+}
+
+/// Where media TX goes: the filter binding's IfIndex and the VLAN tag the
+/// filter puts on each frame (0 = untagged).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxRoute {
+    pub if_index: u32,
+    pub tag: u16,
+}
+
+/// The route for a device on the adapter `dante` (IfIndex) whose own VLAN
+/// ID is `vlan` (0: none), given the adapters below it in the interface
+/// stack (`lower`, [`below`]) and the filter's status `reply` (one record
+/// per bound adapter) and the adapters whose filter tags ([`parse_tagging`]).
+/// dasio#151, one NIC with the LAN untagged and Dante
+/// on a tagged VLAN:
+/// - a VLAN adapter on a NIC that carries the filter: that NIC, tagged
+///   with the adapter's VLAN (the filter must be new enough to tag);
+/// - the filter on the Dante adapter itself: that adapter, untagged (on a
+///   VLAN adapter its own driver tags);
+/// - anything else is refused, named: the frames would leave untagged on
+///   the LAN, or not through the filter at all.
+pub fn route(
+    dante: u32,
+    vlan: u16,
+    lower: &[u32],
+    reply: &[KtxStatus],
+    tagging: &[u32],
+) -> Result<TxRoute, String> {
+    let bound: Vec<u32> = reply.iter().map(|s| s.if_index).collect();
+    let below: Vec<&KtxStatus> = reply
+        .iter()
+        .filter(|s| lower.contains(&s.if_index))
+        .collect();
+    if vlan == 0 {
+        if bound_to(reply, dante) {
+            return Ok(TxRoute {
+                if_index: dante,
+                tag: 0,
+            });
+        }
+        if let Some(s) = below.first() {
+            return Err(format!(
+                "the Dante adapter (IfIndex {dante}) sits on IfIndex {}, where dasio_pacer is bound, \
+                 but has no VLAN ID: its frames would leave untagged, on the LAN (dasio#151)",
+                s.if_index
+            ));
+        }
+        return Err(format!(
+            "dasio_pacer is not bound to the Dante adapter (IfIndex {dante}; bound to {bound:?})"
+        ));
+    }
+    match below.as_slice() {
+        [s] if tagging.contains(&s.if_index) => Ok(TxRoute {
+            if_index: s.if_index,
+            tag: vlan,
+        }),
+        [s] => Err(format!(
+            "dasio_pacer on IfIndex {} is older than the VLAN tag: it would send VLAN {vlan}'s frames untagged, on the LAN; install the \
+             current filter (dasio#151)",
+            s.if_index
+        )),
+        [] if bound_to(reply, dante) => Ok(TxRoute {
+            if_index: dante,
+            tag: 0,
+        }),
+        [] => Err(format!(
+            "dasio_pacer is bound neither to the Dante adapter (IfIndex {dante}, VLAN {vlan}) \
+             nor to the NIC below it (IfIndex {lower:?}; bound to {bound:?})"
+        )),
+        many => Err(format!(
+            "the Dante adapter (IfIndex {dante}, VLAN {vlan}) sits on {} adapters with \
+             dasio_pacer bound ({:?}): kernel TX needs exactly one",
+            many.len(),
+            many.iter().map(|s| s.if_index).collect::<Vec<_>>()
+        )),
     }
 }
 

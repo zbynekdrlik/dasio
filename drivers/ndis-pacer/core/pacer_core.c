@@ -484,3 +484,11 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
         }
     }
 }
+
+int32_t pacer_tx_tag(uint32_t word)
+{
+    if ((word & ~0x0FFFu) != 0 || word > PACER_TX_VLAN_MAX) {
+        return -1;
+    }
+    return (int32_t)word;
+}

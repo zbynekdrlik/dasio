@@ -238,5 +238,8 @@ paths:
   Patched TO a trimmed device whose flow already runs, up to about 100 ms can
   play before its gain is read: patch such a channel with the PA muted.
   A deleted file counts as no gain at the next start.
+- dsg has no internet name lookup: a bundle goes there file by file with
+  `~/.local/share/remoteos-call/bin/remoteos-call --config .mcp.json win-dsg put <file> <path>`
+  (a blob URL fails with `Could not resolve host`, 16.12.2026).
 - A source that has its own output gain (SongPlayer, songplayer#403) must not
   be trimmed here too: the two add up.

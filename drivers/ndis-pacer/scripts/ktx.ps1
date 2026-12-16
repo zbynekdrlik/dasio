@@ -5,10 +5,11 @@
 # Run as administrator.
 #   .\ktx.ps1 start -Adapter Ethernet -DstMac 00-11-22-33-44-55 -DstIp 10.0.0.2 -DstPort 47000
 #   .\ktx.ps1 status
+#   .\ktx.ps1 tag      (the VLAN of media TX's last send per adapter; nothing from a filter older than the tag)
 #   .\ktx.ps1 stop
 #   .\ktx.ps1 txset -MaxOut 512    (media TX's bound on frames out, 1..4095; never every slot, 4096)
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet("start", "stop", "status", "txset")][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet("start", "stop", "status", "tag", "txset")][string]$Action,
     [ValidateRange(1, 4095)][int]$MaxOut = 200,
     [string]$Adapter = "Ethernet",
     [string]$DstMac,
@@ -35,6 +36,7 @@ public static class DasioKtx {
     public const uint START = (0x17u << 16) | (16u << 2);
     public const uint STOP = (0x17u << 16) | (17u << 2);
     public const uint STATUS = (0x17u << 16) | (18u << 2);
+    public const uint TAG = (0x17u << 16) | (27u << 2);
     // CTL_CODE(0x17, 22, METHOD_BUFFERED, FILE_WRITE_ACCESS)
     public const uint TXSET = (0x17u << 16) | (2u << 14) | (22u << 2);
     public static byte[] Call(uint code, byte[] input, int outLen) {
@@ -81,6 +83,17 @@ switch ($Action) {
     "txset" {
         [void][DasioKtx]::Call([DasioKtx]::TXSET, [BitConverter]::GetBytes([uint32]$MaxOut), 0)
         Write-Output "media TX bound: $MaxOut frames out"
+    }
+    "tag" {
+        # The fields of DASIO_TX_TAG_STATUS (filteruser.h, version 1), in order.
+        $tagNames = "Version", "IfIndex", "TxTag"
+        $raw = [DasioKtx]::Call([DasioKtx]::TAG, $null, 8 * $tagNames.Count * 16)
+        if ($raw.Length -eq 0) { Write-Output "this filter does not tag media TX (older than dasio#151), or is bound to no adapter" }
+        for ($i = 0; $i -lt $raw.Length; $i += 8 * $tagNames.Count) {
+            $o = [ordered]@{}
+            for ($j = 0; $j -lt $tagNames.Count; $j++) { $o[$tagNames[$j]] = [BitConverter]::ToUInt64($raw, $i + 8 * $j) }
+            [pscustomobject]$o
+        }
     }
     "status" {
         # The fields of DASIO_KTX_STATUS (filteruser.h, version 4), in order;

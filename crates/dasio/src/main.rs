@@ -17,6 +17,7 @@ fn usage() -> ExitCode {
          dasio register --instance <n> --dll <path> [--name <shown to DAWs>]\n       \
          dasio stop --instance <n>\n       \
          dasio probe --instance <n> [--seconds <s>] [--affinity <hex mask>] [--rate <Hz>]\n       \
+         dasio tx-nic --ip <address>\n       \
          dasio jitter --cpus <n,n,..> --seconds <s>\n       \
          dasio pc-profile check|apply|layout|keep [--profile <file>] [--plan]\n       \
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
@@ -28,6 +29,19 @@ fn usage() -> ExitCode {
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
+}
+
+/// `NIC <IfIndex> VLAN <id>` (0 = untagged) for a device on `ip`.
+#[cfg(windows)]
+fn tx_nic(ip: std::net::Ipv4Addr) -> Result<String, String> {
+    dasio::kernel_tx::windows::route_of(ip)
+        .map(|r| format!("NIC {} VLAN {}", r.if_index, r.tag))
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn tx_nic(_ip: std::net::Ipv4Addr) -> Result<String, String> {
+    Err("dasio's NDIS filter exists on Windows only".into())
 }
 
 fn main() -> ExitCode {
@@ -71,6 +85,23 @@ fn main() -> ExitCode {
         };
         return match jitter(&cpus, seconds) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("dasio: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if cmd == "tx-nic" {
+        // The NIC a device on this address sends its audio on, and the VLAN
+        // tag (dasio#151): install.ps1 asks before it changes anything.
+        let Some(ip) = flag(&args, "--ip").and_then(|s| s.parse().ok()) else {
+            return usage();
+        };
+        return match tx_nic(ip) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("dasio: {e}");
                 ExitCode::FAILURE
