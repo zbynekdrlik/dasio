@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dstack_audio_io::{Block, Process};
 
@@ -52,6 +52,12 @@ pub const MAX_DB: f64 = 12.0;
 
 /// How long a change of gain takes, ms: no step in the audio.
 pub const RAMP_MS: u32 = 20;
+
+/// How long a channel patched to another source keeps the lower of both
+/// gains: dstack's manager ends the old route at its next tick (250 ms),
+/// after the subscription already names the new source, so the old audio
+/// must not play at the new source's higher gain.
+pub const HOLD: Duration = Duration::from_secs(1);
 
 /// The gains as the file names them, dB.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -411,6 +417,9 @@ pub struct Shown {
     pub from_asio: Vec<f64>,
     /// Why the file is not used now (the gains stay as they were).
     pub problem: Option<String>,
+    /// A device with a gain is patched to no channel: a renamed device
+    /// would play without its gain.
+    pub unpatched: bool,
 }
 
 /// The running gains: the file's keeper, both tables and what is shown.
@@ -420,6 +429,9 @@ pub struct Live {
     /// Each RX channel's source device, the last one while it has none: the
     /// audio still in the buffers after an unpatch keeps its gain.
     sources: Vec<Option<String>>,
+    /// Each RX channel's highest gain (dB) and until when, after it was
+    /// patched to another source ([`HOLD`]).
+    holds: Vec<Option<(f64, Instant)>>,
     to_asio: Arc<Table>,
     from_asio: Arc<Table>,
     shown: Shown,
@@ -430,8 +442,7 @@ pub struct Live {
 pub struct Changed {
     /// The gains now.
     pub text: String,
-    /// A device with a gain is patched to no channel: a renamed device
-    /// would play without its gain.
+    /// [`Shown::unpatched`].
     pub warn: bool,
 }
 
@@ -443,6 +454,7 @@ impl Live {
             to_asio: Arc::new(Table::new(&shown.to_asio)),
             from_asio: Arc::new(Table::new(&shown.from_asio)),
             shown,
+            holds: vec![None; sources.len()],
             sources,
             keeper,
         }
@@ -469,33 +481,41 @@ impl Live {
         self.keeper.look(read)
     }
 
-    /// Follows the file and the subscriptions (`now`) into the tables; what
-    /// changed, if anything.
-    pub fn refresh(&mut self, now: &[Option<String>]) -> Option<Changed> {
-        for (known, source) in self.sources.iter_mut().zip(now) {
-            if source.is_some() {
+    /// Follows the file and the subscriptions `sources` into the tables at
+    /// `now`; what changed, if anything.
+    pub fn refresh(&mut self, sources: &[Option<String>], now: Instant) -> Option<Changed> {
+        for (c, (known, source)) in self.sources.iter_mut().zip(sources).enumerate() {
+            if source.is_some() && source != known {
                 known.clone_from(source);
+                self.holds[c] = Some((self.shown.to_asio[c], now + HOLD));
             }
         }
-        let shown = shown(&self.keeper, &self.sources, now);
+        let mut shown = shown(&self.keeper, &self.sources, sources);
+        for (db, hold) in shown.to_asio.iter_mut().zip(&self.holds) {
+            if let Some((top, until)) = *hold
+                && now < until
+            {
+                *db = db.min(top);
+            }
+        }
         if shown == self.shown {
             return None;
         }
         self.to_asio.set(&shown.to_asio);
         self.from_asio.set(&shown.from_asio);
         self.shown = shown;
-        Some(self.state(now))
+        Some(self.state())
     }
 
     /// The gains now, for the log.
-    pub fn state(&self, now: &[Option<String>]) -> Changed {
+    pub fn state(&self) -> Changed {
         Changed {
             text: if self.shown.text.is_empty() {
                 "none: every channel at 0 dB".to_string()
             } else {
                 self.shown.text.clone()
             },
-            warn: !self.keeper.gains().unused(now).is_empty(),
+            warn: self.shown.unpatched,
         }
     }
 }
@@ -509,6 +529,7 @@ fn shown(keeper: &Keeper, sources: &[Option<String>], now: &[Option<String>]) ->
         to_asio: g.to_asio(sources),
         from_asio: g.from_asio(keeper.tx),
         problem: keeper.problem.clone(),
+        unpatched: !g.unused(now).is_empty(),
     }
 }
 

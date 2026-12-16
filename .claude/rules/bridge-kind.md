@@ -233,5 +233,10 @@ paths:
   used`, icon warn), and a broken one refuses the next START. Read back
   `to_asio_gains_db` in the status. `Gained` wraps `AsioSide` (driver
   callback) and `FromAsio` (TX thread): atomics only there.
+  A channel patched to another source keeps the lower of both gains for 1 s
+  (dstack ends the old route up to 250 ms after the subscription changed).
+  Patched TO a trimmed device whose flow already runs, up to about 100 ms can
+  play before its gain is read: patch such a channel with the PA muted.
+  A deleted file counts as no gain at the next start.
 - A source that has its own output gain (SongPlayer, songplayer#403) must not
   be trimmed here too: the two add up.

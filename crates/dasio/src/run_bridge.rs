@@ -285,7 +285,7 @@ pub fn run(
         let read = read_gains
             .due(now)
             .then(|| std::fs::read_to_string(&gains_path));
-        follow_gains(&levels, read, &sources(&media));
+        follow_gains(&levels, read, &sources(&media), now);
         if now >= profile_due {
             profile_due = now + Duration::from_secs(crate::pc_profile::CHECK_EVERY_S);
             profile.start_in_process(&pc_problems);
@@ -572,9 +572,8 @@ fn start_gains(
     tx: usize,
 ) -> Result<Live, String> {
     let read = std::fs::read_to_string(dir.join(gains::FILE));
-    let now = sources(media);
-    let live = Live::new(gains::Keeper::new(read, rx, tx)?, now.clone());
-    log_gains(&live.state(&now));
+    let live = Live::new(gains::Keeper::new(read, rx, tx)?, sources(media));
+    log_gains(&live.state());
     Ok(live)
 }
 
@@ -587,15 +586,19 @@ fn log_gains(c: &gains::Changed) {
 }
 
 /// The run loop's pass over the gains: the file's `read` when one was due,
-/// and the subscriptions `now`.
+/// and the subscriptions' `sources`.
 fn follow_gains(
     levels: &Mutex<Live>,
     read: Option<std::io::Result<String>>,
-    now: &[Option<String>],
+    sources: &[Option<String>],
+    now: Instant,
 ) {
     let (why, changed) = {
         let mut live = lock(levels);
-        (read.and_then(|r| live.file_read(r)), live.refresh(now))
+        (
+            read.and_then(|r| live.file_read(r)),
+            live.refresh(sources, now),
+        )
     };
     if let Some(why) = why {
         warn!(%why, "the gains file cannot be used: the gains stay as they are");

@@ -231,32 +231,40 @@ fn the_running_gains_follow_the_file_and_the_subscriptions() {
     let a = from(&["songplayer-pp", "console a", "", ""]);
     let mut l = Live::new(k, a.clone());
     let (rx, tx) = (l.to_asio(), l.from_asio());
+    let t = Instant::now();
     assert_eq!(rx.get(0), factor(-20.0));
     assert_eq!(tx.get(0), factor(-6.0));
     assert_eq!(l.shown().to_asio, [-20.0, 3.0, -2.5, 0.0]);
-    assert!(!l.state(&a).warn);
-    assert_eq!(l.refresh(&a), None);
+    assert!(!l.state().warn);
+    assert_eq!(l.refresh(&a, t), None);
     // Unpatched: the gain stays for what the buffers still hold, and the
     // device with no channel is told.
-    let c = l.refresh(&from(&["", "console a", "", ""])).unwrap();
+    let c = l.refresh(&from(&["", "console a", "", ""]), t).unwrap();
     assert!(c.warn && c.text.contains("patched to no channel"), "{c:?}");
+    assert!(l.shown().unpatched);
     assert_eq!(rx.get(0), factor(-20.0));
-    // Another source takes its own gain, and the device's goes with it.
+    // Other sources: the lower gain of the old and the new one at once, the
+    // new one's own after the hold.
     let moved = from(&["console a", "", "", "songplayer-pp"]);
-    let c = l.refresh(&moved).unwrap();
+    let c = l.refresh(&moved, t).unwrap();
     assert!(!c.warn, "{c:?}");
+    assert_eq!(rx.get(0), factor(-20.0), "the old source may still play");
+    assert_eq!(rx.get(3), factor(-20.0));
+    let end = t + HOLD;
+    assert_eq!(l.refresh(&moved, end - Duration::from_millis(1)), None);
+    assert!(l.refresh(&moved, end).is_some());
     assert_eq!(rx.get(0), factor(3.0));
     assert_eq!(rx.get(3), factor(-20.0));
     // A broken file shows; the gains stay.
     l.file_read(text("x = 1"));
     assert!(l.file_read(text("x = 1")).is_some());
-    l.refresh(&moved).unwrap();
+    l.refresh(&moved, end).unwrap();
     assert!(l.shown().problem.is_some());
     assert_eq!(rx.get(3), factor(-20.0));
     // Emptied: every channel at 0 dB.
     l.file_read(text(""));
     l.file_read(text(""));
-    let c = l.refresh(&moved).unwrap();
+    let c = l.refresh(&moved, end).unwrap();
     assert_eq!(c.text, "none: every channel at 0 dB");
     assert_eq!((rx.get(3), tx.get(0)), (1.0, 1.0));
     assert_eq!(l.shown().problem, None);

@@ -643,15 +643,26 @@ fn delays_suffix(f: &BridgeFacts) -> String {
     )
 }
 
+/// The first line of `text`, at most 200 characters: dstack drops a whole
+/// app status over 4096 bytes. The log has it all.
+fn short(text: &str) -> String {
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
 /// The bridge's gains in the line (dasio#294); empty without any.
 fn gains_suffix(g: &crate::gains::Shown) -> String {
     let gains = if g.text.is_empty() {
         String::new()
     } else {
-        format!(" · gain {}", g.text)
+        format!(" · gain {}", short(&g.text))
     };
     match &g.problem {
-        Some(why) => format!("{gains} · gains file not used ({why})"),
+        Some(why) => format!("{gains} · gains file not used ({})", short(why)),
         None => gains,
     }
 }
@@ -859,13 +870,15 @@ pub fn bridge_line(f: &BridgeFacts) -> String {
 
 /// The icon's state of a bridge instance: `ok` while the driver runs the
 /// bridge (every frame through the filter, no PC profile problem, the
-/// from-ASIO pull not faulted, the gains file used), `warn` otherwise.
+/// from-ASIO pull not faulted, the gains file used and each of its
+/// devices patched), `warn` otherwise.
 pub fn bridge_state(f: &BridgeFacts) -> &'static str {
     if f.running
         && !f.tx.bad()
         && !f.pc_problems.is_some_and(|n| n > 0)
         && !pull_faulted(f.from_asio_pull)
         && f.gains.problem.is_none()
+        && !f.gains.unpatched
     {
         "ok"
     } else {
