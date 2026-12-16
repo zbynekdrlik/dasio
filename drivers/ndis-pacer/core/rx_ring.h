@@ -39,6 +39,12 @@
  *     28  the frame's number n, low 4 bytes
  *     32  the whole Ethernet frame, at most PACER_RX_MAX_FRAME bytes
  *
+ * A slot holds one packet of the sender. Packets the NIC joined into one
+ * frame (UDP receive coalescing) get a slot each: the run's headers, then
+ * that packet's payload. Such a slot's IP and UDP headers still carry the
+ * run's lengths: a reader takes the payload from 20 and 22, never from
+ * the headers.
+ *
  * One reader. It reads slots tail .. head - 1, then stores the new tail.
  * Before it waits it stores wake = 1 and reads head again (both
  * sequentially consistent); the filter publishes head (a full barrier),
@@ -59,6 +65,9 @@
 #define PACER_RX_SLOT_BYTES 2048u
 #define PACER_RX_META_BYTES 32u
 #define PACER_RX_MAX_FRAME (PACER_RX_SLOT_BYTES - PACER_RX_META_BYTES)
+/* The longest frame with a run in it: Ethernet, 2 VLAN tags and a whole
+ * IPv4 packet. */
+#define PACER_RX_MAX_RUN (14u + 8u + 65535u)
 #define PACER_RX_MIN_SLOTS 64u
 #define PACER_RX_MAX_SLOTS 4096u
 
@@ -98,6 +107,10 @@ struct pacer_rx_packet {
     uint32_t payload_off;
     uint32_t payload_len;
     uint32_t flags;
+    /* 0: one packet. Else a run of packets joined into this frame, each
+     * with this much payload, the last one perhaps less
+     * (pacer_rx_set_run). */
+    uint32_t seg_len;
 };
 
 /* Reads the headers of a frame of `frame_len` bytes from its first
@@ -112,6 +125,12 @@ struct pacer_rx_packet {
  * The Ethernet group bit sets PACER_RX_PKT_ETH_GROUP. 0 for anything
  * else, or when a header lies past `avail`. */
 int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struct pacer_rx_packet *p);
+
+/* What NDIS says about a joined frame (UdpRecvSegCoalesceOffloadInfo:
+ * SegCount, SegSize). Sets seg_len when `count` packets of `size` bytes,
+ * the last one 1..size, make exactly the payload; anything else (no run,
+ * or a value that is not about this frame) leaves it one packet. */
+void pacer_rx_set_run(struct pacer_rx_packet *p, uint32_t count, uint32_t size);
 
 /* One match entry: a destination IPv4 address (as on the wire) and UDP
  * port. Address 0.0.0.0 matches any unicast destination on that port
@@ -169,7 +188,7 @@ enum pacer_rx_put_result {
     PACER_RX_TOO_BIG = 2,
 };
 
-/* Copies one frame of `len` bytes, with the packet's addresses and
+/* Copies one frame (one packet, `p`'s seg_len is not looked at) of `len` bytes, with the packet's addresses and
  * `time_100ns`, into the next slot and publishes it. `*wake` is set to 1
  * when the reader asked to be woken (the ring's wake was non-zero; it is
  * cleared), else left alone. */
@@ -186,7 +205,8 @@ struct pacer_rx_sink {
     /* Set to 1 by pacer_rx_deliver when the reader asked for a wake; the
      * caller sets the reader's event and clears it. */
     int wake;
-    /* matched = delivered + full + too_big. */
+    /* In packets: a run counts each of its packets.
+     * matched = delivered + full + too_big. */
     uint64_t matched;
     uint64_t delivered;
     uint64_t full;
@@ -208,10 +228,11 @@ int pacer_rx_wanted(struct pacer_rx_sink *const *sinks, uint32_t count, const st
 
 /* One received frame for `count` sinks: put into every sink whose table
  * matches (each counts it in matched, then in delivered, full or
- * too_big). A tagged packet or one with a bad checksum is only counted
+ * too_big), a run's packets one by one, in order, all with the same
+ * time. A tagged packet or one with a bad checksum is only counted
  * (tagged, bad_csum) in each sink whose table names it. `frame` holds the
  * whole frame of `len` bytes, or is NULL when the caller could not read
- * it (counted as too big). Returns 1 when the frame must not go up to
+ * it (counted as too big, as is a run whose packets fit no slot). Returns 1 when the frame must not go up to
  * tcpip: `may_steal` is 1, at least one sink matched, every matching sink
  * steals, and none counted it too big (each matching sink then counts it
  * in stolen; a full stealing ring drops it). 0: it goes up as before

@@ -765,6 +765,143 @@ static void sinks(void)
 }
 
 /* Writes into `t` 16 entries on ports first..first+15. */
+/* A run: several packets of one flow the NIC joined into one frame (UDP
+ * receive coalescing), each put into a slot of its own. */
+static void runs(void)
+{
+    static uint8_t big[PACER_RX_MAX_RUN];
+    uint8_t f[2400];
+    struct spec sp;
+    struct pacer_rx_packet one;
+    struct pacer_rx_packet p;
+    struct pacer_rx_sink a;
+    struct pacer_rx_sink c;
+    struct pacer_rx_sink *list[2];
+    struct pacer_rx_match_entry t[1];
+    uint8_t *ba = new_ring(SLOTS);
+    uint8_t *bc = new_ring(SLOTS);
+    uint32_t n;
+    uint32_t ip;
+    uint32_t off;
+    uint32_t i;
+    uint32_t k;
+
+    sp = plain();
+    n = frame(f, &sp, &ip);
+    CHECK(pacer_rx_parse(f, n, n, &one) == 1);
+    CHECK(one.seg_len == 0);
+    off = one.payload_off;
+    for (i = 0; i < sizeof big; i++) {
+        big[i] = (uint8_t)(i < off ? f[i] : (i - off) / 201u + 1u);
+    }
+
+    /* The size is taken only when count and size fit the payload: the
+     * last packet may be shorter, never empty. */
+    p = one;
+    p.payload_len = 603;
+    pacer_rx_set_run(&p, 3, 201);
+    CHECK(p.seg_len == 201);
+    p.payload_len = 403;
+    pacer_rx_set_run(&p, 3, 201);
+    CHECK(p.seg_len == 201);
+    p.payload_len = 402;
+    pacer_rx_set_run(&p, 3, 201);
+    CHECK(p.seg_len == 0);
+    p.payload_len = 604;
+    pacer_rx_set_run(&p, 3, 201);
+    CHECK(p.seg_len == 0);
+    p.payload_len = 201;
+    pacer_rx_set_run(&p, 1, 201);
+    CHECK(p.seg_len == 0);
+    pacer_rx_set_run(&p, 0, 0);
+    CHECK(p.seg_len == 0);
+    p.payload_len = 0;
+    pacer_rx_set_run(&p, 2, 0);
+    CHECK(p.seg_len == 0);
+    /* No 32-bit wrap. */
+    p.payload_len = 65000;
+    pacer_rx_set_run(&p, 65537, 65536);
+    CHECK(p.seg_len == 0);
+
+    /* Three packets, the last one shorter: three slots. */
+    sink_init(&a, ba, 1);
+    sink_init(&c, bc, 1);
+    t[0] = entry(239, 69, 1, 2, 4321);
+    CHECK(pacer_rx_set_match(&a, t, 1) == 1 && pacer_rx_set_match(&c, t, 1) == 1);
+    list[0] = &a;
+    list[1] = &c;
+    p.payload_len = 502;
+    pacer_rx_set_run(&p, 3, 201);
+    ba[PACER_RX_OFF_WAKE] = 1;
+    CHECK(pacer_rx_deliver(list, 1, &p, big, off + 502, 77, 1) == 1);
+    CHECK(a.matched == 3 && a.delivered == 3 && a.stolen == 3 && a.full == 0 && a.too_big == 0);
+    CHECK(a.wake == 1);
+    CHECK(get64le(ba + PACER_RX_OFF_HEAD) == 3);
+    for (i = 0; i < 3; i++) {
+        uint8_t *slot = slot_at(ba, i);
+        uint32_t want = i == 2 ? 100u : 201u;
+        CHECK(get64le(slot) == 77);
+        CHECK(get16le(slot + 18) == 4321);
+        CHECK(get16le(slot + 20) == off);
+        CHECK(get16le(slot + 22) == want);
+        CHECK(get16le(slot + 24) == off + want);
+        CHECK(get32le(slot + 28) == i);
+        CHECK(memcmp(slot + PACER_RX_META_BYTES, f, off) == 0);
+        for (k = 0; k < want; k++) {
+            CHECK(slot[PACER_RX_META_BYTES + off + k] == i + 1);
+        }
+    }
+
+    /* Longer than a slot, up to a whole IP packet: all of it, over many
+     * slots; what finds no slot is counted full. */
+    p.payload_len = 12 * 201;
+    pacer_rx_set_run(&p, 12, 201);
+    CHECK(pacer_rx_deliver(list, 1, &p, big, off + p.payload_len, 78, 1) == 1);
+    CHECK(a.matched == 15 && a.delivered == 15 && a.stolen == 15 && a.too_big == 0);
+    p.payload_len = 326 * 201 - 100;
+    pacer_rx_set_run(&p, 326, 201);
+    CHECK(p.seg_len == 201);
+    CHECK(pacer_rx_deliver(list, 1, &p, big, off + p.payload_len, 79, 1) == 1);
+    CHECK(a.matched == 341 && a.delivered == SLOTS && a.full == 341 - SLOTS && a.stolen == 341);
+    CHECK(slot_at(ba, SLOTS - 1)[PACER_RX_META_BYTES + off] == SLOTS - 15);
+
+    /* Both rings get every packet; a copying one sends the frame up. */
+    sink_init(&a, ba, 0);
+    CHECK(pacer_rx_set_match(&a, t, 1) == 1);
+    p.payload_len = 402;
+    pacer_rx_set_run(&p, 2, 201);
+    CHECK(pacer_rx_deliver(list, 2, &p, big, off + 402, 80, 1) == 0);
+    CHECK(a.delivered == 2 && c.delivered == 2 && a.stolen == 0 && c.stolen == 0);
+
+    /* Not readable, a packet that fits no slot, or a run past the frame's
+     * end: nothing put, every packet counted too big, up. */
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, NULL, off + 402, 81, 1) == 0);
+    CHECK(c.matched == 4 && c.delivered == 2 && c.too_big == 2);
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, big, off + 401, 81, 1) == 0);
+    CHECK(c.matched == 6 && c.delivered == 2 && c.too_big == 4);
+    k = PACER_RX_MAX_FRAME - off;
+    p.payload_len = 2 * k;
+    pacer_rx_set_run(&p, 2, k);
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, big, off + 2 * k, 82, 1) == 1);
+    CHECK(c.delivered == 4 && c.too_big == 4 && c.stolen == 2);
+    p.payload_len = 2 * (k + 1);
+    pacer_rx_set_run(&p, 2, k + 1);
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, big, off + 2 * (k + 1), 83, 1) == 0);
+    CHECK(c.delivered == 4 && c.too_big == 6 && c.stolen == 2);
+
+    /* Tagged or a bad checksum: each packet counted, none put. */
+    p.payload_len = 402;
+    pacer_rx_set_run(&p, 2, 201);
+    p.flags = PACER_RX_PKT_TAGGED;
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, big, off + 402, 84, 1) == 0);
+    p.flags = PACER_RX_PKT_BAD_CSUM;
+    CHECK(pacer_rx_deliver(list + 1, 1, &p, big, off + 402, 85, 1) == 0);
+    CHECK(c.tagged == 2 && c.bad_csum == 2 && c.matched == 10 && c.delivered == 4);
+
+    free(ba);
+    free(bc);
+}
+
 static void sixteen(struct pacer_rx_match_entry *t, uint32_t first)
 {
     uint32_t i;
@@ -1060,6 +1197,7 @@ int main(void)
     match();
     ring();
     sinks();
+    runs();
     ports();
     chains();
     printf("%d checks, %d failed\n", checks, failed);

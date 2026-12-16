@@ -45,7 +45,7 @@ typedef struct _RX_FILTER_RINGS
     UCHAR                           PortsLine[64];
     // A whole received frame, when its NET_BUFFER is not contiguous
     // (under Lock).
-    UCHAR                           Scratch[PACER_RX_MAX_FRAME];
+    UCHAR                           Scratch[PACER_RX_MAX_RUN];
 } RX_FILTER_RINGS, *PRX_FILTER_RINGS;
 
 struct _MS_FILTER;

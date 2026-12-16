@@ -13,8 +13,8 @@ public sealed class DasioRxPort {
     public long Frames;
     public long PayloadBytes;
     // Payload length -> frames. A Dante flow has one audio length; a multiple
-    // of it is a run of packets the NIC or Windows coalesced (UDP receive
-    // offload).
+    // of it is a run of packets the NIC joined (UDP receive coalescing) that
+    // the filter did not split.
     public readonly SortedDictionary<int, long> Lengths = new SortedDictionary<int, long>();
     // Between two frames' receive times, and from a receive time to the
     // read, 100 ns. The age is mostly this reader's own poll (about 1 ms),

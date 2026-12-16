@@ -156,6 +156,7 @@ int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struc
     p->payload_off = udp + UDP_HEADER;
     p->payload_len = udp_len - UDP_HEADER;
     p->flags = 0;
+    p->seg_len = 0;
     if (vlan) {
         p->flags |= PACER_RX_PKT_TAGGED;
     }
@@ -163,6 +164,15 @@ int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struc
         p->flags |= PACER_RX_PKT_ETH_GROUP;
     }
     return 1;
+}
+
+void pacer_rx_set_run(struct pacer_rx_packet *p, uint32_t count, uint32_t size)
+{
+    uint64_t whole = (uint64_t)count * size;
+    p->seg_len = 0;
+    if (count >= 2 && p->payload_len <= whole && p->payload_len > whole - size) {
+        p->seg_len = size;
+    }
 }
 
 static int is_multicast_or_broadcast(const uint8_t ip[4])
@@ -242,14 +252,14 @@ void pacer_rx_ring_detach(struct pacer_rx_ring *r)
     store_detached(r->base);
 }
 
-enum pacer_rx_put_result pacer_rx_put(struct pacer_rx_ring *r, const uint8_t *frame, uint32_t len,
-                                      const struct pacer_rx_packet *p, uint64_t time_100ns, int *wake)
+/* One slot: the frame's first `head_len` bytes, then `more_len` bytes of
+ * it from `more_at`; together at most PACER_RX_MAX_FRAME. */
+static enum pacer_rx_put_result put_slot(struct pacer_rx_ring *r, const uint8_t *frame, uint32_t head_len,
+                                         uint32_t more_at, uint32_t more_len, const struct pacer_rx_packet *p,
+                                         uint32_t payload_len, uint64_t time_100ns, int *wake)
 {
     uint8_t *slot;
 
-    if (frame == NULL || len > PACER_RX_MAX_FRAME) {
-        return PACER_RX_TOO_BIG;
-    }
     /* The tail is read again only when the ring looks full from the last
      * read. A tail ahead of head or more than a ring behind gives a huge
      * or too large difference: full, whatever the reader wrote. */
@@ -267,17 +277,66 @@ enum pacer_rx_put_result pacer_rx_put(struct pacer_rx_ring *r, const uint8_t *fr
     le16(slot + 16, p->src_port);
     le16(slot + 18, p->dst_port);
     le16(slot + 20, p->payload_off);
-    le16(slot + 22, p->payload_len);
-    le16(slot + 24, len);
+    le16(slot + 22, payload_len);
+    le16(slot + 24, head_len + more_len);
     le16(slot + 26, 0);
     le32(slot + 28, (uint32_t)r->head);
-    rx_copy(slot + PACER_RX_META_BYTES, frame, len);
+    rx_copy(slot + PACER_RX_META_BYTES, frame, head_len);
+    rx_copy(slot + PACER_RX_META_BYTES + head_len, frame + more_at, more_len);
     r->head++;
     store_head(r->base, r->head);
     if (load_wake(r->base) != 0 && take_wake(r->base) != 0) {
         *wake = 1;
     }
     return PACER_RX_DELIVERED;
+}
+
+enum pacer_rx_put_result pacer_rx_put(struct pacer_rx_ring *r, const uint8_t *frame, uint32_t len,
+                                      const struct pacer_rx_packet *p, uint64_t time_100ns, int *wake)
+{
+    if (frame == NULL || len > PACER_RX_MAX_FRAME) {
+        return PACER_RX_TOO_BIG;
+    }
+    return put_slot(r, frame, len, 0, 0, p, p->payload_len, time_100ns, wake);
+}
+
+/* The packets of a frame: 1, or a run's. */
+static uint32_t packets_in(const struct pacer_rx_packet *p)
+{
+    return p->seg_len == 0 ? 1u : (p->payload_len + p->seg_len - 1u) / p->seg_len;
+}
+
+/* One matching frame into one sink, every packet counted. Returns 0 when
+ * nothing could keep it (too big). */
+static int put_counted(struct pacer_rx_sink *s, const uint8_t *frame, uint32_t len, const struct pacer_rx_packet *p,
+                       uint64_t time_100ns)
+{
+    uint32_t packets = packets_in(p);
+    uint32_t slot_len = p->seg_len == 0 ? len : p->payload_off + p->seg_len;
+    uint32_t i;
+
+    s->matched += packets;
+    if (frame == NULL || slot_len > PACER_RX_MAX_FRAME ||
+        (p->seg_len != 0 && (uint64_t)p->payload_off + p->payload_len > len)) {
+        s->too_big += packets;
+        return 0;
+    }
+    for (i = 0; i < packets; i++) {
+        enum pacer_rx_put_result res;
+        if (p->seg_len == 0) {
+            res = pacer_rx_put(&s->ring, frame, len, p, time_100ns, &s->wake);
+        } else {
+            uint32_t at = i * p->seg_len;
+            uint32_t n = p->payload_len - at < p->seg_len ? p->payload_len - at : p->seg_len;
+            res = put_slot(&s->ring, frame, p->payload_off, p->payload_off + at, n, p, n, time_100ns, &s->wake);
+        }
+        if (res == PACER_RX_DELIVERED) {
+            s->delivered++;
+        } else {
+            s->full++;
+        }
+    }
+    return 1;
 }
 
 int pacer_rx_set_match(struct pacer_rx_sink *s, const struct pacer_rx_match_entry *table, uint32_t count)
@@ -319,29 +378,16 @@ int pacer_rx_deliver(struct pacer_rx_sink *const *sinks, uint32_t count, const s
         /* Not a frame of the flow as it is meant to arrive: counted, and up
          * to tcpip as ever (it drops a bad checksum itself). */
         if ((p->flags & PACER_RX_PKT_TAGGED) != 0) {
-            s->tagged++;
+            s->tagged += packets_in(p);
             continue;
         }
         if ((p->flags & PACER_RX_PKT_BAD_CSUM) != 0) {
-            s->bad_csum++;
+            s->bad_csum += packets_in(p);
             continue;
         }
         matched = 1;
-        s->matched++;
-        switch (pacer_rx_put(&s->ring, frame, len, p, time_100ns, &s->wake)) {
-        case PACER_RX_DELIVERED:
-            s->delivered++;
-            break;
-        case PACER_RX_FULL:
-            s->full++;
-            break;
-        default:
-            /* Nothing could keep it: it goes up, whatever the mode. */
-            s->too_big++;
-            goes_up = 1;
-            break;
-        }
-        if (!s->steal) {
+        /* Nothing could keep it: it goes up, whatever the mode. */
+        if (!put_counted(s, frame, len, p, time_100ns) || !s->steal) {
             goes_up = 1;
         }
     }
@@ -350,7 +396,7 @@ int pacer_rx_deliver(struct pacer_rx_sink *const *sinks, uint32_t count, const s
     }
     for (i = 0; i < count; i++) {
         if (pacer_rx_match(sinks[i]->match, sinks[i]->matches, p)) {
-            sinks[i]->stolen++;
+            sinks[i]->stolen += packets_in(p);
         }
     }
     return 1;

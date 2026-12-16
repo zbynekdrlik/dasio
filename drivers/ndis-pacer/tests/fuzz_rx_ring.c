@@ -24,6 +24,10 @@
  *   the frame once in each matching sink and keeps it from tcpip exactly
  *   when every matching sink steals and none counted it too big; a tagged
  *   or bad-checksum packet is only counted;
+ * - a run of joined packets, its count and size anything NDIS may say:
+ *   taken only when they fit the payload, then every packet of it is
+ *   counted and put on its own, whole and in order, and nothing past the
+ *   frame is read;
  * - pacer_rx_ports_has answers 1 for every port a table names;
  * - pacer_rx_split and pacer_rx_up_in_runs, over up to 159 nodes with
  *   any taken set: every node offered once, in order; the kept and taken
@@ -383,6 +387,82 @@ static void deliver(const uint8_t *data, size_t size, const struct pacer_rx_pack
     }
 }
 
+/* A run into one sink whose ring has `data[4] % 70` free slots. */
+static void run(const uint8_t *data, size_t size, const struct pacer_rx_packet *pkt)
+{
+    struct pacer_rx_packet q = *pkt;
+    struct pacer_rx_sink s;
+    struct pacer_rx_sink *list[1];
+    struct pacer_rx_match_entry e;
+    uint32_t seg;
+    uint32_t said;
+    uint32_t len;
+    uint32_t packets;
+    uint32_t free_slots;
+    uint32_t k;
+    uint32_t i;
+    uint8_t *f;
+    int fits;
+    int res;
+
+    if (size < 24) {
+        return;
+    }
+    q.flags = 0;
+    seg = be16(data) % 2100u;
+    said = data[2] & 0x80u ? be16(data + 2) : data[2] % 40u;
+    /* Around count * size, so the last packet is often short or whole;
+     * the payload never longer than a UDP packet's. */
+    q.payload_len = said * seg;
+    q.payload_len = q.payload_len > data[3] ? q.payload_len - data[3] : q.payload_len + data[3];
+    if (q.payload_len > 65507u) {
+        q.payload_len = 65507u;
+    }
+    pacer_rx_set_run(&q, said, seg);
+    fits = said >= 2 && seg != 0 && q.payload_len > 0 && (q.payload_len + seg - 1u) / seg == said;
+    require(q.seg_len == (fits ? seg : 0u));
+    packets = fits ? said : 1u;
+    /* Bit 0 of data[5]: the frame ends before its payload does. */
+    len = q.payload_off + q.payload_len;
+    if ((data[5] & 1u) && len > 0) {
+        len -= 1u + data[6] % len;
+    }
+    f = malloc(len ? len : 1u);
+    require(f != NULL);
+    for (k = 0; k < len; k++) {
+        f[k] = (uint8_t)(data[k % size] + (k >> 8));
+    }
+    memset(&s, 0, sizeof s);
+    sink_ring(0, &s.ring);
+    free_slots = data[4] % (PACER_RX_MIN_SLOTS + 1u);
+    s.ring.head = PACER_RX_MIN_SLOTS - free_slots;
+    s.steal = 1;
+    /* A group MAC with destination 0.0.0.0 would match nothing: flags 0. */
+    memcpy(e.addr, q.dst_ip, 4);
+    e.port = q.dst_port;
+    if (pacer_rx_set_match(&s, &e, 1) && pacer_rx_match(s.match, 1, &q)) {
+        int big = fits ? (q.payload_off + seg > PACER_RX_MAX_FRAME || len < q.payload_off + q.payload_len)
+                       : len > PACER_RX_MAX_FRAME;
+        uint32_t put = big ? 0 : packets < free_slots ? packets : free_slots;
+        list[0] = &s;
+        res = pacer_rx_deliver(list, 1, &q, f, len, 9, 1);
+        require(res == !big);
+        require(s.matched == packets && s.too_big == (big ? packets : 0u));
+        require(s.delivered == put && s.full == (big ? 0u : packets - put));
+        require(s.stolen == (big ? 0u : packets));
+        for (i = 0; fits && i < put; i++) {
+            uint32_t n = i + 1u == packets ? q.payload_len - i * seg : seg;
+            const uint8_t *slot = s.ring.base + PACER_RX_HEADER_BYTES +
+                                  (PACER_RX_MIN_SLOTS - free_slots + i) * PACER_RX_SLOT_BYTES;
+            require(((uint32_t)slot[22] | (uint32_t)slot[23] << 8) == n);
+            require(((uint32_t)slot[24] | (uint32_t)slot[25] << 8) == q.payload_off + n);
+            require(memcmp(slot + PACER_RX_META_BYTES, f, q.payload_off) == 0);
+            require(memcmp(slot + PACER_RX_META_BYTES + q.payload_off, f + q.payload_off + i * seg, n) == 0);
+        }
+    }
+    free(f);
+}
+
 /* Up to 5 sinks of up to 16 entries from the input, `at` onwards, ports
  * from a small range so tables repeat each other. Returns the sinks. */
 static uint32_t tables(const uint8_t *data, size_t size, size_t at, uint8_t pick, struct pacer_rx_sink *s,
@@ -614,6 +694,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     match(data, size, &p);
     ring(data, size, &p);
     deliver(data, size, &p);
+    run(data, size, &p);
     ports(data, size);
     chains(data, size);
     return 0;
