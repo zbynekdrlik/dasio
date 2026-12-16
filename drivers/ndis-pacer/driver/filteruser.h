@@ -75,6 +75,11 @@
 #define IOCTL_DASIO_RX_CLOSE                CTL_CODE(FILE_DEVICE_PHYSICAL_NETCARD, 25, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define IOCTL_DASIO_RX_STATUS               _NDIS_CONTROL_CODE(26, METHOD_BUFFERED)
 
+// dasio: which bound adapters tag media frames (dasio#151): one
+// DASIO_TX_TAG_STATUS per adapter. An older filter answers success with no
+// output.
+#define IOCTL_DASIO_TX_TAG_STATUS           _NDIS_CONTROL_CODE(27, METHOD_BUFFERED)
+
 
 #define MAX_FILTER_INSTANCE_NAME_LENGTH     256
 #define MAX_FILTER_CONFIG_KEYWORD_LENGTH    256
@@ -203,7 +208,7 @@ typedef struct _DASIO_KTX_START
 
 // dasio: one bound adapter's test stream, read under its lock. All fields
 // 64 bit, read in this order.
-#define DASIO_KTX_STATUS_VERSION            5
+#define DASIO_KTX_STATUS_VERSION            4
 typedef struct _DASIO_KTX_STATUS
 {
     ULONG64         Version;
@@ -238,10 +243,19 @@ typedef struct _DASIO_KTX_STATUS
     // Version 4: media frames handed back to the socket (TxNoSlot).
     ULONG64         NoSlotEvents;     // TxNoSlot bursts more than 1 s after the previous one
     ULONG64         LastNoSlotTime;   // 100 ns interrupt time of the last one
-    // Version 5 (dasio#151): the Tag word of the last media send that sent
-    // a frame (DASIO_TX_SEND): its VLAN ID, 0 = untagged.
-    ULONG64         TxTag;
 } DASIO_KTX_STATUS, *PDASIO_KTX_STATUS;
+
+// dasio: one bound adapter's media TX tag (dasio#151), all fields 64 bit. A
+// record at all says this filter honours DASIO_TX_SEND's Tag. Its own IOCTL
+// and not a newer DASIO_KTX_STATUS: a dasio older than the tag reads no
+// record of a version it does not know and would not start on this filter.
+#define DASIO_TX_TAG_STATUS_VERSION         1
+typedef struct _DASIO_TX_TAG_STATUS
+{
+    ULONG64         Version;
+    ULONG64         IfIndex;
+    ULONG64         TxTag;            // the Tag of the last send that sent a frame: its VLAN ID, 0 = untagged
+} DASIO_TX_TAG_STATUS, *PDASIO_TX_TAG_STATUS;
 
 // dasio: media TX. IfIndex names the adapter; the frames follow this
 // header, each as a 2-byte little-endian length and an Ethernet II frame

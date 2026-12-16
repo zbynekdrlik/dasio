@@ -415,18 +415,29 @@ fn the_vlan_tag_goes_into_the_header_s_second_word() {
 }
 
 #[test]
-fn a_version_5_record_reads_the_tag_of_the_last_send() {
-    let mut w = [0u64; MAX_STATUS_FIELDS];
-    w[0] = TAG_VERSION;
-    w[1] = 14;
-    w[17] = 30;
-    w[27] = 70;
-    let mut reply: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
-    reply.extend(record4(2, &[(17, 5)]));
-    let s = parse_status(&reply);
-    assert_eq!(s.len(), 2);
-    assert_eq!((s[0].version, s[0].tx_frames, s[0].tx_tag), (5, 30, 70));
-    assert_eq!((s[1].if_index, s[1].tx_frames, s[1].tx_tag), (2, 5, 0));
+fn the_tag_reply_names_the_adapters_whose_filter_tags() {
+    assert_eq!(IOCTL_DASIO_TX_TAG_STATUS, 0x0017_006C);
+    let words = [1u64, 14, 70, 1, 6, 0];
+    let reply: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(parse_tagging(&reply), [14, 6]);
+    assert_eq!(parse_tagging(&reply[..24]), [14]);
+    // An older filter answers with nothing; half a record names nothing.
+    assert_eq!(parse_tagging(&[]), [0u32; 0]);
+    assert_eq!(parse_tagging(&reply[..16]), [0u32; 0]);
+}
+
+#[test]
+fn the_nic_inserts_tags_only_with_its_vlan_setting_on() {
+    use crate::pc_profile::Value;
+    let s = |v: &str| inserts_tags(Some(&Value::String(v.into())));
+    assert_eq!(s("2"), Ok(()));
+    assert_eq!(s("3"), Ok(()));
+    assert_eq!(inserts_tags(Some(&Value::Dword(2))), Ok(()));
+    assert_eq!(inserts_tags(Some(&Value::Dword(3))), Ok(()));
+    for off in [s("0"), s("1"), s(""), inserts_tags(None)] {
+        assert!(off.unwrap_err().contains("untagged"));
+    }
+    assert!(inserts_tags(Some(&Value::Dword(1))).is_err());
 }
 
 #[test]
@@ -472,9 +483,8 @@ fn the_adapters_below_are_followed_through_every_filter() {
 }
 
 /// The filter's status on adapter `if_index`.
-fn bound(if_index: u32, version: u64) -> KtxStatus {
+fn bound(if_index: u32) -> KtxStatus {
     KtxStatus {
-        version,
         if_index,
         ..KtxStatus::default()
     }
@@ -484,26 +494,26 @@ fn bound(if_index: u32, version: u64) -> KtxStatus {
 fn a_dante_vlan_goes_out_tagged_on_the_nic_below_it() {
     let lower = below(11, &VLAN_PC);
     assert_eq!(
-        route(11, 70, &lower, &[bound(14, 5)]),
+        route(11, 70, &lower, &[bound(14)], &[14]),
         Ok(TxRoute {
             if_index: 14,
             tag: 70
         })
     );
     // An older filter ignores the tag: refused, never untagged on the LAN.
-    let e = route(11, 70, &lower, &[bound(14, 4)]).unwrap_err();
+    let e = route(11, 70, &lower, &[bound(14)], &[6]).unwrap_err();
     assert!(e.contains("older than the VLAN tag"), "{e}");
     // The filter nowhere, or on an adapter that is not below.
-    for reply in [vec![], vec![bound(6, 5)]] {
-        let e = route(11, 70, &lower, &reply).unwrap_err();
+    for reply in [vec![], vec![bound(6)]] {
+        let e = route(11, 70, &lower, &reply, &[6, 14]).unwrap_err();
         assert!(e.contains("nor to the NIC below"), "{e}");
     }
     // Two NICs below with the filter: which one is not known.
-    let e = route(11, 70, &[14, 15], &[bound(14, 5), bound(15, 5)]).unwrap_err();
+    let e = route(11, 70, &[14, 15], &[bound(14), bound(15)], &[14, 15]).unwrap_err();
     assert!(e.contains("exactly one"), "{e}");
     // The filter on the VLAN adapter itself: its driver tags.
     assert_eq!(
-        route(11, 70, &lower, &[bound(11, 4)]),
+        route(11, 70, &lower, &[bound(11)], &[]),
         Ok(TxRoute {
             if_index: 11,
             tag: 0
@@ -513,18 +523,19 @@ fn a_dante_vlan_goes_out_tagged_on_the_nic_below_it() {
 
 #[test]
 fn an_untagged_dante_nic_goes_out_as_before() {
-    for version in [1, 4, 5] {
+    // Whether the filter can tag or not.
+    for tagging in [&[][..], &[6]] {
         assert_eq!(
-            route(6, 0, &[], &[bound(6, version)]),
+            route(6, 0, &[], &[bound(6)], tagging),
             Ok(TxRoute {
                 if_index: 6,
                 tag: 0
             })
         );
     }
-    let e = route(6, 0, &[], &[bound(9, 5)]).unwrap_err();
+    let e = route(6, 0, &[], &[bound(9)], &[9]).unwrap_err();
     assert!(e.contains("not bound to the Dante adapter"), "{e}");
     // On a NIC with the filter but with no VLAN ID of its own: refused.
-    let e = route(11, 0, &[26, 14], &[bound(14, 5)]).unwrap_err();
+    let e = route(11, 0, &[26, 14], &[bound(14)], &[14]).unwrap_err();
     assert!(e.contains("would leave untagged"), "{e}");
 }

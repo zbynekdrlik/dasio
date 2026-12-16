@@ -823,11 +823,11 @@ fn write_in(root: HKEY, key: &str, name: &str, v: &Value) -> Result<(), String> 
     }
 }
 
-/// The `VlanID` value of the adapter `guid` (a VLAN adapter's own VLAN,
-/// dasio#151); `None` when it has none.
-pub(crate) fn nic_vlan(guid: &str) -> Result<Option<Value>, String> {
+/// The value `name` of the adapter `guid`'s driver key (dasio#151: a VLAN
+/// adapter's `VlanID`, a NIC's `*PriorityVLANTag`); `None` when it has none.
+pub(crate) fn nic_value(guid: &str, name: &str) -> Result<Option<Value>, String> {
     match find_nic_class(guid) {
-        Some(key) => read(&key, "VlanID"),
+        Some(key) => read(&key, name),
         None => Ok(None),
     }
 }

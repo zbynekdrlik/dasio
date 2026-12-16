@@ -37,9 +37,12 @@ paths:
 
 - The filter sits on the physical NIC; dasio passes the VLAN ID in
   `DASIO_TX_SEND.Tag` and the filter puts it into the NBL's
-  `Ieee8021QNetBufferListInfo`; the miniport inserts the tag, so the NIC's
-  `*PriorityVLANTag` must be 2 or 3. `ktx.ps1 status` TxTag: the last
-  send's VLAN (status v5). dasio refuses to start on an older filter there.
+  `Ieee8021QNetBufferListInfo`; the miniport inserts the tag. dasio
+  refuses to start there on a NIC whose `*PriorityVLANTag` is not 2 or 3 and
+  on a filter older than the tag. `ktx.ps1 tag`: the last send's VLAN.
+- A new filter capability gets its own IOCTL, never a newer
+  `DASIO_KTX_STATUS`: an older dasio.exe reads no record of a version it does
+  not know and would not start (a filter updated before dasio, a rollback).
 - A tagged frame keeps the VLAN adapter's source MAC (ARP answers with it).
 - The VLAN adapter is never directly on its NIC in `GetIfStackTable`: each
   filter between them is an interface of its own (11 > 26 > 25 > 24 > 23 >

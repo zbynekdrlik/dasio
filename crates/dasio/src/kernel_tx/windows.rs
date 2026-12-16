@@ -13,10 +13,11 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetIfStackTable, IP_ADAPTER_ADDRESSES_LH, MIB_IFSTACK_ROW,
-    MIB_IFSTACK_TABLE,
+    ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToGuid, FreeMibTable, GAA_FLAG_SKIP_ANYCAST,
+    GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, GetIfStackTable,
+    IP_ADAPTER_ADDRESSES_LH, MIB_IFSTACK_ROW, MIB_IFSTACK_TABLE,
 };
+use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -26,9 +27,9 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use dstack::media::bypass::FrameSender;
 
 use super::{
-    DEVICE_PATH, HEADER, IOCTL_DASIO_KTX_STATUS, IOCTL_DASIO_TX_SEND, KtxStatus, MAX_FRAME,
-    MAX_STATUS_FIELDS, MAX_STATUS_RECORDS, Relookup, StatusWatch, TxRoute, below, mark, pack,
-    parse_status, route, vlan_of,
+    DEVICE_PATH, HEADER, IOCTL_DASIO_KTX_STATUS, IOCTL_DASIO_TX_SEND, IOCTL_DASIO_TX_TAG_STATUS,
+    KtxStatus, MAX_FRAME, MAX_STATUS_FIELDS, MAX_STATUS_RECORDS, Relookup, StatusWatch, TAG_FIELDS,
+    TxRoute, below, inserts_tags, mark, pack, parse_status, parse_tagging, route, vlan_of,
 };
 
 /// Set while the filter is found unbound from the device's adapter after
@@ -53,16 +54,16 @@ pub fn unbound() -> bool {
     UNBOUND.load(Ordering::Relaxed)
 }
 
-/// The filter's status records (one per bound adapter).
-fn read_status(handle: HANDLE) -> io::Result<Vec<KtxStatus>> {
-    let mut reply = vec![0u8; MAX_STATUS_RECORDS * MAX_STATUS_FIELDS * 8];
+/// The reply to a status IOCTL, at most `len` bytes.
+fn ask(handle: HANDLE, code: u32, len: usize) -> io::Result<Vec<u8>> {
+    let mut reply = vec![0u8; len];
     let mut returned: u32 = 0;
     // SAFETY: a handle the caller keeps open; the output buffer outlives
     // the synchronous call.
     let ok = unsafe {
         DeviceIoControl(
             handle,
-            IOCTL_DASIO_KTX_STATUS,
+            code,
             std::ptr::null(),
             0,
             reply.as_mut_ptr().cast(),
@@ -75,7 +76,19 @@ fn read_status(handle: HANDLE) -> io::Result<Vec<KtxStatus>> {
         return Err(io::Error::last_os_error());
     }
     reply.truncate(returned as usize);
-    Ok(parse_status(&reply))
+    Ok(reply)
+}
+
+/// The filter's status records (one per bound adapter).
+fn read_status(handle: HANDLE) -> io::Result<Vec<KtxStatus>> {
+    let len = MAX_STATUS_RECORDS * MAX_STATUS_FIELDS * 8;
+    ask(handle, IOCTL_DASIO_KTX_STATUS, len).map(|r| parse_status(&r))
+}
+
+/// The adapters whose filter tags media frames (none: an older filter).
+fn read_tagging(handle: HANDLE) -> io::Result<Vec<u32>> {
+    let len = MAX_STATUS_RECORDS * TAG_FIELDS * 8;
+    ask(handle, IOCTL_DASIO_TX_TAG_STATUS, len).map(|r| parse_tagging(&r))
 }
 
 /// Win32 `ERROR_NOT_FOUND`: the filter's STATUS_NOT_FOUND, no bound
@@ -145,22 +158,32 @@ impl Adapter {
             self.lost.store(false, Ordering::Relaxed);
             let old = self.route();
             let state = match find_route(self.handle as HANDLE, self.ip) {
-                Ok(new) if new != old => {
-                    self.route.store(route_word(new), Ordering::Relaxed);
-                    info!(
-                        old = old.if_index,
-                        new = new.if_index,
-                        vlan = new.tag,
-                        ip = %self.ip,
-                        "kernel TX: the adapter came back with a new IfIndex"
-                    );
+                Ok(new) => {
+                    // The same route: the filter is bound there again (the
+                    // rule needs its binding), the next send goes through.
+                    if new != old {
+                        self.route.store(route_word(new), Ordering::Relaxed);
+                        info!(
+                            old = old.if_index,
+                            new = new.if_index,
+                            old_vlan = old.tag,
+                            vlan = new.tag,
+                            ip = %self.ip,
+                            "kernel TX: the adapter came back on another route"
+                        );
+                    }
                     STATE_BOUND
                 }
-                Ok(_) => STATE_UNBOUND,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => STATE_NO_ADAPTER,
-                Err(e) => {
-                    debug!(error = %e, "kernel TX: no route through the filter");
+                Err(NoRoute::NoAdapter) => STATE_NO_ADAPTER,
+                Err(NoRoute::Refused(e)) => {
+                    warn!(error = %e, "kernel TX: no route through the filter");
                     STATE_UNBOUND
+                }
+                Err(NoRoute::Unread(e)) => {
+                    // Not known, so nothing is decided: asked again.
+                    warn!(error = %e, "kernel TX: the route could not be read, trying again");
+                    self.lost.store(true, Ordering::Relaxed);
+                    continue;
                 }
             };
             UNBOUND.store(state == STATE_UNBOUND, Ordering::Relaxed);
@@ -192,6 +215,13 @@ impl Adapter {
             }
         };
         let TxRoute { if_index, tag } = self.route();
+        // A VLAN adapter can change over a NIC that stays, and no send fails
+        // then: the route is checked again here (dasio#151).
+        if tag != 0
+            && !matches!(find_route(self.handle as HANDLE, self.ip), Ok(now) if now == self.route())
+        {
+            self.lost.store(true, Ordering::Relaxed);
+        }
         let Some(r) = watch.step(&reply, if_index) else {
             return;
         };
@@ -255,7 +285,7 @@ impl KernelTx {
     /// Opens the filter's device for the adapter that holds `ip`.
     pub fn open(ip: Ipv4Addr) -> io::Result<KernelTx> {
         // Named before the filter: an address no adapter holds.
-        adapter_of(ip)?;
+        adapter_of(ip).map_err(|e| e.named(ip))?;
         let handle = open_device()?;
         // The filter must carry this adapter's frames, not only be installed.
         let route = match find_route(handle, ip) {
@@ -263,7 +293,7 @@ impl KernelTx {
             Err(e) => {
                 // SAFETY: opened just above, closed once.
                 unsafe { CloseHandle(handle) };
-                return Err(e);
+                return Err(e.named(ip));
             }
         };
         UNBOUND.store(false, Ordering::Relaxed);
@@ -387,24 +417,76 @@ fn open_device() -> io::Result<HANDLE> {
 /// check): the start's own rule, with nothing started.
 pub fn route_of(ip: Ipv4Addr) -> io::Result<TxRoute> {
     let handle = open_device()?;
-    let found = find_route(handle, ip);
+    let found = find_route(handle, ip).map_err(|e| e.named(ip));
     // SAFETY: opened just above, closed once.
     unsafe { CloseHandle(handle) };
     found
 }
 
+/// Why frames from an address have no route now.
+enum NoRoute {
+    /// No adapter holds the address.
+    NoAdapter,
+    /// The rule refuses: the filter or the VLAN setting is not there.
+    Refused(String),
+    /// Windows or the filter could not be read.
+    Unread(String),
+}
+
+impl NoRoute {
+    /// The error a start reports for `ip`.
+    fn named(self, ip: Ipv4Addr) -> io::Error {
+        match self {
+            NoRoute::NoAdapter => {
+                io::Error::new(io::ErrorKind::NotFound, format!("no adapter holds {ip}"))
+            }
+            NoRoute::Refused(e) | NoRoute::Unread(e) => io::Error::other(format!("{ip}: {e}")),
+        }
+    }
+}
+
 /// Where frames from `ip` go now: the adapter holding it, its VLAN ID, the
-/// adapters below it and the filter's bindings ([`route`]). `NotFound`: no
-/// adapter holds `ip`.
-fn find_route(handle: HANDLE, ip: Ipv4Addr) -> io::Result<TxRoute> {
+/// adapters below it and the filter's bindings ([`route`]); for a tagged
+/// route the NIC must insert tags ([`inserts_tags`]).
+fn find_route(handle: HANDLE, ip: Ipv4Addr) -> Result<TxRoute, NoRoute> {
+    use crate::pc_profile::windows::nic_value;
+    let unread = |what: &str, e: &dyn std::fmt::Display| NoRoute::Unread(format!("{what}: {e}"));
     let (dante, guid) = adapter_of(ip)?;
-    let vlan = crate::pc_profile::windows::nic_vlan(&guid)
-        .and_then(|v| vlan_of(v.as_ref()))
-        .map_err(|e| io::Error::other(format!("the VLAN ID of the adapter holding {ip}: {e}")))?;
-    let reply = read_status(handle)
-        .map_err(|e| io::Error::other(format!("the filter's status could not be read: {e}")))?;
-    let lower = below(dante, &interface_stack()?);
-    route(dante, vlan, &lower, &reply).map_err(io::Error::other)
+    let vlan = nic_value(&guid, "VlanID").map_err(|e| unread("the adapter's VLAN ID", &e))?;
+    let vlan = vlan_of(vlan.as_ref()).map_err(NoRoute::Refused)?;
+    let reply = read_status(handle).map_err(|e| unread("the filter's status", &e))?;
+    let tagging = read_tagging(handle).map_err(|e| unread("the filter's tag status", &e))?;
+    let stack = interface_stack().map_err(|e| unread("the interface stack", &e))?;
+    let found =
+        route(dante, vlan, &below(dante, &stack), &reply, &tagging).map_err(NoRoute::Refused)?;
+    if found.tag != 0 {
+        let nic = guid_of(found.if_index).map_err(|e| unread("the NIC's GUID", &e))?;
+        let setting = nic_value(&nic, "*PriorityVLANTag")
+            .map_err(|e| unread("the NIC's VLAN setting", &e))?;
+        inserts_tags(setting.as_ref()).map_err(NoRoute::Refused)?;
+    }
+    Ok(found)
+}
+
+/// The GUID (`{...}`) of the adapter `if_index`.
+fn guid_of(if_index: u32) -> io::Result<String> {
+    let mut luid = NET_LUID_LH { Value: 0 };
+    let mut g = windows_sys::core::GUID::from_u128(0);
+    // SAFETY: each call fills the variable it is given.
+    let r = unsafe {
+        match ConvertInterfaceIndexToLuid(if_index, &mut luid) {
+            0 => ConvertInterfaceLuidToGuid(&luid, &mut g),
+            e => e,
+        }
+    };
+    if r != 0 {
+        return Err(io::Error::from_raw_os_error(r as i32));
+    }
+    let d = g.data4;
+    Ok(format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        g.data1, g.data2, g.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+    ))
 }
 
 /// Windows' interface stack: pairs of higher and lower IfIndex.
@@ -431,7 +513,7 @@ fn interface_stack() -> io::Result<Vec<(u32, u32)>> {
 
 /// The IfIndex and the GUID (`{...}`) of the adapter with the unicast
 /// address `ip`.
-fn adapter_of(ip: Ipv4Addr) -> io::Result<(u32, String)> {
+fn adapter_of(ip: Ipv4Addr) -> Result<(u32, String), NoRoute> {
     let mut size: u32 = 16 * 1024;
     loop {
         let mut mem = vec![0u64; (size as usize).div_ceil(8)];
@@ -452,7 +534,10 @@ fn adapter_of(ip: Ipv4Addr) -> io::Result<(u32, String)> {
             continue;
         }
         if r != 0 {
-            return Err(io::Error::from_raw_os_error(r as i32));
+            return Err(NoRoute::Unread(format!(
+                "the adapters' addresses: {}",
+                io::Error::from_raw_os_error(r as i32)
+            )));
         }
         let mut a = first;
         while !a.is_null() {
@@ -485,9 +570,6 @@ fn adapter_of(ip: Ipv4Addr) -> io::Result<(u32, String)> {
             }
             a = ad.Next;
         }
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no adapter holds {ip}"),
-        ));
+        return Err(NoRoute::NoAdapter);
     }
 }
