@@ -118,7 +118,7 @@ paths:
   lengths. `netsh int udp set global uro=disabled` changed nothing in 60 s.
   The filter splits a run by NDIS's SegCount/SegSize (`pacer_rx_set_run`,
   used only when it fits the payload), one slot per packet; the counts are
-  packets. The probe's Lengths must show one audio length per port: a
+  packets. Proven on mbc 16.12.2026 (480 s: only one length, TooBig 0). The probe's Lengths must show one audio length per port: a
   multiple of it means NDIS gave no usable size. A slot's copied IP/UDP
   headers keep the run's lengths: read the slot's payload offset and length.
 - RxRingEnable is read at the driver's load; `sc stop dasiopacer` + `sc

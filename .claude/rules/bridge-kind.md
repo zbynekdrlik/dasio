@@ -4,6 +4,8 @@ paths:
   - "crates/dasio/src/kind/**"
   - "crates/dasio/src/run_bridge.rs"
   - "crates/dasio/src/place.rs"
+  - "crates/dasio/src/gains.rs"
+  - "crates/dasio/src/gains/**"
 ---
 
 # The bridge instance kind (dasio#106)
@@ -221,4 +223,15 @@ paths:
   0.667 ms) is under dlink's 1 ms floor and the driver never starts (dsg
   18.11.2026 22:15Z, ~52 s silent): change the buffer in all three places
   and read the `asio: the driver runs` line within 30 s, else put it back.
-
+- Gains (dasio#294): the instance folder's `gains.toml`, not `device.toml`
+  (dtray refuses an unknown `[bridge]` key). `[to_asio.devices]` by source
+  Dante device (follows the subscriptions, read every 100 ms pass),
+  `[to_asio.channels]` by RX number, `[from_asio.channels]` by TX number;
+  dB, -60 to +12, device + channel add up. Read live once a second, taken
+  after two equal reads, 20 ms ramp, no restart. To end the gains EMPTY the
+  file: a deleted or broken one keeps the running gains (line `gains file not
+  used`, icon warn), and a broken one refuses the next START. Read back
+  `to_asio_gains_db` in the status. `Gained` wraps `AsioSide` (driver
+  callback) and `FromAsio` (TX thread): atomics only there.
+- A source that has its own output gain (SongPlayer, songplayer#403) must not
+  be trimmed here too: the two add up.

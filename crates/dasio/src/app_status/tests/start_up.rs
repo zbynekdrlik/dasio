@@ -129,3 +129,33 @@ fn a_bridge_after_its_window_shows_the_boot_s_underruns_apart() {
     assert!(dstack::ctl::app_object(&j).is_some(), "{j}");
     assert_eq!(bridge_state(&f), "ok", "start-up counts never warn");
 }
+
+#[test]
+fn a_bridge_shows_its_gains_and_a_gains_file_it_cannot_use() {
+    // dasio#294: nothing without a gain.
+    assert!(!bridge_line(&bridge_running()).contains("gain"));
+    assert!(!bridge_json(&bridge_running()).contains("gains_db"));
+    let mut f = BridgeFacts {
+        gains: crate::gains::Shown {
+            text: "player -20.0 dB, TX 1 -6.0 dB".into(),
+            to_asio: vec![-20.0, 0.0],
+            from_asio: vec![-6.0],
+            problem: None,
+        },
+        ..bridge_running()
+    };
+    assert!(
+        bridge_line(&f).contains(" · gain player -20.0 dB, TX 1 -6.0 dB · "),
+        "{}",
+        bridge_line(&f)
+    );
+    let j = bridge_json(&f);
+    assert!(
+        j.contains("\"to_asio_gains_db\":[-20.0,0.0],\"from_asio_gains_db\":[-6.0],"),
+        "{j}"
+    );
+    assert_eq!(bridge_state(&f), "ok");
+    f.gains.problem = Some("gains.toml: broken".into());
+    assert!(bridge_line(&f).contains(" · gains file not used (gains.toml: broken)"));
+    assert_eq!(bridge_state(&f), "warn");
+}

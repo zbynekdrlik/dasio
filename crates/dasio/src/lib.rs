@@ -18,6 +18,7 @@ pub mod bridge;
 pub mod bursts;
 pub mod cpu_sets;
 pub mod cpu_snap;
+pub mod gains;
 pub mod health;
 pub mod host_stall;
 #[cfg(windows)]
