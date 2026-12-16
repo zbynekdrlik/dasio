@@ -200,6 +200,12 @@ jobs:
         working-directory: drivers/ndis-pacer
         shell: powershell
         run: .\tests\test_records.ps1
+      # rxprobe.ps1's reader of a kernel RX ring, on a ring made by hand (dasio#27).
+      - name: Kernel RX ring reader (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        working-directory: drivers/ndis-pacer
+        shell: powershell
+        run: .\tests\test_rxring_reader.ps1
 
   # The NDIS send pacer driver, built with the image's WDK and test-signed
   # by the WDK build (test signing on the target PC). The package (.sys,

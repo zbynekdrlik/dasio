@@ -1,6 +1,6 @@
 """The filter's status scripts read the records filteruser.h defines (dasio#27).
 
-rxd.ps1 and rxring.ps1 name each field of DASIO_RXD_STATUS and
+rxd.ps1, rxring.ps1 and rxprobe.ps1 name each field of DASIO_RXD_STATUS and
 DASIO_RX_STATUS and split a reply by each record's own Version. A field
 added to a struct without its name (or a layout without its version) would
 read the wrong numbers on a PC; this ties the scripts' lists to the header:
@@ -70,6 +70,7 @@ class StatusScripts(unittest.TestCase):
 
     def test_rx_ring(self):
         self.check("DASIO_RX_STATUS", "rxring.ps1")
+        self.check("DASIO_RX_STATUS", "rxprobe.ps1")
 
     def test_parser_reads_markers(self):
         header = """
