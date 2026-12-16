@@ -643,15 +643,14 @@ fn delays_suffix(f: &BridgeFacts) -> String {
     )
 }
 
-/// The first line of `text`, at most 200 characters: dstack drops a whole
+/// The first line of `text`, at most 200 characters (`…` marks a cut): dstack drops a whole
 /// app status over 4096 bytes. The log has it all.
 fn short(text: &str) -> String {
-    text.lines()
-        .next()
-        .unwrap_or("")
-        .chars()
-        .take(200)
-        .collect()
+    let line = text.lines().next().unwrap_or("");
+    match line.char_indices().nth(200) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
 }
 
 /// The bridge's gains in the line (dasio#294); empty without any.

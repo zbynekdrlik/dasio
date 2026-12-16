@@ -162,15 +162,17 @@ fn a_bridge_shows_its_gains_and_a_gains_file_it_cannot_use() {
     f.gains.problem = None;
     f.gains.unpatched = true;
     assert_eq!(bridge_state(&f), "warn");
+    f.gains.text = "g".repeat(200);
+    assert!(bridge_line(&f).contains(&format!(" · gain {} · ", "g".repeat(200))));
     // One short line each, whatever the file holds.
     f.gains.text = "g".repeat(500);
     f.gains.problem = Some(format!("{}\nthe second line", "p".repeat(300)));
     let l = bridge_line(&f);
     assert!(
-        l.contains(&format!(" · gain {} · gains file", "g".repeat(200))),
+        l.contains(&format!(" · gain {}… · gains file", "g".repeat(200))),
         "{l}"
     );
-    assert!(l.contains(&format!("({})", "p".repeat(200))), "{l}");
+    assert!(l.contains(&format!("({}…)", "p".repeat(200))), "{l}");
 }
 
 #[test]
