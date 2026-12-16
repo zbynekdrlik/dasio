@@ -9,6 +9,10 @@
 # - makes C:\ProgramData\dasio admin-only (users read it); refuses, before
 #   changing it, a link in it or above it, and an item in it someone else
 #   owns or has an entry of its own for,
+# - refuses, before anything changes, a PC where Dante is a network of its
+#   own (a VLAN adapter, or the LAN on another adapter) without dstack's
+#   firewall group on it (`dasio pc-profile networks`, dasio#298; dstack's
+#   dante-leg.ps1 makes the group); what else its networks miss is listed,
 # - applies dasio's baseline PC setup with the PC's own profile
 #   (`dasio pc-profile apply`, dasio#128) before the instance is touched;
 #   refuses, naming the step, a profile without the device adapter's
@@ -24,7 +28,8 @@
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
-# - copies dasio.exe and dasio_driver.dll to C:\Program Files\dasio, and
+# - copies dasio.exe, dasio_driver.dll and dstack's dante-leg.ps1 (the
+#   10-min check runs it, dasio#298) to C:\Program Files\dasio, and
 #   dasio.exe again as dasio-<device name>.exe, the instance's own binary
 #   (its service runs it, so Process Lasso can pin each instance by name);
 #   a running instance is stopped first (its service, or the logon task an
@@ -265,6 +270,17 @@ if (-not $TestClock) {
     }
     $tagged = if ($vlan -ne "0") { ", tagged VLAN $vlan for '$alias'" } else { "" }
     Write-Output "dasio_pacer is bound to '$nicAlias'${tagged}: audio TX goes through dasio's NDIS filter"
+    # Dante on a network of its own needs dstack's firewall group (dasio#298).
+    # dasio.exe reads which PC this is and looks for the group.
+    $danteIp = if ($configIface -or $Iface) {
+        (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -ceq $alias } | Select-Object -First 1).IPAddress
+    } else { $Ip }
+    $networks = @(& (Join-Path $here "dasio.exe") pc-profile networks --ip $danteIp)
+    $networksExit = $LASTEXITCODE
+    $networks | ForEach-Object { Write-Output $_ }
+    if (@(0, 1) -notcontains $networksExit) {
+        throw "the network step: dasio refused this PC's networks (exit $networksExit, the line above); nothing changed"
+    }
 }
 
 # The ports and process id each device takes on the shared address (the
@@ -680,6 +696,8 @@ try {
         throw $message
     }
 }
+# dstack's Dante-leg script, which the service's 10-min check runs (dasio#298).
+Copy-FileRetry (Join-Path $here "dante-leg.ps1") $bin
 # The process keeper (dasio#185): dasio-keep.exe, its own copy of dasio.exe
 # (so a new dasio.exe never waits on it), run by the SYSTEM task
 # dasio-pc-keep, holds every [[process]] entry's affinity and priority class

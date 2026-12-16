@@ -247,6 +247,8 @@ pub fn resolve(p: &mut Profile, cpus: usize) -> Result<(), String> {
         p.others_affinity = Some(format!("0x{mask:X}"));
     }
     p.layout = Some(layout);
+    // Ready to check: its networks too (dasio#298).
+    p.networks = super::networks::Scan::Whole;
     Ok(())
 }
 

@@ -19,8 +19,9 @@ fn usage() -> ExitCode {
          dasio probe --instance <n> [--seconds <s>] [--affinity <hex mask>] [--rate <Hz>]\n       \
          dasio tx-nic --ip <address>\n       \
          dasio jitter --cpus <n,n,..> --seconds <s>\n       \
-         dasio pc-profile check|apply|layout|keep [--profile <file>] [--plan]\n       \
+         dasio pc-profile check|apply|layout|keep [--profile <file>] [--plan] [--reuse-leg-report]\n       \
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
+         dasio pc-profile networks --ip <address>\n       \
          dasio pc-profile nic-driver [--profile <file>] --hardware-id <id>... --file <name>=<sha256>... --signature <status> --signer <subject>\n       \
          dasio unregister --instance <n> [--name <shown to DAWs>]"
     );
@@ -115,9 +116,14 @@ fn main() -> ExitCode {
         let path =
             flag(&args, "--profile").unwrap_or_else(|| dasio::pc_profile::DEFAULT_PATH.into());
         let plan_only = args.iter().any(|a| a == "--plan");
+        // The service's 10-min check: dstack's network script runs rarely,
+        // its last report is repeated (dasio#298). By hand it runs now.
+        let reuse = args
+            .iter()
+            .any(|a| a == dasio::pc_profile::networks::REUSE_ARG);
         return match args.get(1).map(String::as_str) {
-            Some("check") => pc_profile(&path, false, true),
-            Some("apply") => pc_profile(&path, true, plan_only),
+            Some("check") => pc_profile(&path, false, true, reuse),
+            Some("apply") => pc_profile(&path, true, plan_only, false),
             Some("layout") => pc_layout(&path),
             Some("instance-cpus") => match (
                 flag(&args, "--instance").and_then(|n| n.parse().ok()),
@@ -128,6 +134,10 @@ fn main() -> ExitCode {
             },
             Some("keep") => pc_keep(&path),
             Some("nic-driver") => pc_nic_driver(&path, &args[2..]),
+            Some("networks") => match flag(&args, "--ip").and_then(|s| s.parse().ok()) {
+                Some(ip) => pc_networks(ip),
+                None => usage(),
+            },
             _ => usage(),
         };
     }
@@ -401,7 +411,7 @@ fn run(
 /// Checks the PC against its profile; with `apply`, sets what differs
 /// (unless `plan_only`) and checks again. Exit 1 on any problem left.
 #[cfg(windows)]
-fn pc_profile(path: &str, apply: bool, plan_only: bool) -> ExitCode {
+fn pc_profile(path: &str, apply: bool, plan_only: bool, reuse: bool) -> ExitCode {
     use dasio::pc_profile::{
         check, describe, load, must_have_failure, plan, takes_effect,
         windows::{Pc, cpu_count},
@@ -410,7 +420,12 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool) -> ExitCode {
     // profile that does not load leaves the must-have items unchecked:
     // exit 2, so install.ps1 refuses (dasio#128).
     let p = match cpu_count().and_then(|cpus| load(std::path::Path::new(path), cpus)) {
-        Ok(p) => p,
+        Ok(mut p) => {
+            if reuse {
+                p.networks = dasio::pc_profile::networks::Scan::Reuse;
+            }
+            p
+        }
         Err(e) => {
             eprintln!("dasio: the profile {path}: {e}");
             println!(
@@ -480,7 +495,7 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool) -> ExitCode {
 }
 
 #[cfg(not(windows))]
-fn pc_profile(_path: &str, _apply: bool, _plan_only: bool) -> ExitCode {
+fn pc_profile(_path: &str, _apply: bool, _plan_only: bool, _reuse: bool) -> ExitCode {
     eprintln!("dasio: Windows only");
     ExitCode::FAILURE
 }
@@ -577,6 +592,30 @@ fn pc_instance_cpus(path: &str, n: usize, exe: &str) -> ExitCode {
 
 #[cfg(not(windows))]
 fn pc_instance_cpus(_path: &str, _n: usize, _exe: &str) -> ExitCode {
+    eprintln!("dasio: Windows only");
+    ExitCode::FAILURE
+}
+
+/// `dasio pc-profile networks --ip <address>` (dasio#298, run by
+/// install.ps1 before it changes anything): whether a device on this
+/// address is on a network of its own, and whether the firewall group is
+/// there then ([`dasio::pc_profile::networks::install_verdict`]). Starts no
+/// process; exit 0, 1 with `PROBLEM` lines, 2 with a `REFUSED` line.
+#[cfg(windows)]
+fn pc_networks(ip: std::net::Ipv4Addr) -> ExitCode {
+    let found = dasio::pc_profile::windows::networks::read_for(
+        ip,
+        dasio::pc_profile::networks::Scan::InProcess,
+    );
+    let (lines, code) = dasio::pc_profile::networks::install_verdict(&found);
+    for l in &lines {
+        println!("{l}");
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(not(windows))]
+fn pc_networks(_ip: std::net::Ipv4Addr) -> ExitCode {
     eprintln!("dasio: Windows only");
     ExitCode::FAILURE
 }

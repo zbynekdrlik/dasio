@@ -37,6 +37,7 @@ mod exe;
 mod extras;
 pub mod keep;
 pub mod links;
+pub mod networks;
 
 const NET_CLASS: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
@@ -325,6 +326,13 @@ impl Reader for Pc {
         links::read()
     }
 
+    fn networks(
+        &self,
+        scan: super::networks::Scan,
+    ) -> Vec<Result<super::networks::Networks, String>> {
+        networks::read(scan)
+    }
+
     fn free_bytes(&self, drive: &str) -> Result<u64, String> {
         let root = wide(&format!("{drive}\\"));
         let mut free = 0u64;
@@ -387,6 +395,22 @@ impl Reader for Pc {
                 .next()
                 .unwrap_or("")
         ))
+    }
+}
+
+/// Resumes `child`, created suspended so it could be moved to its CPUs
+/// before it runs.
+pub(crate) fn resume(child: &std::process::Child) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        /// Resumes every thread of a process (ntdll; no Win32 wrapper).
+        fn NtResumeProcess(process: HANDLE) -> i32;
+    }
+    // SAFETY: the child's process handle, open while `child` lives.
+    match unsafe { NtResumeProcess(child.as_raw_handle()) } {
+        r if r < 0 => Err(format!("did not resume (status {r:#x})")),
+        _ => Ok(()),
     }
 }
 
