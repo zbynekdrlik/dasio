@@ -14,7 +14,7 @@
  *
  * Locks: FilterListLock guards RxRingList (every open ring), each ring's
  * Filter and the filter list; a filter's RxRing.Lock guards its attached
- * rings, their sinks, its Ports and its Scratch. Order: FilterListLock,
+ * rings, their sinks, its Ports and the Scratch. Order: FilterListLock,
  * then the RX ring lock. The receive path parses with no lock and takes
  * only the RX ring lock, only for a frame on a port a ring names. A
  * reader's event is set after the locks are released, through a reference
@@ -45,6 +45,10 @@ struct _RX_RING
     PEPROCESS                       Process;        // referenced
     PKEVENT                         Event;          // referenced, or NULL
     struct pacer_rx_sink            Sink;
+    // A whole received frame, when its NET_BUFFER is not contiguous (the
+    // adapter's first ring's, under its RX ring lock). Here, not in the
+    // filter: an adapter with no ring open pays nothing for it.
+    UCHAR                           Scratch[PACER_RX_MAX_RUN];
 };
 
 ULONG RxRingEnable = 0;
@@ -337,7 +341,8 @@ rxNblOffer(
             (Packet.flags & (PACER_RX_PKT_TAGGED | PACER_RX_PKT_BAD_CSUM)) == 0)
         {
             // NULL (unreadable) is counted with the too big ones and goes up.
-            Frame = (PUCHAR)NdisGetDataBuffer(Nb, Length, Rings->Scratch, 1, 0);
+            PRX_RING First = CONTAINING_RECORD(Sinks[0], RX_RING, Sink);
+            Frame = (PUCHAR)NdisGetDataBuffer(Nb, Length, First->Scratch, 1, 0);
         }
         Take = pacer_rx_deliver(Sinks, Count, &Packet, Frame, Length, Now, Receive->MaySteal);
         for (i = 0; i < RX_RINGS_PER_FILTER; i++)

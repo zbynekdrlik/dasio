@@ -41,11 +41,8 @@ typedef struct _RX_FILTER_RINGS
     // empty) the receive path does nothing.
     struct pacer_rx_ports           Ports;
     // A cache line between what every RSS CPU reads with no lock (Ports'
-    // count is its last field) and the Scratch the lock holder writes.
+    // count is its last field) and the filter's fields after it.
     UCHAR                           PortsLine[64];
-    // A whole received frame, when its NET_BUFFER is not contiguous
-    // (under Lock).
-    UCHAR                           Scratch[PACER_RX_MAX_RUN];
 } RX_FILTER_RINGS, *PRX_FILTER_RINGS;
 
 struct _MS_FILTER;

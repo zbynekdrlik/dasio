@@ -102,6 +102,7 @@ static int parse(const uint8_t *data, size_t size, struct pacer_rx_packet *p)
         uint32_t udp = p->payload_off - 8u;
         require(p->payload_off >= 14u + 20u + 8u && p->payload_off <= 14u + 8u + 60u + 8u);
         require(p->payload_len <= len - p->payload_off);
+        require(p->ip_payload_len >= p->payload_len && p->ip_payload_len <= len - p->payload_off);
         require(be16(data + udp) == p->src_port && be16(data + udp + 2) == p->dst_port);
         /* The flags from the bytes: up to 2 tags before IPv4, a tag with
          * VLAN ID bits is tagged; the group bit of the first byte. */
@@ -418,7 +419,19 @@ static void run(const uint8_t *data, size_t size, const struct pacer_rx_packet *
     if (q.payload_len > 65507u) {
         q.payload_len = 65507u;
     }
+    /* Bit 0 of data[7]: the UDP length was written without its header. */
+    k = q.payload_len;
+    q.ip_payload_len = k;
+    if ((data[7] & 1u) && k >= 8u) {
+        q.payload_len = k - 8u;
+    }
     pacer_rx_set_run(&q, said, seg);
+    if (q.seg_len != 0) {
+        require(q.payload_len == k);
+    } else {
+        require(q.payload_len == k || q.payload_len == k - 8u);
+        q.payload_len = k;
+    }
     fits = said >= 2 && seg != 0 && q.payload_len > 0 && (q.payload_len + seg - 1u) / seg == said;
     require(q.seg_len == (fits ? seg : 0u));
     packets = fits ? said : 1u;

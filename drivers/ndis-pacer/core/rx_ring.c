@@ -155,6 +155,7 @@ int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struc
     p->dst_port = be16(hdr + udp + 2);
     p->payload_off = udp + UDP_HEADER;
     p->payload_len = udp_len - UDP_HEADER;
+    p->ip_payload_len = total - ihl - UDP_HEADER;
     p->flags = 0;
     p->seg_len = 0;
     if (vlan) {
@@ -169,8 +170,10 @@ int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struc
 void pacer_rx_set_run(struct pacer_rx_packet *p, uint32_t count, uint32_t size)
 {
     uint64_t whole = (uint64_t)count * size;
+    uint32_t len = p->ip_payload_len == p->payload_len + UDP_HEADER ? p->ip_payload_len : p->payload_len;
     p->seg_len = 0;
-    if (count >= 2 && p->payload_len <= whole && p->payload_len > whole - size) {
+    if (count >= 2 && len <= whole && len > whole - size) {
+        p->payload_len = len;
         p->seg_len = size;
     }
 }
@@ -330,11 +333,11 @@ static int put_counted(struct pacer_rx_sink *s, const uint8_t *frame, uint32_t l
             uint32_t n = p->payload_len - at < p->seg_len ? p->payload_len - at : p->seg_len;
             res = put_slot(&s->ring, frame, p->payload_off, p->payload_off + at, n, p, n, time_100ns, &s->wake);
         }
-        if (res == PACER_RX_DELIVERED) {
-            s->delivered++;
-        } else {
-            s->full++;
+        if (res != PACER_RX_DELIVERED) {
+            s->full += packets - i;
+            break;
         }
+        s->delivered++;
     }
     return 1;
 }

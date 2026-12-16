@@ -764,7 +764,6 @@ static void sinks(void)
     free(bc);
 }
 
-/* Writes into `t` 16 entries on ports first..first+15. */
 /* A run: several packets of one flow the NIC joined into one frame (UDP
  * receive coalescing), each put into a slot of its own. */
 static void runs(void)
@@ -822,6 +821,26 @@ static void runs(void)
     p.payload_len = 65000;
     pacer_rx_set_run(&p, 65537, 65536);
     CHECK(p.seg_len == 0);
+
+    /* The two ways a NIC may write a run's UDP length, read from real
+     * headers: with the 8-byte UDP header (mbc's) and without it. Both
+     * give the whole payload, the last packet whole. */
+    for (i = 0; i < 2; i++) {
+        uint32_t total = off - ip + 603;
+        memcpy(f + 1200, big, off + 603);
+        f[1200 + ip + 2] = (uint8_t)(total >> 8);
+        f[1200 + ip + 3] = (uint8_t)total;
+        put16(f + 1200 + off - 4, i == 0 ? 611 : 603);
+        CHECK(pacer_rx_parse(f + 1200, off + 603, off + 603, &p) == 1);
+        CHECK(p.payload_len == (i == 0 ? 603u : 595u) && p.ip_payload_len == 603);
+        pacer_rx_set_run(&p, 3, 201);
+        CHECK(p.seg_len == 201 && p.payload_len == 603);
+        /* Not a run: the UDP length stands. */
+        CHECK(pacer_rx_parse(f + 1200, off + 603, off + 603, &p) == 1);
+        pacer_rx_set_run(&p, 0, 0);
+        CHECK(p.seg_len == 0 && p.payload_len == (i == 0 ? 603u : 595u));
+    }
+    p = one;
 
     /* Three packets, the last one shorter: three slots. */
     sink_init(&a, ba, 1);
@@ -902,6 +921,7 @@ static void runs(void)
     free(bc);
 }
 
+/* Writes into `t` 16 entries on ports first..first+15. */
 static void sixteen(struct pacer_rx_match_entry *t, uint32_t first)
 {
     uint32_t i;

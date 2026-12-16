@@ -106,6 +106,9 @@ struct pacer_rx_packet {
     /* From the frame's first byte. */
     uint32_t payload_off;
     uint32_t payload_len;
+    /* What the IP total length leaves for the payload: payload_len, or
+     * more (padding, or a joined frame, see pacer_rx_set_run). */
+    uint32_t ip_payload_len;
     uint32_t flags;
     /* 0: one packet. Else a run of packets joined into this frame, each
      * with this much payload, the last one perhaps less
@@ -129,7 +132,12 @@ int pacer_rx_parse(const uint8_t *hdr, uint32_t avail, uint32_t frame_len, struc
 /* What NDIS says about a joined frame (UdpRecvSegCoalesceOffloadInfo:
  * SegCount, SegSize). Sets seg_len when `count` packets of `size` bytes,
  * the last one 1..size, make exactly the payload; anything else (no run,
- * or a value that is not about this frame) leaves it one packet. */
+ * or a value that is not about this frame) leaves it one packet.
+ * Microsoft's rules have a joined frame's UDP length "the length of
+ * coalesced payloads", which a NIC may read as without the 8-byte UDP
+ * header: when the IP length leaves exactly 8 bytes more than the UDP
+ * length, a run's payload is the IP length's (payload_len then grows by
+ * the 8). mbc's NIC counts the header in. */
 void pacer_rx_set_run(struct pacer_rx_packet *p, uint32_t count, uint32_t size);
 
 /* One match entry: a destination IPv4 address (as on the wire) and UDP
@@ -188,8 +196,9 @@ enum pacer_rx_put_result {
     PACER_RX_TOO_BIG = 2,
 };
 
-/* Copies one frame (one packet, `p`'s seg_len is not looked at) of `len` bytes, with the packet's addresses and
- * `time_100ns`, into the next slot and publishes it. `*wake` is set to 1
+/* Copies one frame of `len` bytes, with the packet's addresses and
+ * `time_100ns`, into the next slot and publishes it (one packet: `p`'s
+ * seg_len is not looked at). `*wake` is set to 1
  * when the reader asked to be woken (the ring's wake was non-zero; it is
  * cleared), else left alone. */
 enum pacer_rx_put_result pacer_rx_put(struct pacer_rx_ring *r, const uint8_t *frame, uint32_t len,
@@ -205,7 +214,8 @@ struct pacer_rx_sink {
     /* Set to 1 by pacer_rx_deliver when the reader asked for a wake; the
      * caller sets the reader's event and clears it. */
     int wake;
-    /* In packets: a run counts each of its packets.
+    /* In packets: a run counts each of its packets; the first that finds
+     * the ring full ends the run, the rest counted full with it.
      * matched = delivered + full + too_big. */
     uint64_t matched;
     uint64_t delivered;
