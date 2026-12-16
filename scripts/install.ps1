@@ -258,7 +258,7 @@ if (-not $TestClock) {
         $ErrorActionPreference = "Stop"
         $found = $txNic | Select-String -Pattern '^NIC (\d+) VLAN (\d+)$' | Select-Object -First 1
         if ($txNicExit -ne 0 -or -not $found) {
-            throw "dasio's NDIS filter (dasio_pacer) does not carry '$alias' ($($txNic -join ' ')): install it first (bcdedit /set testsigning on + reboot, then drivers/ndis-pacer/scripts/install.ps1 -Adapter <'$alias', or the physical NIC under a VLAN adapter>); dasio does not run without it; nothing changed"
+            throw "dasio's NDIS filter (dasio_pacer) is not bound to '$alias' or the NIC under it ($($txNic -join ' ')): install it first (bcdedit /set testsigning on + reboot, then drivers/ndis-pacer/scripts/install.ps1 -Adapter <'$alias', or the physical NIC under a VLAN adapter>); dasio does not run without it; nothing changed"
         }
         $nicAlias = (Get-NetAdapter -InterfaceIndex ([int]$found.Matches[0].Groups[1].Value)).Name
         $vlan = $found.Matches[0].Groups[2].Value
