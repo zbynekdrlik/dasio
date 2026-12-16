@@ -2,17 +2,21 @@
 # while and says what came (dasio#27, B23). The frames go up to tcpip as
 # ever: the device's audio does not change. Needs RxRingEnable 1 (read when
 # the driver loads). Run as administrator.
-#   .\rxprobe.ps1 -IfIndex 19 -Port 29864,29865 [-Address 10.0.0.5] [-Seconds 60] [-SlotCount 1024]
+#   .\rxprobe.ps1 -IfIndex 19 -Port 29864,29865 [-Address 10.0.0.5] [-Seconds 60] [-SlotCount 4096]
 # -Port: the UDP ports the device receives its flows on. -Address: this PC's
 # own address, or a multicast group; without it any unicast address matches.
 # Output: one object with the filter's counts and the reader's, then one per
-# port. Delivered must equal Frames, Full, BadSequence and BadSlot be 0.
+# port asked for (Frames 0 when none came). Good: Seconds as asked, Detached
+# False, Delivered = Frames, every port's Frames > 0, and Full, TooBig, Tagged,
+# BadChecksum, BadSequence, BadSlot 0. Full with MaxWaiting near SlotCount means
+# this reader was too slow, not the filter. ReadAge is mostly this reader's own
+# poll (about 1 ms).
 param(
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$IfIndex,
     [Parameter(Mandatory)][ValidateCount(1, 16)][ValidateRange(1, 65535)][int[]]$Port,
-    [System.Net.IPAddress]$Address = [System.Net.IPAddress]::Any,
+    [ValidateScript({ $_.AddressFamily -eq 'InterNetwork' })][System.Net.IPAddress]$Address = [System.Net.IPAddress]::Any,
     [ValidateRange(1, 3600)][int]$Seconds = 60,
-    [ValidateSet(64, 128, 256, 512, 1024, 2048, 4096)][int]$SlotCount = 1024
+    [ValidateSet(64, 128, 256, 512, 1024, 2048, 4096)][int]$SlotCount = 4096
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "records.ps1")
@@ -66,28 +70,38 @@ function Match([int[]]$Ports) {
 }
 
 $names = "Version", "IfIndex", "Attached", "Flags", "SlotCount", "Matches", "Matched", "Delivered", "Full", "Stolen", "TooBig", "Tagged", "BadChecksum"
+$layouts = @{ 1 = $names[0..10]; 2 = $names }
+function Read-Rings($Device) {
+    $raw = [DasioRxProbe]::Call($Device, [DasioRxProbe]::STATUS, $null, 8 * $names.Count * 64)
+    ConvertTo-StatusRecords -Values (ConvertTo-StatusValues $raw "rxring") -Layouts $layouts -What "rxring"
+}
 $device = [DasioRxProbe]::Device()
 try {
+    if (@(Read-Rings $device).Count -ne 0) { throw "a ring is already open: its counts could not be told from this one's" }
     # DASIO_RX_OPEN: copy mode (Flags 0), no event.
     $open = [BitConverter]::GetBytes([uint32]$IfIndex) + [BitConverter]::GetBytes([uint32]$SlotCount) + (New-Object byte[] 16)
     $opened = [DasioRxProbe]::Call($device, [DasioRxProbe]::OPEN, $open, 16)
     if ($opened.Length -ne 16) { throw "this filter has no kernel RX (an older build): RX_OPEN gave $($opened.Length) bytes, not 16" }
     $reader = New-Object DasioRxReader ([IntPtr][BitConverter]::ToInt64($opened, 0)), ([BitConverter]::ToInt64($opened, 8))
     [void][DasioRxProbe]::Call($device, [DasioRxProbe]::MATCH, (Match $Port), 0)
-    $reader.Run($Seconds)
+    $read = $reader.Run($Seconds)
     $detached = $reader.Detached
     # No frame matches any more, so the counts and the last read agree.
     [void][DasioRxProbe]::Call($device, [DasioRxProbe]::MATCH, (New-Object byte[] 8), 0)
-    $reader.Last()
-    $raw = [DasioRxProbe]::Call($device, [DasioRxProbe]::STATUS, $null, 8 * $names.Count * 64)
-    $status = @(ConvertTo-StatusRecords -Values (ConvertTo-StatusValues $raw "rxring") -Layouts @{ 2 = $names } -What "rxring")
+    [void]$reader.DrainNow()
+    $status = @(Read-Rings $device)
     if ($status.Count -ne 1) { throw "$($status.Count) rings are open, so the filter's counts cannot be told apart" }
     [pscustomobject][ordered]@{
-        Detached = $detached; Matched = $status[0].Matched; Delivered = $status[0].Delivered; Full = $status[0].Full
+        Seconds = [Math]::Round($read, 1); Detached = $detached; Matched = $status[0].Matched; Delivered = $status[0].Delivered; Full = $status[0].Full
         TooBig = $status[0].TooBig; Tagged = $status[0].Tagged; BadChecksum = $status[0].BadChecksum
         Frames = $reader.Frames; BadSequence = $reader.BadSequence; BadSlot = $reader.BadSlot; MaxWaiting = $reader.MaxWaiting
     }
-    foreach ($p in $reader.Ports.Values) {
+    foreach ($n in $Port) {
+        if (-not $reader.Ports.ContainsKey($n)) {
+            [pscustomobject][ordered]@{ Port = $n; Frames = 0; PayloadBytes = 0; GapMaxUs = $null; ReadAgeMeanUs = $null; ReadAgeMaxUs = $null; TimeBack = 0 }
+            continue
+        }
+        $p = $reader.Ports[$n]
         [pscustomobject][ordered]@{
             Port = $p.Port; Frames = $p.Frames; PayloadBytes = $p.PayloadBytes; GapMaxUs = $p.GapMax / 10
             ReadAgeMeanUs = [Math]::Round($p.AgeSum / $p.Frames / 10, 1); ReadAgeMaxUs = $p.AgeMax / 10; TimeBack = $p.TimeBack

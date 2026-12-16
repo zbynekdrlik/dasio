@@ -34,14 +34,14 @@ function Reset-Ring([long]$At) {
     $M::WriteInt64($mem, 64, $At)
     $M::WriteInt64($mem, 128, $At)
 }
-function Add-Frame([long]$Time, [int]$Port, [int]$Length, [int]$Skew = 0) {
+function Add-Frame([long]$Time, [int]$Port, [int]$Length, [int]$Skew = 0, [int]$Cut = 0) {
     $n = $M::ReadInt64($mem, 64)
     $at = 4096 + ($n % $slots) * 2048
     $M::WriteInt64($mem, $at, $Time)
     $M::Copy([BitConverter]::GetBytes([uint16]$Port), 0, [IntPtr]($mem.ToInt64() + $at + 18), 2)
     $M::WriteInt16($mem, $at + 20, 42)
     $M::WriteInt16($mem, $at + 22, $Length)
-    $M::WriteInt16($mem, $at + 24, 42 + $Length)
+    $M::WriteInt16($mem, $at + 24, 42 + $Length - $Cut)
     $M::WriteInt32($mem, $at + 28, $n + $Skew)
     $M::WriteInt64($mem, 64, $n + 1)
 }
@@ -82,10 +82,23 @@ try {
     [void]$r.Drain(9900)
     Equal $r.BadSequence 1 "a slot with another number"
     Equal $r.BadSlot 1 "a frame longer than its slot"
+    Add-Frame 9850 40000 100 0 1
+    [void]$r.Drain(9900)
+    Equal $r.BadSlot 2 "a payload past its frame's end"
 
+    # The live reads: the time bound, and the stop on a detached ring.
+    Add-Frame 1 40000 100
+    $took = $r.Run(1)
+    Equal ($took -ge 1 -and $took -lt 5) $true "Run(1)'s $took s"
+    Equal $M::ReadInt64($mem, 128) $M::ReadInt64($mem, 64) "Run's tail"
+    Add-Frame 2 40000 100
+    Equal $r.DrainNow() 1 "DrainNow"
+    Equal ($r.Ports[40000].AgeMax -gt 9900) $true "DrainNow's own time"
     Equal $r.Detached $false "attached"
     $M::WriteInt32($mem, 256, 1)
     Equal $r.Detached $true "detached"
+    $took = $r.Run(30)
+    Equal ($took -lt 1) $true "Run(30) on a detached ring: $took s"
 
     # A full ring is read whole; more than a ring is refused.
     Reset-Ring 0

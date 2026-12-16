@@ -13,7 +13,8 @@ public sealed class DasioRxPort {
     public long Frames;
     public long PayloadBytes;
     // Between two frames' receive times, and from a receive time to the
-    // read, 100 ns.
+    // read, 100 ns. The age is mostly this reader's own poll (about 1 ms),
+    // not the way through the kernel.
     public long GapMax;
     public long AgeMax;
     public long AgeSum;
@@ -25,6 +26,10 @@ public sealed class DasioRxPort {
 public sealed class DasioRxReader {
     [DllImport("kernelbase.dll")]
     static extern void QueryInterruptTimePrecise(out ulong t);
+    [DllImport("winmm.dll")]
+    static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")]
+    static extern uint timeEndPeriod(uint ms);
     public const uint MAGIC = 0x52585244u;
     readonly IntPtr mem;
     readonly uint slots;
@@ -57,11 +62,26 @@ public sealed class DasioRxReader {
 
     public bool Detached { get { return Marshal.ReadInt32(mem, 256) != 0; } }
 
-    // Reads every frame published so far and gives its slot back. now: the
-    // interrupt time, 100 ns. Returns the frames read.
-    public int Drain(long now) {
+    long Head() {
         long head = Marshal.ReadInt64(mem, 64);
         Thread.MemoryBarrier();
+        return head;
+    }
+
+    // Reads every frame published so far and gives its slot back. now: the
+    // interrupt time, 100 ns. Returns the frames read.
+    public int Drain(long now) { return Read(Head(), now); }
+
+    // The same with the time taken after head is read: no frame of this
+    // read came after it.
+    public int DrainNow() {
+        long head = Head();
+        ulong now;
+        QueryInterruptTimePrecise(out now);
+        return Read(head, (long)now);
+    }
+
+    int Read(long head, long now) {
         long waiting = head - tail;
         if (waiting < 0 || waiting > slots)
             throw new InvalidOperationException("head " + head + " does not fit tail " + tail + " in " + slots + " slots");
@@ -95,24 +115,23 @@ public sealed class DasioRxReader {
         return (int)waiting;
     }
 
-    // Reads for that many seconds; stops early when the filter detaches
-    // the ring.
-    public void Run(int seconds) {
-        ulong now;
-        QueryInterruptTimePrecise(out now);
-        ulong end = now + (ulong)seconds * 10000000ul;
-        while (now < end && !Detached) {
-            Drain((long)now);
-            Thread.Sleep(1);
-            QueryInterruptTimePrecise(out now);
-        }
-    }
-
-    // One read of what is left.
-    public void Last() {
-        ulong now;
-        QueryInterruptTimePrecise(out now);
-        Drain((long)now);
+    // Reads for that many seconds at most, about once a ms; stops early when
+    // the filter detaches the ring. Returns the seconds read.
+    public double Run(int seconds) {
+        ulong start, now;
+        QueryInterruptTimePrecise(out start);
+        now = start;
+        ulong end = start + (ulong)seconds * 10000000ul;
+        // Without it Sleep(1) may take a whole 15.6 ms tick.
+        timeBeginPeriod(1);
+        try {
+            while (now < end && !Detached) {
+                DrainNow();
+                Thread.Sleep(1);
+                QueryInterruptTimePrecise(out now);
+            }
+        } finally { timeEndPeriod(1); }
+        return (now - start) / 1e7;
     }
 }
 "@
