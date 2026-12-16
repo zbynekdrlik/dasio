@@ -14,7 +14,7 @@
  *
  * Locks: FilterListLock guards RxRingList (every open ring), each ring's
  * Filter and the filter list; a filter's RxRing.Lock guards its attached
- * rings, their sinks, its Ports and its Scratch. Order: FilterListLock,
+ * rings, their sinks, its Ports and the Scratch. Order: FilterListLock,
  * then the RX ring lock. The receive path parses with no lock and takes
  * only the RX ring lock, only for a frame on a port a ring names. A
  * reader's event is set after the locks are released, through a reference
@@ -45,6 +45,10 @@ struct _RX_RING
     PEPROCESS                       Process;        // referenced
     PKEVENT                         Event;          // referenced, or NULL
     struct pacer_rx_sink            Sink;
+    // A whole received frame, when its NET_BUFFER is not contiguous (the
+    // adapter's first ring's, under its RX ring lock). Here, not in the
+    // filter: an adapter with no ring open pays nothing for it.
+    UCHAR                           Scratch[PACER_RX_MAX_RUN];
 };
 
 ULONG RxRingEnable = 0;
@@ -260,6 +264,24 @@ rxNblFlags(
     }
 }
 
+// The packets NDIS says this NBL joins (UDP receive coalescing, Windows
+// 11 24H2 with a NIC that does it: mbc's RTL8156B, 16.12.2026). The slot
+// is UdpRecvSegCoalesceOffloadInfo (nbluro.h), the same index under its
+// older name: this driver targets NDIS 6.30, whose headers lack the new
+// one. On receive nothing else uses it since TCP chimney went, and
+// pacer_rx_set_run takes only values that fit the frame.
+static VOID
+rxNblRun(
+    _In_ PNET_BUFFER_LIST Nbl,
+    _Inout_ struct pacer_rx_packet *Packet
+    )
+{
+    ULONG_PTR Info = (ULONG_PTR)NET_BUFFER_LIST_INFO(Nbl, TcpReceiveBytesTransferred);
+
+    // USHORT SegCount, then USHORT SegSize.
+    pacer_rx_set_run(Packet, (ULONG)(Info & 0xFFFF), (ULONG)((Info >> 16) & 0xFFFF));
+}
+
 // One received NBL (one Ethernet frame) offered to the rings. Its headers
 // are read into this stack and parsed with no lock; the RX ring lock is
 // taken only for a frame on a port some table names, the whole frame read
@@ -306,6 +328,7 @@ rxNblOffer(
         return 0;
     }
     rxNblFlags(Nbl, &Packet);
+    rxNblRun(Nbl, &Packet);
     // This frame's own receive time.
     Now = KeQueryInterruptTimePrecise(&Qpc);
     Wakes.Count = 0;
@@ -314,11 +337,12 @@ rxNblOffer(
     Count = rxSinksLocked(Rings, Sinks);
     if (Count != 0 && pacer_rx_wanted(Sinks, Count, &Packet))
     {
-        if (Length <= PACER_RX_MAX_FRAME &&
+        if (Length <= (Packet.seg_len != 0 ? PACER_RX_MAX_RUN : PACER_RX_MAX_FRAME) &&
             (Packet.flags & (PACER_RX_PKT_TAGGED | PACER_RX_PKT_BAD_CSUM)) == 0)
         {
             // NULL (unreadable) is counted with the too big ones and goes up.
-            Frame = (PUCHAR)NdisGetDataBuffer(Nb, Length, Rings->Scratch, 1, 0);
+            PRX_RING First = CONTAINING_RECORD(Sinks[0], RX_RING, Sink);
+            Frame = (PUCHAR)NdisGetDataBuffer(Nb, Length, First->Scratch, 1, 0);
         }
         Take = pacer_rx_deliver(Sinks, Count, &Packet, Frame, Length, Now, Receive->MaySteal);
         for (i = 0; i < RX_RINGS_PER_FILTER; i++)

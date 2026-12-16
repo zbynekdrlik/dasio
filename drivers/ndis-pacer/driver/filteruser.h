@@ -362,7 +362,9 @@ typedef struct _DASIO_RX_STATUS
     ULONG64         Flags;
     ULONG64         SlotCount;
     ULONG64         Matches;          // entries in its match table
-    ULONG64         Matched;          // frames its table matched: Delivered + Full + TooBig
+    // Matched and the counts below are packets: a frame the NIC joined
+    // from several counts each of them.
+    ULONG64         Matched;          // its table matched: Delivered + Full + TooBig
     ULONG64         Delivered;        // put into the ring
     ULONG64         Full;             // not put: every slot unread
     ULONG64         Stolen;           // kept from tcpip (steal mode)
