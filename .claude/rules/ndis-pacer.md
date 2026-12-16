@@ -33,6 +33,20 @@ paths:
   status` (Ready 1, Failed 0, TxNoSlot 0). Each dasio log must have
   "audio TX goes through dasio's NDIS filter (kernel TX)".
 
+## Dante on a VLAN adapter (dasio#151)
+
+- The filter sits on the physical NIC; dasio passes the VLAN ID in
+  `DASIO_TX_SEND.Tag` and the filter puts it into the NBL's
+  `Ieee8021QNetBufferListInfo`; the miniport inserts the tag, so the NIC's
+  `*PriorityVLANTag` must be 2 or 3. `ktx.ps1 status` TxTag: the last
+  send's VLAN (status v5). dasio refuses to start on an older filter there.
+- A tagged frame keeps the VLAN adapter's source MAC (ARP answers with it).
+- The VLAN adapter is never directly on its NIC in `GetIfStackTable`: each
+  filter between them is an interface of its own (11 > 26 > 25 > 24 > 23 >
+  14 on a PC at SNV). `kernel_tx::below` follows the whole chain;
+  `Get-NetAdapter`'s LowerLayerInterfaceIndices names only the first step and
+  does not list the filter interfaces.
+
 ## Deferred receive (rxd)
 
 - `rxdDpc` indicates at most 64 NBLs a run (`RXD_SLICE`) and queues itself
@@ -75,7 +89,8 @@ paths:
   the Scratch the lock holder writes. Each frame gets its own receive
   time. Readers' events are set after the lock, through a reference of
   their own.
-- Dante legs are untagged on every PC (owner, 18.11.2026): a frame with a
+- The rings take untagged Dante only (no PC with a tagged Dante leg may
+  use them yet, dasio#151): a frame with a
   VLAN ID (a tag in the frame, or one the NIC took off; a priority tag,
   VLAN ID 0, counts as untagged both ways) never goes into a ring (status
   Tagged); nor does one whose IP or UDP checksum the NIC

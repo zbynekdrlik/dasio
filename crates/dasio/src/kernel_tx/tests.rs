@@ -25,7 +25,7 @@ fn a_batch_packs_header_then_length_and_bytes_per_frame() {
     let a = frame(MIN_FRAME, 1);
     let b = frame(MAX_FRAME, 2);
     let mut buf = Vec::with_capacity(4096);
-    pack(&[&a, &b], 7, &mut buf).unwrap();
+    pack(&[&a, &b], 7, 0, &mut buf).unwrap();
     assert_eq!(&buf[..8], &[7, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(&buf[8..10], &(MIN_FRAME as u16).to_le_bytes());
     assert_eq!(&buf[10..10 + MIN_FRAME], &a[..]);
@@ -33,7 +33,7 @@ fn a_batch_packs_header_then_length_and_bytes_per_frame() {
     assert_eq!(&buf[at..at + 2], &(MAX_FRAME as u16).to_le_bytes());
     assert_eq!(&buf[at + 2..], &b[..]);
     // A second batch replaces the first.
-    pack(&[&a], 9, &mut buf).unwrap();
+    pack(&[&a], 9, 0, &mut buf).unwrap();
     assert_eq!(buf.len(), HEADER + 2 + MIN_FRAME);
     assert_eq!(buf[0], 9);
 }
@@ -42,9 +42,9 @@ fn a_batch_packs_header_then_length_and_bytes_per_frame() {
 fn packing_never_grows_the_buffer() {
     let a = frame(1000, 0);
     let mut buf = Vec::with_capacity(HEADER + 2 + 1000);
-    pack(&[&a], 1, &mut buf).unwrap();
+    pack(&[&a], 1, 0, &mut buf).unwrap();
     let cap = buf.capacity();
-    assert_eq!(pack(&[&a, &a], 1, &mut buf), Err(PackError::Full));
+    assert_eq!(pack(&[&a, &a], 1, 0, &mut buf), Err(PackError::Full));
     assert_eq!(buf.capacity(), cap);
 }
 
@@ -54,20 +54,20 @@ fn a_frame_the_filter_would_refuse_refuses_the_batch() {
     let mut buf = Vec::with_capacity(8192);
     let short = frame(MIN_FRAME, 0);
     assert_eq!(
-        pack(&[&good, &short[..MIN_FRAME - 1]], 1, &mut buf),
+        pack(&[&good, &short[..MIN_FRAME - 1]], 1, 0, &mut buf),
         Err(PackError::Frame(1))
     );
     let long = vec![0u8; MAX_FRAME + 1];
-    assert_eq!(pack(&[&long], 1, &mut buf), Err(PackError::Frame(0)));
+    assert_eq!(pack(&[&long], 1, 0, &mut buf), Err(PackError::Frame(0)));
     let mut arp = frame(60, 0);
     arp[13] = 0x06;
-    assert_eq!(pack(&[&arp], 1, &mut buf), Err(PackError::Frame(0)));
+    assert_eq!(pack(&[&arp], 1, 0, &mut buf), Err(PackError::Frame(0)));
     let mut v6 = frame(60, 0);
     v6[14] = 0x60;
-    assert_eq!(pack(&[&v6], 1, &mut buf), Err(PackError::Frame(0)));
+    assert_eq!(pack(&[&v6], 1, 0, &mut buf), Err(PackError::Frame(0)));
     let mut ihl = frame(60, 0);
     ihl[14] = 0x44;
-    assert_eq!(pack(&[&ihl], 1, &mut buf), Err(PackError::Frame(0)));
+    assert_eq!(pack(&[&ihl], 1, 0, &mut buf), Err(PackError::Frame(0)));
 }
 
 #[test]
@@ -398,4 +398,133 @@ fn the_filter_is_bound_to_an_adapter_only_when_it_has_a_record_for_it() {
     assert!(bound_to(&[other, one], 6));
     assert!(!bound_to(&[other], 6));
     assert!(!bound_to(&[], 6));
+}
+
+#[test]
+fn the_vlan_tag_goes_into_the_header_s_second_word() {
+    let a = frame(60, 1);
+    let mut buf = Vec::with_capacity(4096);
+    pack(&[&a], 14, 70, &mut buf).unwrap();
+    assert_eq!(buf[..HEADER], [14, 0, 0, 0, 70, 0, 0, 0]);
+    pack(&[&a], 14, VLAN_MAX, &mut buf).unwrap();
+    assert_eq!(buf[4..HEADER], 4094u32.to_le_bytes());
+    // Back to untagged: the word is written every time.
+    pack(&[&a], 14, 0, &mut buf).unwrap();
+    assert_eq!(buf[4..HEADER], [0; 4]);
+    assert_eq!(pack(&[&a], 14, 4095, &mut buf), Err(PackError::Tag(4095)));
+}
+
+#[test]
+fn a_version_5_record_reads_the_tag_of_the_last_send() {
+    let mut w = [0u64; MAX_STATUS_FIELDS];
+    w[0] = TAG_VERSION;
+    w[1] = 14;
+    w[17] = 30;
+    w[27] = 70;
+    let mut reply: Vec<u8> = w.iter().flat_map(|v| v.to_le_bytes()).collect();
+    reply.extend(record4(2, &[(17, 5)]));
+    let s = parse_status(&reply);
+    assert_eq!(s.len(), 2);
+    assert_eq!((s[0].version, s[0].tx_frames, s[0].tx_tag), (5, 30, 70));
+    assert_eq!((s[1].if_index, s[1].tx_frames, s[1].tx_tag), (2, 5, 0));
+}
+
+#[test]
+fn the_adapter_s_vlan_id_is_read_as_its_driver_writes_it() {
+    use crate::pc_profile::Value;
+    let s = |v: &str| vlan_of(Some(&Value::String(v.into())));
+    assert_eq!(vlan_of(None), Ok(0));
+    assert_eq!(s(""), Ok(0));
+    assert_eq!(s("0"), Ok(0));
+    assert_eq!(s("70"), Ok(70));
+    assert_eq!(s(" 89 "), Ok(89));
+    assert_eq!(s("4094"), Ok(4094));
+    assert_eq!(vlan_of(Some(&Value::Dword(70))), Ok(70));
+    assert!(s("4095").unwrap_err().contains("4095"));
+    assert!(s("Dante").unwrap_err().contains("Dante"));
+    assert!(vlan_of(Some(&Value::Dword(70_000))).is_err());
+    assert!(vlan_of(Some(&Value::Binary(vec![70]))).is_err());
+}
+
+/// The interface stack of a one-NIC PC at SNV with Dante on a VLAN adapter
+/// (11) over its NIC (14), read 16.12.2026.
+const VLAN_PC: [(u32, u32); 8] = [
+    (11, 26),
+    (23, 14),
+    (24, 23),
+    (25, 24),
+    (26, 25),
+    (27, 11),
+    (28, 6),
+    (6, 0),
+];
+
+#[test]
+fn the_adapters_below_are_followed_through_every_filter() {
+    assert_eq!(below(11, &VLAN_PC), [26, 25, 24, 23, 14]);
+    // The NIC itself has nothing below, nor has an unknown adapter.
+    assert_eq!(below(14, &VLAN_PC), [0u32; 0]);
+    assert_eq!(below(6, &VLAN_PC), [0u32; 0]);
+    assert_eq!(below(99, &VLAN_PC), [0u32; 0]);
+    // Two adapters below, and a loop that must end.
+    assert_eq!(below(1, &[(1, 2), (1, 3), (2, 4), (3, 4)]), [2, 3, 4]);
+    assert_eq!(below(1, &[(1, 2), (2, 3), (3, 1), (3, 2)]), [2, 3]);
+}
+
+/// The filter's status on adapter `if_index`.
+fn bound(if_index: u32, version: u64) -> KtxStatus {
+    KtxStatus {
+        version,
+        if_index,
+        ..KtxStatus::default()
+    }
+}
+
+#[test]
+fn a_dante_vlan_goes_out_tagged_on_the_nic_below_it() {
+    let lower = below(11, &VLAN_PC);
+    assert_eq!(
+        route(11, 70, &lower, &[bound(14, 5)]),
+        Ok(TxRoute {
+            if_index: 14,
+            tag: 70
+        })
+    );
+    // An older filter ignores the tag: refused, never untagged on the LAN.
+    let e = route(11, 70, &lower, &[bound(14, 4)]).unwrap_err();
+    assert!(e.contains("older than the VLAN tag"), "{e}");
+    // The filter nowhere, or on an adapter that is not below.
+    for reply in [vec![], vec![bound(6, 5)]] {
+        let e = route(11, 70, &lower, &reply).unwrap_err();
+        assert!(e.contains("nor to the NIC below"), "{e}");
+    }
+    // Two NICs below with the filter: which one is not known.
+    let e = route(11, 70, &[14, 15], &[bound(14, 5), bound(15, 5)]).unwrap_err();
+    assert!(e.contains("exactly one"), "{e}");
+    // The filter on the VLAN adapter itself: its driver tags.
+    assert_eq!(
+        route(11, 70, &lower, &[bound(11, 4)]),
+        Ok(TxRoute {
+            if_index: 11,
+            tag: 0
+        })
+    );
+}
+
+#[test]
+fn an_untagged_dante_nic_goes_out_as_before() {
+    for version in [1, 4, 5] {
+        assert_eq!(
+            route(6, 0, &[], &[bound(6, version)]),
+            Ok(TxRoute {
+                if_index: 6,
+                tag: 0
+            })
+        );
+    }
+    let e = route(6, 0, &[], &[bound(9, 5)]).unwrap_err();
+    assert!(e.contains("not bound to the Dante adapter"), "{e}");
+    // On a NIC with the filter but with no VLAN ID of its own: refused.
+    let e = route(11, 0, &[26, 14], &[bound(14, 5)]).unwrap_err();
+    assert!(e.contains("would leave untagged"), "{e}");
 }

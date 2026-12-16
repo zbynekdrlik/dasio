@@ -240,11 +240,31 @@ if (-not $TestClock) {
     # (place.rs): its adapter is the one that must carry the filter.
     $configIface = (Select-String -LiteralPath $Config -Pattern '^\s*iface\s*=\s*"([^"]*)"' | Select-Object -First 1)
     $alias = if ($configIface) { $configIface.Matches[0].Groups[1].Value } elseif ($Iface) { $Iface } else { (Get-NetIPAddress -IPAddress $Ip -AddressFamily IPv4).InterfaceAlias }
+    # The NIC that carries the filter: the device's own adapter, or the one
+    # under it when Dante is on a VLAN adapter (dasio#151). dasio.exe answers
+    # with the rule the device starts by.
+    $nicAlias = $alias
+    $vlan = "0"
     $binding = Get-NetAdapterBinding -Name $alias -ComponentID dasio_pacer -ErrorAction SilentlyContinue
     if (-not $binding -or -not $binding.Enabled) {
-        throw "dasio's NDIS filter (dasio_pacer) is not bound to '$alias': install it first (bcdedit /set testsigning on + reboot, then drivers/ndis-pacer/scripts/install.ps1 -Adapter '$alias'); dasio does not run without it; nothing changed"
+        $danteAddrs = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -ceq $alias })
+        if ($danteAddrs.Count -ne 1) {
+            throw "dasio's NDIS filter (dasio_pacer) is not bound to '$alias', which has $($danteAddrs.Count) IPv4 addresses, the device needs exactly one; nothing changed"
+        }
+        # 2>&1 on a native command throws under "Stop" in Windows PowerShell.
+        $ErrorActionPreference = "Continue"
+        $txNic = @(& (Join-Path $here "dasio.exe") tx-nic --ip $danteAddrs[0].IPAddress 2>&1 | ForEach-Object { "$_" })
+        $txNicExit = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $found = $txNic | Select-String -Pattern '^NIC (\d+) VLAN (\d+)$' | Select-Object -First 1
+        if ($txNicExit -ne 0 -or -not $found) {
+            throw "dasio's NDIS filter (dasio_pacer) does not carry '$alias' ($($txNic -join ' ')): install it first (bcdedit /set testsigning on + reboot, then drivers/ndis-pacer/scripts/install.ps1 -Adapter <'$alias', or the physical NIC under a VLAN adapter>); dasio does not run without it; nothing changed"
+        }
+        $nicAlias = (Get-NetAdapter -InterfaceIndex ([int]$found.Matches[0].Groups[1].Value)).Name
+        $vlan = $found.Matches[0].Groups[2].Value
     }
-    Write-Output "dasio_pacer is bound to '$alias': audio TX goes through dasio's NDIS filter"
+    $tagged = if ($vlan -ne "0") { ", tagged VLAN $vlan for '$alias'" } else { "" }
+    Write-Output "dasio_pacer is bound to '$nicAlias'${tagged}: audio TX goes through dasio's NDIS filter"
 }
 
 # The ports and process id each device takes on the shared address (the
@@ -392,13 +412,13 @@ if (-not $TestClock) {
     # without it they are not checked at all, and it must be the adapter the
     # device runs on.
     $profilePath = Join-Path $root "pc-profile.toml"
-    $adapterGuid = (Get-NetAdapter | Where-Object { $_.Name -ceq $alias } | Select-Object -First 1).InterfaceGuid
+    $adapterGuid = (Get-NetAdapter | Where-Object { $_.Name -ceq $nicAlias } | Select-Object -First 1).InterfaceGuid
     $profileGuid = if (Test-Path $profilePath) { Get-TomlString $profilePath "nic_guid" } else { $null }
     if (-not $profileGuid) {
-        throw "the baseline step: $profilePath has no nic_guid, so the Dante NIC's must-have settings go unchecked: write nic_guid = `"$adapterGuid`" ('$alias') there; nothing changed"
+        throw "the baseline step: $profilePath has no nic_guid, so the Dante NIC's must-have settings go unchecked: write nic_guid = `"$adapterGuid`" ('$nicAlias') there; nothing changed"
     }
     if ($profileGuid -ne $adapterGuid) {
-        throw "the baseline step: $profilePath names the Dante NIC '$profileGuid', but the device runs on '$alias' ($adapterGuid): set nic_guid = `"$adapterGuid`" there; nothing changed"
+        throw "the baseline step: $profilePath names the Dante NIC '$profileGuid', but the device's audio goes out on '$nicAlias' ($adapterGuid): set nic_guid = `"$adapterGuid`" there; nothing changed"
     }
     # The instance's own CPUs (dasio#199, owner 19.11.2026: several dasio on
     # one PC must not fight): the profile's layout must hold instance
@@ -454,13 +474,13 @@ if (-not $TestClock) {
         }
         $inf = ($verdict | Where-Object { $_ -like "INF *" } | Select-Object -First 1).Substring(4)
         $wantVersion = ($verdict | Where-Object { $_ -like "VERSION *" } | Select-Object -First 1).Substring(8)
-        Write-Output "installing $inf ($wantVersion) for '$alias': the adapter restarts, with every other device the INF matches"
+        Write-Output "installing $inf ($wantVersion) for '$nicAlias': the adapter restarts, with every other device the INF matches"
         & pnputil.exe /add-driver (Join-Path $pkgDir $inf) /install
         $pnputil = $LASTEXITCODE
         # 0 installed, 3010 installed (a reboot finishes it), 259 nothing
         # newer to install (the read-back says what runs).
         if (@(0, 3010, 259) -notcontains $pnputil) {
-            throw "the NIC driver step: pnputil /add-driver $inf /install failed (exit $pnputil); '$alias' may have restarted; the instance was not touched"
+            throw "the NIC driver step: pnputil /add-driver $inf /install failed (exit $pnputil); '$nicAlias' may have restarted; the instance was not touched"
         }
         # The adapter comes back with the new driver; Windows keeps a newer
         # one it ranks higher (remove that one first, on site).
@@ -473,9 +493,9 @@ if (-not $TestClock) {
             throw "the NIC driver step: no adapter has the Dante NIC's GUID $adapterGuid after pnputil /add-driver $inf /install (exit $pnputil): read the new one with Get-NetAdapter and set nic_guid in the PC profile; the instance was not touched"
         }
         if ($nowVersion -ne $wantVersion) {
-            throw "the NIC driver step: '$alias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (a newer driver Windows ranks higher stays: pnputil /delete-driver <its oem inf> /uninstall, on site, then run the install again); the instance was not touched"
+            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (a newer driver Windows ranks higher stays: pnputil /delete-driver <its oem inf> /uninstall, on site, then run the install again); the instance was not touched"
         }
-        Write-Output "the NIC driver step: '$alias' runs $inf $wantVersion"
+        Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion"
     }
     & (Join-Path $here "dasio.exe") pc-profile apply
     $applied = $LASTEXITCODE
