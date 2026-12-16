@@ -190,7 +190,13 @@ fn in_process_problems(whole: bool) -> crate::pc_profile::ChildCheck {
     };
     let path = std::path::Path::new(crate::pc_profile::DEFAULT_PATH);
     let p = match cpu_count().and_then(|cpus| load(path, cpus)) {
-        Ok(p) if whole => p,
+        // Its networks hold no must-have item, and dstack's script would
+        // hold the start for seconds (dasio#298): the first 10-min check
+        // reads them.
+        Ok(mut p) if whole => {
+            p.networks = crate::pc_profile::networks::Scan::Off;
+            p
+        }
         Ok(p) => in_process(&p),
         Err(e) => return ChildCheck::NoProfile(e),
     };
@@ -228,11 +234,6 @@ fn child_check(own: usize) -> Result<crate::pc_profile::ChildCheck, String> {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetProcessAffinityMask, SetProcessAffinityMask,
     };
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        /// Resumes every thread of a process (ntdll; no Win32 wrapper).
-        fn NtResumeProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
-    }
     // The plain `dasio.exe` beside this instance's copy: Process Lasso's rule
     // for the instance's exe name would put the child back on the media
     // CPUs; `dasio.exe` falls under its catch-all.
@@ -260,14 +261,10 @@ fn child_check(own: usize) -> Result<crate::pc_profile::ChildCheck, String> {
                 warn!(err = %std::io::Error::last_os_error(), "the PC profile check stays on the media CPUs");
             }
         }
-        // SAFETY: the child's process handle, suspended at its creation.
-        let r = unsafe { NtResumeProcess(child.as_raw_handle()) };
-        if r < 0 {
+        if let Err(e) = crate::pc_profile::windows::resume(&child) {
             let mut child = child;
             let _ = child.kill();
-            return Err(format!(
-                "the PC profile check did not resume (status {r:#x})"
-            ));
+            return Err(format!("the PC profile check {e}"));
         }
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;

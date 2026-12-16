@@ -452,8 +452,7 @@ fn find_route(handle: HANDLE, ip: Ipv4Addr) -> Result<TxRoute, NoRoute> {
     use crate::pc_profile::windows::nic_value;
     let unread = |what: &str, e: &dyn std::fmt::Display| NoRoute::Unread(format!("{what}: {e}"));
     let (dante, guid) = adapter_of(ip)?;
-    let vlan = nic_value(&guid, "VlanID").map_err(|e| unread("the adapter's VLAN ID", &e))?;
-    let vlan = vlan_of(vlan.as_ref()).map_err(NoRoute::Refused)?;
+    let vlan = vlan_id(&guid)?;
     let reply = read_status(handle).map_err(|e| unread("the filter's status", &e))?;
     let tagging = read_tagging(handle).map_err(|e| unread("the filter's tag status", &e))?;
     let stack = interface_stack().map_err(|e| unread("the interface stack", &e))?;
@@ -466,6 +465,23 @@ fn find_route(handle: HANDLE, ip: Ipv4Addr) -> Result<TxRoute, NoRoute> {
         inserts_tags(setting.as_ref()).map_err(NoRoute::Refused)?;
     }
     Ok(found)
+}
+
+/// The VLAN ID of the adapter `guid` (0: none).
+fn vlan_id(guid: &str) -> Result<u16, NoRoute> {
+    let value = crate::pc_profile::windows::nic_value(guid, "VlanID")
+        .map_err(|e| NoRoute::Unread(format!("the adapter's VLAN ID: {e}")))?;
+    vlan_of(value.as_ref()).map_err(NoRoute::Refused)
+}
+
+/// The adapter holding `ip`: its IfIndex and its VLAN ID, as the route
+/// reads them (the PC profile's networks, dasio#298).
+pub(crate) fn dante_adapter(ip: Ipv4Addr) -> Result<(u32, Result<u16, String>), String> {
+    let (if_index, guid) = adapter_of(ip).map_err(|e| e.named(ip).to_string())?;
+    Ok((
+        if_index,
+        vlan_id(&guid).map_err(|e| e.named(ip).to_string()),
+    ))
 }
 
 /// The GUID (`{...}`) of the adapter `if_index`.

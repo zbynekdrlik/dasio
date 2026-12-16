@@ -323,6 +323,30 @@ paths:
   is in the baseline since 8fe371a; item 8 (live flows, late 0) is
   runtime, not the profile. FOH and mbc set it (owner 7.12.2026); add the
   key to a site profile only after that PC runs 0.1.201+.
+- **The PC's networks** (dasio#298, 0.1.211+, `pc_profile::networks`): every
+  check reads the Dante adapter of each enabled `dasio-N` service (its
+  `ImagePath` and device.toml) and whether Dante is a network of its own:
+  two networks = that adapter has a VLAN ID, or another Ethernet/Wi-Fi
+  adapter holds an IPv4 default route (a VPN tunnel does not count); never
+  a profile key. Warnings only, `apply` sets nothing.
+  - dstack's own `dante-leg.ps1` beside dasio.exe decides the firewall:
+    `-Mode check` on two networks, `-Mode mdns-cap-check` on one; each
+    `ERROR` line is one finding. CI copies it into the bundle from cargo's
+    checkout of the pinned dstack: never commit a copy, never type a rule
+    here. The group's and the task's names are the two strings dasio
+    repeats; `tests/dstack_scripts.rs` holds them to the pinned scripts.
+    After a tag move that changes the rules, every two-network PC warns
+    until dstack's script is run there again.
+  - One PowerShell, below normal on the system CPUs, ended after 60 s. Not
+    at the device's start (`Scan::Off`: no finding is must-have).
+  - Two networks also: the start's own route rule (`kernel_tx::route_of`:
+    VLAN ID, NIC, `*PriorityVLANTag`) and the task `dstack LAN self-heal`
+    in state Running.
+  - A bridge checks in its media process and starts none (dasio#106): it
+    reads the VLAN route, the profiles, the group's and the task's presence
+    only (not the rules, the mDNS cap or the task's state). Its full answer is `dasio pc-profile check` by hand.
+  - install.ps1 refuses a two-network PC without the group
+    (`dasio pc-profile networks --ip <address>`, exit 2), nothing changed.
 - `computed`, `must`, `instances` and placeholder affinities need dasio
   0.1.107+ on the PC: an older one refuses the whole profile.
 - Tests: a site profile (`parse`/`load`) with a `{nic_class}`/`{nic_device}`

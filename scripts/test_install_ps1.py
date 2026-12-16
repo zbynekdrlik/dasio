@@ -132,6 +132,23 @@ class FilterUnderAVlanAdapter(unittest.TestCase):
         self.assertNotRegex(after, r"\$alias\b")
 
 
+class DanteOnANetworkOfItsOwn(unittest.TestCase):
+    """dasio#298: no install on a two-network PC without dstack's firewall group."""
+
+    def test_dasio_s_verdict_refuses_before_anything_changes(self):
+        ask = CODE.index('pc-profile networks --ip $danteIp')
+        refuse = CODE.index('if (@(0, 1) -notcontains $networksExit) {')
+        self.assertLess(ask, refuse)
+        self.assertIn("nothing changed", CODE[refuse : refuse + 200])
+        self.assertIn("throw", CODE[refuse : refuse + 60])
+        self.assertLess(CODE.index("if (-not $TestClock) {"), ask)
+        for change in ("Protect-DataFolder $root\n", "pc-profile apply", "pnputil.exe", "Stop-Service"):
+            self.assertLess(refuse, CODE.index(change), change)
+
+    def test_the_script_comes_from_the_bundle_beside_dasio_exe(self):
+        self.assertIn('Copy-FileRetry (Join-Path $here "dante-leg.ps1") $bin', CODE)
+
+
 class DriverFixDelivery(unittest.TestCase):
     """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
 

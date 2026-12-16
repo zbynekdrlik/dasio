@@ -217,6 +217,7 @@ pub fn baseline_only(base: &Profile) -> Profile {
         others_affinity: None,
         single_nic: false,
         layout: None,
+        networks: super::networks::Scan::Off,
     };
     merge(base, &empty)
 }

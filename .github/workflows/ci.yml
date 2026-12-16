@@ -346,6 +346,12 @@ jobs:
           $have = (Get-FileHash "dtray-dl/dtray-cli-$tag-windows-x86_64.exe" -Algorithm SHA256).Hash.ToLower()
           if ($want -ne $have) { throw "dtray-cli ${tag}: sha256 $have, release says $want" }
           Copy-Item "dtray-dl/dtray-cli-$tag-windows-x86_64.exe" bundle/dtray-cli.exe
+          # dante-leg.ps1 (dstack's Dante-leg firewall, dasio#298) from the source cargo built dstack from: the pinned tag.
+          $meta = cargo metadata --locked --format-version 1 | ConvertFrom-Json -AsHashtable
+          if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
+          $dstack = @($meta.packages | Where-Object { $_.name -eq "dstack" })
+          if ($dstack.Count -ne 1 -or $dstack[0].source -notlike "*tag=$tag#*") { throw "dstack $tag is not the one dstack package: $($dstack.source)" }
+          Copy-Item (Join-Path (Split-Path $dstack[0].manifest_path) "../../tools/windows/dante-leg.ps1") bundle/
           Get-FileHash bundle/* -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content bundle/SHA256SUMS
       # The bundle as the PC runs it: installed as a service, killed and brought
       # back by the SCM, removed (Windows PowerShell 5.1, as on the PC).

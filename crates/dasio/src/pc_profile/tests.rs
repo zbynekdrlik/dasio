@@ -15,6 +15,7 @@ mod keep_extras;
 mod keep_others;
 mod layout;
 mod must;
+mod networks;
 mod nic_driver_kind;
 mod nic_restart;
 mod nic_standard;
@@ -81,6 +82,9 @@ struct Pc {
     /// `links_err`.
     links: Vec<Link>,
     links_err: Option<String>,
+    /// What `networks()` gives, and the `whole` of each call.
+    networks: Vec<Result<super::networks::Networks, String>>,
+    networks_reads: std::cell::RefCell<Vec<bool>>,
     /// How often `links()` was called.
     links_reads: std::cell::Cell<u32>,
 }
@@ -189,6 +193,10 @@ impl Reader for Pc {
             Some(e) => Err(e.clone()),
             None => Ok(self.links.clone()),
         }
+    }
+    fn networks(&self, whole: bool) -> Vec<Result<super::networks::Networks, String>> {
+        self.networks_reads.borrow_mut().push(whole);
+        self.networks.clone()
     }
 }
 

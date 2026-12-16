@@ -35,6 +35,34 @@ fn text(w: &[u16]) -> String {
 /// `Get-NetAdapter -Physical -IncludeHidden` lists) and up (`OperStatus`
 /// up).
 pub fn read() -> Result<Vec<Link>, String> {
+    rows(|row| Link {
+        guid: guid_text(&row.InterfaceGuid),
+        name: text(&row.Alias),
+        description: text(&row.Description),
+        physical: row.InterfaceAndOperStatusFlags._bitfield & CONNECTOR_PRESENT != 0,
+        up: row.OperStatus == IfOperStatusUp,
+    })
+}
+
+/// An interface by its index (dasio#298).
+pub struct Iface {
+    pub if_index: u32,
+    pub name: String,
+    /// IANA's interface type (6 Ethernet, 71 Wi-Fi).
+    pub kind: u32,
+}
+
+/// The same interfaces by index.
+pub fn by_index() -> Result<Vec<Iface>, String> {
+    rows(|row| Iface {
+        if_index: row.InterfaceIndex,
+        name: text(&row.Alias),
+        kind: row.Type,
+    })
+}
+
+/// `read` of every interface row but a filter driver's.
+fn rows<T>(read: impl Fn(&MIB_IF_ROW2) -> T) -> Result<Vec<T>, String> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: a writable pointer; the call allocates the table, freed below.
     let r = unsafe { GetIfTable2(&mut table) };
@@ -57,13 +85,7 @@ pub fn read() -> Result<Vec<Link>, String> {
     let links = rows
         .iter()
         .filter(|row| row.InterfaceAndOperStatusFlags._bitfield & FILTER_INTERFACE == 0)
-        .map(|row| Link {
-            guid: guid_text(&row.InterfaceGuid),
-            name: text(&row.Alias),
-            description: text(&row.Description),
-            physical: row.InterfaceAndOperStatusFlags._bitfield & CONNECTOR_PRESENT != 0,
-            up: row.OperStatus == IfOperStatusUp,
-        })
+        .map(read)
         .collect();
     // SAFETY: the table GetIfTable2 allocated, freed once, rows no longer used.
     unsafe { FreeMibTable(table.cast()) };

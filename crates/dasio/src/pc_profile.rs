@@ -48,6 +48,9 @@
 //! physical adapter up beside the Dante NIC, and the Dante NIC not up
 //! ([`single_nic`], dasio#26); checked only, never applied.
 //!
+//! On every PC the check also reads the Dante leg's firewall, its VLAN and
+//! the LAN self-heal ([`networks`], dasio#298); warnings, never applied.
+//!
 //! Besides, the service holds the services Windows turns back on by itself
 //! (UsoSvc, dasio#158; DoSvc, dasio#26) off before each check ([`hold`]).
 //!
@@ -68,6 +71,7 @@ pub mod device_keys;
 pub mod hold;
 pub mod keep;
 pub mod layout;
+pub mod networks;
 pub mod nic_driver;
 pub mod nic_restart;
 pub mod nic_standard;
@@ -194,6 +198,10 @@ pub struct Profile {
     /// ([`layout::shares`], dasio#199).
     #[serde(skip)]
     pub layout: Option<Layout>,
+    /// How much of the PC's networks the check reads ([`networks`],
+    /// dasio#298), put in by [`resolve`] (never read from a file).
+    #[serde(skip)]
+    pub networks: networks::Scan,
 }
 
 impl Profile {
@@ -407,6 +415,10 @@ pub trait Reader {
     /// for `single_nic` ([`single_nic`], dasio#26); read only for a profile
     /// setting it.
     fn links(&self) -> Result<Vec<Link>, String>;
+    /// The networks of each Dante adapter dasio's installed instances run
+    /// on ([`networks`], dasio#298), or why one is not known; `whole` = with
+    /// dstack's script, which starts a process.
+    fn networks(&self, whole: bool) -> Vec<Result<networks::Networks, String>>;
 }
 
 /// A key on the Dante NIC's own registry keys (its class or device key).
@@ -916,6 +928,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(nic_restart::check(p, r));
     out.extend(reserved::check(p, r));
     out.extend(single_nic::check(p, r));
+    out.extend(networks::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, r));
     out.extend(device::check(&p.device, r.devices()));
     out
@@ -1170,12 +1183,17 @@ pub enum ChildCheck {
 /// `dasio pc-profile check` and the boot-time `pc-profile apply`. A
 /// `gpu_priority` is left to them too: its read loads gdi32, never into a
 /// media process (dasio#185). So is `others_affinity`: its read opens every
-/// process of the PC, not work for a media process.
+/// process of the PC, not work for a media process. dstack's network script
+/// is left to `dasio pc-profile check` the same way ([`networks`]).
 pub fn in_process(p: &Profile) -> Profile {
     Profile {
         bcd: Vec::new(),
         task: Vec::new(),
         others_affinity: None,
+        networks: match p.networks {
+            networks::Scan::Off => networks::Scan::Off,
+            _ => networks::Scan::InProcess,
+        },
         process: p
             .process
             .iter()

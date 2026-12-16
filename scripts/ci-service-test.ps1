@@ -49,6 +49,8 @@ $iface = $route.InterfaceAlias
 $ifaceAddrs = @(Get-NetIPAddress -InterfaceAlias $iface -AddressFamily IPv4)
 if ($ifaceAddrs.Count -ne 1 -or $ifaceAddrs[0].IPAddress -ne $ip) { throw "the runner's interface '$iface' does not hold exactly ${ip}: $($ifaceAddrs.IPAddress -join ', ')" }
 Write-Output "runner address $ip on '$iface'"
+# The bundle ships dstack's Dante-leg script (dasio#298).
+if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }
 
 # The test device at 10 ms (a shared runner's scheduling), its config and
 # state file in an admin-only folder.
@@ -508,6 +510,8 @@ try {
 } finally {
     $held.Close()
 }
+$legInstalled = Join-Path $env:ProgramFiles "dasio\dante-leg.ps1"
+if ((Get-FileHash $legInstalled).Hash -ne (Get-FileHash (Join-Path $Bundle "dante-leg.ps1")).Hash) { throw "the install did not put dante-leg.ps1 beside dasio.exe (dasio#298)" }
 Write-Output "a held driver: refused, kept with -KeepHeldDriver, refused across a protocol change"
 
 # An install that fails after it stopped the instance (dasio#28 A37/E20):

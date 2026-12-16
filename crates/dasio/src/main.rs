@@ -21,6 +21,7 @@ fn usage() -> ExitCode {
          dasio jitter --cpus <n,n,..> --seconds <s>\n       \
          dasio pc-profile check|apply|layout|keep [--profile <file>] [--plan]\n       \
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
+         dasio pc-profile networks --ip <address>\n       \
          dasio pc-profile nic-driver [--profile <file>] --hardware-id <id>... --file <name>=<sha256>... --signature <status> --signer <subject>\n       \
          dasio unregister --instance <n> [--name <shown to DAWs>]"
     );
@@ -128,6 +129,10 @@ fn main() -> ExitCode {
             },
             Some("keep") => pc_keep(&path),
             Some("nic-driver") => pc_nic_driver(&path, &args[2..]),
+            Some("networks") => match flag(&args, "--ip").and_then(|s| s.parse().ok()) {
+                Some(ip) => pc_networks(ip),
+                None => usage(),
+            },
             _ => usage(),
         };
     }
@@ -577,6 +582,27 @@ fn pc_instance_cpus(path: &str, n: usize, exe: &str) -> ExitCode {
 
 #[cfg(not(windows))]
 fn pc_instance_cpus(_path: &str, _n: usize, _exe: &str) -> ExitCode {
+    eprintln!("dasio: Windows only");
+    ExitCode::FAILURE
+}
+
+/// `dasio pc-profile networks --ip <address>` (dasio#298, run by
+/// install.ps1 before it changes anything): whether a device on this
+/// address is on a network of its own, and whether the firewall group is
+/// there then ([`dasio::pc_profile::networks::install_verdict`]). Starts no
+/// process; exit 0, 1 with `PROBLEM` lines, 2 with a `REFUSED` line.
+#[cfg(windows)]
+fn pc_networks(ip: std::net::Ipv4Addr) -> ExitCode {
+    let found = dasio::pc_profile::windows::networks::read_for(ip, false);
+    let (lines, code) = dasio::pc_profile::networks::install_verdict(&found);
+    for l in &lines {
+        println!("{l}");
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(not(windows))]
+fn pc_networks(_ip: std::net::Ipv4Addr) -> ExitCode {
     eprintln!("dasio: Windows only");
     ExitCode::FAILURE
 }
