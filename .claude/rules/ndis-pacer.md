@@ -104,6 +104,11 @@ paths:
   handle attached after the cleanup.
 - An older filter answers codes 23-26 with success and no output (device.c's
   default case): a reader checks the output's size.
+- `rxprobe.ps1 -IfIndex <n> -Port <ports> [-Address <own IP>] -Seconds 60`
+  opens one ring in copy mode, reads it and prints the filter's counts and
+  the reader's: Delivered = Frames, Full 0, BadSequence 0, BadSlot 0. The
+  ports are the device's RX ports (dcontroller's `carriage` shows
+  `-> <IP>:<port>`). It refuses to count while another ring is open.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
