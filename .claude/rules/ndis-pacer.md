@@ -142,7 +142,19 @@ paths:
 - RxRingEnable is read at the driver's load; `sc stop dasiopacer` + `sc
   start dasiopacer` with the dasio service stopped reloads it in under 1 s,
   with no reinstall (mbc 16.12.2026). The REG_SZ proof is done there:
-  ParamBad 8, rxd on, TxMaxOut 200.
+  ParamBad 8, rxd on, TxMaxOut 200. Any other process holding a ring
+  (dlisten, dsend: every dstack app opens one) must be ended first: with a
+  handle open `sc stop` stays in STOP_PENDING, gives the rings no detach
+  signal, `sc start` fails with 1056 and dasio does not start (os error
+  433; mbc was without its device for 50 s, 16.12.2026). After the stop
+  check `sc query` reads STOPPED before the start.
+- Traffic between two devices on one PC never passes the filter, so a ring
+  gets nothing of it: dstack before v0.6.304 left such a receiver silent
+  (dlisten on mbc). After switching RxRingEnable, check every Dante
+  receiver on the PC in dcontroller, not only dasio's, also after each
+  app's next start.
+- dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
+  9 min, lost 0.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
