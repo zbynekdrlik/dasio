@@ -368,14 +368,25 @@ fn a_ring_read_is_whole_only_when_nothing_moved_or_was_left_out() {
 }
 
 #[test]
-fn lost_time_is_whole_host_blocks_rounded_down() {
-    // 10 999 µs at 96 kHz, block 32: 1055.9 samples, 32 whole blocks.
-    assert_eq!(blocks_of(10_999, 96_000, 32), 32);
+fn lost_time_reads_back_as_the_blocks_that_were_lost() {
+    // The tracker's time is cut to whole µs, so a floor here lost one block
+    // each time (CI 49926347122: 14 late blocks of the 5 ms stall read 13
+    // and failed the run; one block of the device's own read 0).
+    for n in [1, 2, 3, 13, 14, 15, 33, 3_000, 15_000] {
+        let mut t = started();
+        let l = t.take(counts(n, 0, 1, 1), ring(1, &[LATE]));
+        assert_eq!(blocks_of(l.late_us, 96_000, 32), n, "{n} late blocks");
+        let mut t = started();
+        let l = t.take(counts(n, 0, 1, 0), ring(0, &[]));
+        assert_eq!(blocks_of(l.device_us, 96_000, 32), n, "{n} device blocks");
+    }
     assert_eq!(blocks_of(1_000_000, 96_000, 32), 3_000);
     // At 44.1 kHz on a 15-frame block: 44 100 / 15.
     assert_eq!(blocks_of(1_000_000, 44_100, 15), 2_940);
-    assert_eq!(blocks_of(332, 96_000, 32), 0);
-    assert_eq!(blocks_of(334, 96_000, 32), 1);
+    // To the nearest block: half a block is 166.7 µs.
+    assert_eq!(blocks_of(0, 96_000, 32), 0);
+    assert_eq!(blocks_of(166, 96_000, 32), 0);
+    assert_eq!(blocks_of(167, 96_000, 32), 1);
     assert_eq!(blocks_of(5_000, 96_000, 0), 0);
 }
 
