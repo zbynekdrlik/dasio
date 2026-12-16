@@ -111,12 +111,13 @@ paths:
   ports are the device's RX ports (dcontroller's `carriage` shows
   `-> <IP>:<port>`). It refuses to start while another ring is open.
   Call it with `&` (through `-File` the port list arrives as one string).
-- A NIC may hand the filter several packets of a flow as ONE frame (UDP
-  receive coalescing): on mbc (RTL8156B) 16.12.2026 about 0.3-1 % of the
+- The filter may see several packets of a flow as ONE frame (as UDP
+  receive coalescing makes them): on mbc (RTL8156B) 16.12.2026 about 0.3-1 % of the
   frames, always whole multiples of the 201-byte packet, up to 9 in a slot;
   a run of 10 or more does not fit a slot (TooBig, about 1/s) and goes up.
-  `netsh int udp set global uro=disabled` changes nothing: the NIC's driver
-  does it, with no switch of its own. So a reader that takes a slot as one
+  `netsh int udp set global uro=disabled` made no difference in the next
+  60 s (no adapter restart tried), and the NIC has no UDP RSC property; who
+  joins them is not proven (the NIC's driver is the guess). So a reader that takes a slot as one
   packet loses audio, and steal mode needs the filter to split the runs.
 - RxRingEnable is read at the driver's load; `sc stop dasiopacer` + `sc
   start dasiopacer` with the dasio service stopped reloads it in under 1 s,
