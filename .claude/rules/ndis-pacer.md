@@ -21,8 +21,9 @@ paths:
 ## Reinstalling it on a PC where dasio runs
 
 - Each dasio instance holds `\\.\dasiopacer` open. A
-  filter whose device is open cannot unload. Stop the dasio services
-  first, then `netcfg -u dasio_pacer`, then `install.ps1 -Adapter <NIC>
+  filter whose device is open cannot unload. With RxRingEnable 1 every
+  dstack app on the PC (dlisten, dsend) may hold it too. Stop the dasio
+  services and end those apps first, then `netcfg -u dasio_pacer`, then `install.ps1 -Adapter <NIC>
   -RxdCpu <n>`, then start the services again.
 - `install.ps1 -RxdCpu` writes the service's Parameters (RxdEnable,
   RxdCpu). Give the CPU layout's rxd CPU (`dasio pc-profile layout`: the
@@ -64,7 +65,8 @@ paths:
 
 - Off while the service's `Parameters\RxRingEnable` is 0 or missing; any
   other REG_DWORD turns it on (write 1). It is read with RxdEnable when the
-  driver loads: a reinstall or reboot applies it, a NIC pause does not. Off: `IOCTL_DASIO_RX_OPEN` answers
+  driver loads: a reinstall, a reboot or a reload of the
+  driver (`sc stop`/`sc start dasiopacer`, below) applies it, a NIC pause does not. Off: `IOCTL_DASIO_RX_OPEN` answers
   STATUS_NOT_SUPPORTED and the receive path reads one count.
 - Every Parameters value (RxdEnable, RxdCpu, TxMaxOut, RxRingEnable) is
   read in a query of its own (`pacer_params_read`): a value of another

@@ -28,7 +28,10 @@ pub struct Stall {
     /// The blocks the driver counted the host missing for the stall.
     pub missed: u64,
     /// The pump's lost blocks around the stall to its device's own late
-    /// wakes (the runner's, dasio#114).
+    /// wakes (the runner's, dasio#114), to the nearest host block: the
+    /// device's own count where the two periods are equal (96 and 48 kHz;
+    /// the e2e stalls at 96 only). At 44.1 kHz they differ, and a stall
+    /// there needs this verdict in µs first.
     pub lost_late_blocks: u64,
     /// The pump's lost blocks around the stall to anything else (the
     /// device's).

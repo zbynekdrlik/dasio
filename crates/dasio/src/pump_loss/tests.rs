@@ -383,6 +383,9 @@ fn lost_time_reads_back_as_the_blocks_that_were_lost() {
     assert_eq!(blocks_of(1_000_000, 96_000, 32), 3_000);
     // At 44.1 kHz on a 15-frame block: 44 100 / 15.
     assert_eq!(blocks_of(1_000_000, 44_100, 15), 2_940);
+    // One device block (333 µs) at the hosts' other blocks.
+    assert_eq!(blocks_of(333, 44_100, 15), 1);
+    assert_eq!(blocks_of(333, 48_000, 16), 1);
     // To the nearest block: half a block is 166.7 µs.
     assert_eq!(blocks_of(0, 96_000, 32), 0);
     assert_eq!(blocks_of(166, 96_000, 32), 0);

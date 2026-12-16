@@ -65,7 +65,7 @@ pub struct Report {
     pub vm_gap_blocks: u64,
     pub vm_stall_blocks: u64,
     /// The device pump's lost time in this run, by its own cause
-    /// (dasio#114), in the host's whole blocks: lost to late wakes the
+    /// (dasio#114), in host blocks, to the nearest: lost to late wakes the
     /// device measured past its margin (the environment: the runner took
     /// the pump's CPU) and to anything else (the device). Only the first
     /// may excuse missing switches.
@@ -82,7 +82,7 @@ pub struct Report {
     /// switch after it).
     pub stall_missed: u64,
     /// The pump's lost time by cause from the stall's start to
-    /// [`STALL_LOOKS`] device ticks after it, in the host's whole blocks.
+    /// [`STALL_LOOKS`] device ticks after it, in host blocks, to the nearest.
     pub stall_lost_late_blocks: u64,
     pub stall_lost_device_blocks: u64,
 }
