@@ -11,20 +11,52 @@ paths:
 - `closed-lid.ps1 -Install`, run elevated as the logged-in user: a logon task
   plugs RustDesk's virtual display (usbmmidd) in while no display is
   attached and takes it out once a real one is. Log:
-  `%LOCALAPPDATA%\dasio\closed-lid.log`. Needs RustDesk's driver.
+  `C:\Program Files\dasio\closed-lid\closed-lid.log`. Needs RustDesk's driver.
 - A virtual display plugged in by hand is gone after a reboot; that is why
   this came back every few weeks.
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). Decide on adapters: the virtual one lists no
   display under it, so a per-display check would plug it again and again. Out of the virtual
-  display only after a real one stayed 30 s; a plug-in not yet attached
-  is never repeated until Windows shows a display again (each call adds
-  one; a display turned off in Windows' settings would else pile them up).
+  display only after a real one stayed 30 s. Each plug-in call adds one
+  display, and Windows cannot tell a virtual display that is there but
+  turned off from one that never came: usbmmidd's four sources are listed
+  (state 0x0) either way and no monitor device appears under
+  ROOT\DISPLAY\0000 (mbc and songs-snv, 17.12.2026). So every plug-in is
+  out-then-in (never a second display, also after a restarted watch), a
+  plug-in that shows nothing is tried again after 10 min (3 at most, until
+  a display shows), and one Windows refuses after 1 min, then every 10 min.
+  The log says whether the take-out went through (`call ok`) or was
+  refused; whether usbmmidd refuses it with nothing plugged in is not
+  measured yet.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
-  on with its old code. `-Install`/`-Remove` end it by its command line.
+  on with its old code. `-Install`/`-Remove` end it by its command line;
+  `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
+  the process is read again before "stopped" is said. The task's instance
+  is stopped only once no watch is left: a watch that survives keeps it,
+  so IgnoreNew blocks a second watch.
+- `-Install` after disabling the old task runs stop, copy and register in
+  one block: any failure puts the old task back on and starts it, and the
+  message names the stage, what the old task runs and what the target file
+  holds (read from the disk). The copy goes to `closed-lid.ps1.new`, then
+  `[IO.File]::Replace` with a `.old` backup puts it in place (the action
+  runs that fixed path). Not `Move-Item -Force`: on PowerShell 5.1 it
+  deletes the target first when the rename fails, leaving no script. Proven on songs-snv 17.12.2026
+  with `.new` held open: "could not copy the script", the old task on
+  again, one watch running.
+- `-Install` counts as done only when one watch runs the installed copy and
+  its `watch started (pid N)` line is in the log (or `.log.1`) since the
+  install: a watch that dies in its start-up (an Add-Type compile refused)
+  writes none. Log times are UTC, written and parsed in the invariant
+  culture (a custom format's `:` is the culture's time separator; fi-FI
+  writes `.`), all through `Format-LogTime`.
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
-  `$x += ...` instead. `-Install` gives the tools folder to administrators
-  (icacls by SID: the groups have Slovak names on a Slovak Windows).
+  `$x += ...` instead. Program Files comes from HKLM (`ProgramFilesDir`),
+  never `$env:ProgramFiles`: the task runs in its user's environment, which
+  `HKCU\Environment` overrides. `-Install` copies the script to
+  `C:\Program Files\dasio\closed-lid\` (admin-only by default: the elevated task
+  must not run a file a user could change; no rights to set). Its log and
+  Add-Type's TEMP live there too (the elevated watch never compiles into
+  or writes through the user's folders).
 - songs-snv has it (17.12.2026). mbc uses `vmon.ps1` by hand so far.
