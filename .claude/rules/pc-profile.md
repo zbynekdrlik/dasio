@@ -144,6 +144,13 @@ paths:
   rxd's CPU on purpose (both are the NIC's receive work). After FOH's
   rollout (3 RSS CPUs, `*NumRssQueues` 4) read `Get-NetAdapterRss` back.
   A site profile naming these needs 0.1.120+.
+- **A DWORD on the NIC's class key holds a wanted decimal string** (0.1.222,
+  dasio#286, `pc_profile::holds`, shared by `check`, `plan` and
+  `nic_restart`). After FOH's NIC restart (17.12.2026, rt640x64) `ASPM` read
+  as REG_DWORD 0 where the row wants "0": a false problem, and an `apply`
+  would write the string and ask for the next NIC restart. Very likely the
+  driver's start writes its own type (seen from the order of reads, not
+  traced). On every other key, `{nic_device}` too, the type counts.
 - **The Dante NIC's driver is a `[[nic_driver]]` entry** (dasio#128,
   17.11.2026), by the NIC's hardware (`hardware_ids` prefixes of its PnP
   hardware IDs, matched up to `&`/`\`), never by the driver bound now:

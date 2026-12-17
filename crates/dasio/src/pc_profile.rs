@@ -696,10 +696,11 @@ pub fn want_reg(r: &RegEntry) -> Option<Value> {
 
 /// Whether `found` under `key` is the value the profile wants. On the Dante
 /// NIC's class key a REG_DWORD of the wanted decimal string's number is it
-/// too: NDIS reads either type as the same number for the driver, and after
-/// a NIC start the key held the driver's own DWORD (`ASPM`, FOH 17.12.2026,
-/// dasio#286). Writing the string again would only ask for one more NIC
-/// restart. On any other key the type counts.
+/// too: an NDIS keyword may be stored as an integer or as a string, and
+/// after a restart of FOH's NIC (17.12.2026, dasio#286) the key held `ASPM`
+/// as a DWORD where the profile had read its string before. Writing the
+/// string again would only ask for one more NIC restart. On any other key
+/// the type counts.
 fn holds(key: &str, found: &Value, want: &Value) -> bool {
     if found == want {
         return true;
