@@ -120,15 +120,22 @@ function Invoke-Act([string]$Act, [scriptblock]$Set) {
     $why = & $Set ($Act -eq 'in')
     return @{ why = [string]$why; first = $first }
 }
+# The log's time format, written and read in the invariant culture (a
+# custom format's ':' is the culture's time separator otherwise).
+$logTime = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 # Whether the log lines hold a watch's start line for that pid written since
-# $Since: -Install waits for it, so a watch that died in its start-up (an
-# Add-Type compile refused) is never reported as installed.
+# $Since (UTC, as the log's times): -Install waits for it, so a watch that
+# died in its start-up (an Add-Type compile refused) is never reported as
+# installed. A line whose time does not parse is skipped.
 function Test-Started([string[]]$Lines, [int]$WatchPid, [datetime]$Since) {
-    $from = $Since.ToUniversalTime().AddSeconds(-1)
+    if ($Since.Kind -ne 'Utc') { throw "Test-Started wants a UTC time, got $($Since.Kind)" }
+    $from = $Since.AddSeconds(-1)
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $styles = [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
     foreach ($l in $Lines) {
         if ($l -notmatch '^(\S+) watch started \(pid (\d+)\)' -or [int]$Matches[2] -ne $WatchPid) { continue }
-        $at = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal')
-        if ($at -ge $from) { return $true }
+        $at = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Matches[1], $logTime, $inv, $styles, [ref]$at) -and $at -ge $from) { return $true }
     }
     return $false
 }
@@ -142,7 +149,9 @@ function Get-Watch {
         Where-Object { $_.ProcessId -ne $PID -and (Test-WatchLine $_.CommandLine) }
 }
 function Stop-Watch {
-    Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    # The task's instance is stopped only once no watch is left: a watch
+    # that cannot be ended (or a failed query) keeps its running instance,
+    # so IgnoreNew still blocks a second one when the task goes back on.
     foreach ($w in @(Get-Watch)) {
         try {
             Stop-Process -Id $w.ProcessId -Force -ErrorAction Stop
@@ -158,6 +167,7 @@ function Stop-Watch {
     }
     $left = @(Get-Watch)
     if ($left) { throw "a watch still runs (pid $(@($left.ProcessId) -join ', ')): end it as its user or an administrator, then run this again" }
+    Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 }
 
 if ($Remove) {
@@ -186,8 +196,6 @@ if ($Install) {
     # file run for -Install is called; dasio's installs leave the folder be.
     New-Item -ItemType Directory -Force $dir | Out-Null
     $target = Join-Path $dir 'closed-lid.ps1'
-    if ($PSCommandPath -ne $target) { Copy-Item $PSCommandPath $target -Force }
-    $script = $target
     # Off first, as for -Remove: the 5-minute trigger must not start the old
     # action between the stop and the new registration (-Force enables it).
     $had = [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)
@@ -197,24 +205,34 @@ if ($Install) {
     # whose lid closes still gets a watch after its next logon.
     try { Stop-Watch } catch {
         if ($had) { Enable-ScheduledTask -TaskName $task | Out-Null }
-        throw "$($_.Exception.Message) (nothing installed$(if ($had) { '; the task is on again with its old action' }))"
+        throw "$($_.Exception.Message) (nothing installed$(if ($had) { '; the task is on again with its old action and script' }))"
     }
-    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`""
+    # The copy only now: the task's action runs this fixed path, so a copy
+    # made before a failed stop would be run by the old task too.
+    if ($PSCommandPath -ne $target) { Copy-Item $PSCommandPath $target -Force }
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target`""
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $me
     # Every 5 minutes too: a watch that ended starts again (a running one stays).
     $again = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
     $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 5
-    Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null
-    $since = Get-Date
+    # A refused registration leaves the old task as it was, so it goes back
+    # on: the watch was ended above and nothing would start one again.
+    try { Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null } catch {
+        if ($had) { Enable-ScheduledTask -TaskName $task | Out-Null; Start-ScheduledTask -TaskName $task }
+        throw "the task could not be registered: $($_.Exception.Message) (the new script is in $target$(if ($had) { '; the old task is on and started again, running it' }))"
+    }
+    $since = [datetime]::UtcNow
     Start-ScheduledTask -TaskName $task
     # Exactly one watch, running the installed copy, through its start-up: its
-    # start line with its pid is in the log, and it still runs after that.
-    $until = $since.AddSeconds(30); $started = $null
+    # start line with its pid is in the log (or in the rotated one, if that
+    # line filled it), and it still runs after that.
+    $until = (Get-Date).AddSeconds(30); $started = $null
     do {
         Start-Sleep -Seconds 1
         $running = @(Get-Watch)
-        if ($running.Count -eq 1 -and (Test-Started @(Get-Content $log -Tail 50 -ErrorAction SilentlyContinue) $running[0].ProcessId $since)) { $started = $running[0] }
+        $lines = @(Get-Content "$log.1" -Tail 50 -ErrorAction SilentlyContinue) + @(Get-Content $log -Tail 50 -ErrorAction SilentlyContinue)
+        if ($running.Count -eq 1 -and (Test-Started $lines $running[0].ProcessId $since)) { $started = $running[0] }
     } while (-not $started -and (Get-Date) -lt $until)
     $running = @(Get-Watch)
     if (-not $started -or $running.Count -ne 1 -or $running[0].ProcessId -ne $started.ProcessId -or $running[0].CommandLine -notlike "*$target*") {
@@ -230,8 +248,9 @@ $tmp = Join-Path $dir 'tmp'
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $env:TEMP = $tmp; $env:TMP = $tmp
 function Write-Log([string]$m) {
-    if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) { Move-Item $log "$log.1" -Force }
-    "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) $m" | Add-Content $log
+    # A rotation refused (a reader holds the file) waits for the next line.
+    if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) { try { Move-Item $log "$log.1" -Force } catch { } }
+    "$([datetime]::UtcNow.ToString($logTime, [Globalization.CultureInfo]::InvariantCulture)) $m" | Add-Content $log
 }
 Add-Type -Namespace ClosedLid -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]

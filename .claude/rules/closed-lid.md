@@ -32,11 +32,17 @@ paths:
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
   on with its old code. `-Install`/`-Remove` end it by its command line;
   `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
-  the process is read again before "stopped" is said. A watch that cannot
-  be ended fails `-Install` and puts the task back on with its old action.
+  the process is read again before "stopped" is said. The task's instance
+  is stopped only once no watch is left: a watch that survives keeps it,
+  so IgnoreNew blocks a second watch. A watch that cannot be ended fails
+  `-Install` before the script is copied (the task's action runs the fixed
+  Program Files path) and puts the task back on; a refused registration
+  puts the old task back on and starts it.
 - `-Install` counts as done only when one watch runs the installed copy and
-  its `watch started (pid N)` line is in the log since the install: a watch
-  that dies in its start-up (an Add-Type compile refused) writes none.
+  its `watch started (pid N)` line is in the log (or `.log.1`) since the
+  install: a watch that dies in its start-up (an Add-Type compile refused)
+  writes none. Log times are UTC, written and parsed in the invariant
+  culture (a custom format's `:` is the culture's time separator).
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
   `$x += ...` instead. Program Files comes from HKLM (`ProgramFilesDir`),

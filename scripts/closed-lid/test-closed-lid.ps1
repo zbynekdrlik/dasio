@@ -98,12 +98,15 @@ $starts = @(
     @{ name = 'started: another pid'; lines = @('2026-12-17T12:00:12Z watch started (pid 3433) as PC\u, attached: x'); want = $false },
     @{ name = 'started: that pid, an older start'; lines = @('2026-12-16T09:00:00Z watch started (pid 3432) as PC\u, attached: x'); want = $false },
     @{ name = 'started: no start line'; lines = @('2026-12-17T12:00:12Z virtual display in (one out first: call ok), attached before: '); want = $false },
-    @{ name = 'started: no log'; lines = @(); want = $false }
+    @{ name = 'started: no log'; lines = @(); want = $false },
+    @{ name = 'started: a time in another culture is skipped'; lines = @('2026-12-17T12.00.12Z watch started (pid 3432) as PC\u, attached: x'); want = $false }
 )
 foreach ($c in $starts) {
     $got = Test-Started $c.lines 3432 $since
     if ($got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
+# A local time would be an hour off the log's UTC times on a CET PC.
+try { [void](Test-Started @() 3432 ([datetime]::SpecifyKind($since, 'Local'))); "FAIL started: a local time is refused: no error"; $failed++ } catch { "ok   started: a local time is refused" }
 # Which processes -Install and -Remove end as a running watch.
 $p = 'C:\Program Files\dasio\closed-lid\closed-lid.ps1'
 $lines = @(
@@ -130,6 +133,6 @@ $okOut = ($null -eq $st.pluggedAt -and $st.tries -eq 0 -and $st.failedAt -eq $t0
 Complete-Plug $st 'in' '' $t0.AddSeconds(2)
 $okIn = ($st.pluggedAt -eq $t0.AddSeconds(2) -and $st.tries -eq 1 -and -not $st.waitLogged -and $null -eq $st.failedAt -and $st.fails -eq 0)
 if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plug bookkeeping: failed $okFail, out $okOut, in $okIn"; $failed++ }
-$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + $lines.Count + 1
+$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 1 + $lines.Count + 1
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"
