@@ -123,6 +123,10 @@ function Invoke-Act([string]$Act, [scriptblock]$Set) {
 # The log's time format, written and read in the invariant culture (a
 # custom format's ':' is the culture's time separator otherwise).
 $logTime = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+# A time as the log writes it: UTC, whatever the PC's culture.
+function Format-LogTime([datetime]$At) {
+    return $At.ToUniversalTime().ToString($logTime, [Globalization.CultureInfo]::InvariantCulture)
+}
 # Whether the log lines hold a watch's start line for that pid written since
 # $Since (UTC, as the log's times): -Install waits for it, so a watch that
 # died in its start-up (an Add-Type compile refused) is never reported as
@@ -152,6 +156,13 @@ function Stop-Watch {
     # The task's instance is stopped only once no watch is left: a watch
     # that cannot be ended (or a failed query) keeps its running instance,
     # so IgnoreNew still blocks a second one when the task goes back on.
+    # The callers disabled the task first, so after the instance is stopped
+    # only a watch it was just starting can appear: one more pass ends it.
+    Stop-Each
+    Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    Stop-Each
+}
+function Stop-Each {
     foreach ($w in @(Get-Watch)) {
         try {
             Stop-Process -Id $w.ProcessId -Force -ErrorAction Stop
@@ -167,7 +178,6 @@ function Stop-Watch {
     }
     $left = @(Get-Watch)
     if ($left) { throw "a watch still runs (pid $(@($left.ProcessId) -join ', ')): end it as its user or an administrator, then run this again" }
-    Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 }
 
 if ($Remove) {
@@ -198,29 +208,34 @@ if ($Install) {
     $target = Join-Path $dir 'closed-lid.ps1'
     # Off first, as for -Remove: the 5-minute trigger must not start the old
     # action between the stop and the new registration (-Force enables it).
-    $had = [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)
-    if ($had) { Disable-ScheduledTask -TaskName $task | Out-Null }
-    # A watch already running would keep its old code (IgnoreNew). If it
-    # cannot be ended the task goes back on with its old action, so a PC
-    # whose lid closes still gets a watch after its next logon.
-    try { Stop-Watch } catch {
-        if ($had) { Enable-ScheduledTask -TaskName $task | Out-Null }
-        throw "$($_.Exception.Message) (nothing installed$(if ($had) { '; the task is on again with its old action and script' }))"
-    }
-    # The copy only now: the task's action runs this fixed path, so a copy
-    # made before a failed stop would be run by the old task too.
-    if ($PSCommandPath -ne $target) { Copy-Item $PSCommandPath $target -Force }
-    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target`""
-    $logon = New-ScheduledTaskTrigger -AtLogOn -User $me
-    # Every 5 minutes too: a watch that ended starts again (a running one stays).
-    $again = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
-    $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 5
-    # A refused registration leaves the old task as it was, so it goes back
-    # on: the watch was ended above and nothing would start one again.
-    try { Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null } catch {
-        if ($had) { Enable-ScheduledTask -TaskName $task | Out-Null; Start-ScheduledTask -TaskName $task }
-        throw "the task could not be registered: $($_.Exception.Message) (the new script is in $target$(if ($had) { '; the old task is on and started again, running it' }))"
+    $old = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    $oldRuns = if ($old) { "$($old.Actions[0].Execute) $($old.Actions[0].Arguments)" } else { '' }
+    if ($old) { Disable-ScheduledTask -TaskName $task | Out-Null }
+    $stage = 'end the running watch'
+    try {
+        # A watch already running would keep its old code (IgnoreNew).
+        Stop-Watch
+        # The copy goes in beside the target and replaces it whole: the task's
+        # action runs this fixed path, so it never meets a half-written file.
+        $stage = 'copy the script'
+        if ($PSCommandPath -ne $target) {
+            Copy-Item $PSCommandPath "$target.new" -Force
+            Move-Item "$target.new" $target -Force
+        }
+        $stage = 'register the task'
+        $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target`""
+        $logon = New-ScheduledTaskTrigger -AtLogOn -User $me
+        # Every 5 minutes too: a watch that ended starts again (a running one stays).
+        $again = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+        $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 5
+        Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null
+    } catch {
+        # Whatever failed, the old task goes back on and runs (a watch that
+        # survived keeps its instance, so it starts no second one): a PC
+        # whose lid closes is never left without a watch.
+        if ($old) { Enable-ScheduledTask -TaskName $task | Out-Null; Start-ScheduledTask -TaskName $task }
+        throw "could not $stage`: $($_.Exception.Message) ($(if ($old) { "the old task is on again and runs: $oldRuns" } else { 'no task was there; none is registered' }); $target holds $(if ($stage -eq 'register the task') { 'the new script' } else { 'the script as it was' }))"
     }
     $since = [datetime]::UtcNow
     Start-ScheduledTask -TaskName $task
@@ -250,7 +265,7 @@ $env:TEMP = $tmp; $env:TMP = $tmp
 function Write-Log([string]$m) {
     # A rotation refused (a reader holds the file) waits for the next line.
     if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) { try { Move-Item $log "$log.1" -Force } catch { } }
-    "$([datetime]::UtcNow.ToString($logTime, [Globalization.CultureInfo]::InvariantCulture)) $m" | Add-Content $log
+    "$(Format-LogTime ([datetime]::UtcNow)) $m" | Add-Content $log
 }
 Add-Type -Namespace ClosedLid -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
@@ -310,7 +325,7 @@ while ($true) {
         $attached = @([ClosedLid.Native]::Attached())
         $act = Step-Watch $state $attached (Get-Date) $EveryS
         if ($act -eq 'stuck') {
-            Write-Log "virtual display plugged in at $($state.pluggedAt.ToString('HH:mm:ss')) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
+            Write-Log "virtual display plugged in at $(Format-LogTime $state.pluggedAt) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
         } elseif ($act) {
             $done = Invoke-Act $act { param($on) Set-Plugged $on }
             $why = $done.why

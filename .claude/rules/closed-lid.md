@@ -34,15 +34,20 @@ paths:
   `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
   the process is read again before "stopped" is said. The task's instance
   is stopped only once no watch is left: a watch that survives keeps it,
-  so IgnoreNew blocks a second watch. A watch that cannot be ended fails
-  `-Install` before the script is copied (the task's action runs the fixed
-  Program Files path) and puts the task back on; a refused registration
-  puts the old task back on and starts it.
+  so IgnoreNew blocks a second watch.
+- `-Install` after disabling the old task runs stop, copy and register in
+  one block: any failure puts the old task back on and starts it, and the
+  message names the stage, what the old task runs and what the target file
+  holds. The copy goes to `closed-lid.ps1.new` and replaces the target
+  whole (the action runs that fixed path). Proven on songs-snv 17.12.2026
+  with `.new` held open: "could not copy the script", the old task on
+  again, one watch running.
 - `-Install` counts as done only when one watch runs the installed copy and
   its `watch started (pid N)` line is in the log (or `.log.1`) since the
   install: a watch that dies in its start-up (an Add-Type compile refused)
   writes none. Log times are UTC, written and parsed in the invariant
-  culture (a custom format's `:` is the culture's time separator).
+  culture (a custom format's `:` is the culture's time separator; fi-FI
+  writes `.`), all through `Format-LogTime`.
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
   `$x += ...` instead. Program Files comes from HKLM (`ProgramFilesDir`),

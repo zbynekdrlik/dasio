@@ -105,6 +105,14 @@ foreach ($c in $starts) {
     $got = Test-Started $c.lines 3432 $since
     if ($got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
+# A start line written on a PC whose culture puts '.' between the hours
+# and minutes (fi-FI) is still found: the stamp ignores the culture.
+$fi = [Globalization.CultureInfo]'fi-FI'
+$t = [datetime]::SpecifyKind((Get-Date '2026-12-17 12:00:12'), 'Utc')
+$written = & { [Threading.Thread]::CurrentThread.CurrentCulture = $fi; [Threading.Thread]::CurrentThread.CurrentCulture.Name; Format-LogTime $t }
+$culture, $stamp = $written
+$found = Test-Started @('2026-12-17T12.00.11Z watch started (pid 3432) as PC\u, attached: x', "$stamp watch started (pid 3432) as PC\u, attached: x") 3432 $since
+if ($culture -ne 'fi-FI' -or $stamp -cne '2026-12-17T12:00:12Z' -or -not $found) { "FAIL started: a fi-FI stamp after a line in another culture: culture $culture, stamp '$stamp', found $found"; $failed++ } else { "ok   started: a fi-FI stamp after a line in another culture" }
 # A local time would be an hour off the log's UTC times on a CET PC.
 try { [void](Test-Started @() 3432 ([datetime]::SpecifyKind($since, 'Local'))); "FAIL started: a local time is refused: no error"; $failed++ } catch { "ok   started: a local time is refused" }
 # Which processes -Install and -Remove end as a running watch.
@@ -133,6 +141,6 @@ $okOut = ($null -eq $st.pluggedAt -and $st.tries -eq 0 -and $st.failedAt -eq $t0
 Complete-Plug $st 'in' '' $t0.AddSeconds(2)
 $okIn = ($st.pluggedAt -eq $t0.AddSeconds(2) -and $st.tries -eq 1 -and -not $st.waitLogged -and $null -eq $st.failedAt -and $st.fails -eq 0)
 if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plug bookkeeping: failed $okFail, out $okOut, in $okIn"; $failed++ }
-$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 1 + $lines.Count + 1
+$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"
