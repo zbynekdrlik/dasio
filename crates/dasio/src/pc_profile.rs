@@ -694,6 +694,25 @@ pub fn want_reg(r: &RegEntry) -> Option<Value> {
     }
 }
 
+/// Whether `found` under `key` is the value the profile wants. On the Dante
+/// NIC's class key a REG_DWORD of the wanted decimal string's number is it
+/// too: an NDIS keyword may be stored as an integer or as a string, and
+/// after a restart of FOH's NIC (17.12.2026, dasio#286) the key held `ASPM`
+/// as a DWORD where the profile had read its string before. Writing the
+/// string again would only ask for one more NIC restart. On any other key
+/// the type counts.
+fn holds(key: &str, found: &Value, want: &Value) -> bool {
+    if found == want {
+        return true;
+    }
+    match (found, want) {
+        (Value::Dword(d), Value::String(s)) => {
+            key.eq_ignore_ascii_case("{nic_class}") && *s == d.to_string()
+        }
+        _ => false,
+    }
+}
+
 /// A REG_MULTI_SZ's UTF-16 data as its strings: each ends with a NUL, an
 /// empty string ends the list (missing terminators are tolerated).
 pub fn multi_sz_from_wide(w: &[u16]) -> Vec<String> {
@@ -784,7 +803,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
         }
         let found = r.reg(&e.key, &e.name);
         let found_text = match &found {
-            Ok(Some(v)) if *v == want => continue,
+            Ok(Some(v)) if holds(&e.key, v, &want) => continue,
             Ok(None) if e.absent_ok => continue,
             Ok(Some(v)) => show(v),
             Ok(None) => "absent".to_string(),
@@ -1007,7 +1026,7 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
             continue;
         }
         let fine = match r.reg(&e.key, &e.name) {
-            Ok(Some(v)) => v == want,
+            Ok(Some(v)) => holds(&e.key, &v, &want),
             Ok(None) => e.absent_ok,
             Err(_) => false,
         };

@@ -13,7 +13,7 @@
 //! This part is portable and tested everywhere; reading the two times is
 //! [`windows`](super::windows).
 
-use super::{Problem, Profile, Reader, applies, on_nic, want_reg};
+use super::{Problem, Profile, Reader, applies, holds, on_nic, want_reg};
 
 /// A key written this long (seconds) after the adapter started still
 /// counts as written before it: a driver may write its own keys while it
@@ -53,8 +53,9 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     let held = p.registry.iter().any(|e| {
         on_nic(&e.key)
             && applies(e, r)
-            && want_reg(e)
-                .is_some_and(|want| matches!(r.reg(&e.key, &e.name), Ok(Some(v)) if v == want))
+            && want_reg(e).is_some_and(
+                |want| matches!(r.reg(&e.key, &e.name), Ok(Some(v)) if holds(&e.key, &v, &want)),
+            )
     });
     if !held {
         return None;
