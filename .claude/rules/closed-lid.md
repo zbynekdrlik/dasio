@@ -19,5 +19,12 @@ paths:
   virtual adapter, 0x5). Decide on adapters: the virtual one lists no
   display under it, so a per-display check would plug it again and again. Out of the virtual
   display only after a real one stayed 30 s; a plug-in not yet attached
-  is never repeated within 60 s (each call adds a display).
+  is never repeated until Windows shows a display again (each call adds
+  one; a display turned off in Windows' settings would else pile them up).
+- `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
+  on with its old code. `-Install`/`-Remove` end it by its command line.
+- PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
+  returns what the loop already emitted (an array, not ''); collect with
+  `$x += ...` instead. `-Install` gives the tools folder to administrators
+  (icacls by SID: the groups have Slovak names on a Slovak Windows).
 - songs-snv has it (17.12.2026). mbc uses `vmon.ps1` by hand so far.
