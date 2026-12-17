@@ -130,3 +130,47 @@ fn times_that_cannot_be_read_are_a_line_not_a_pass() {
     assert!(lines[0].contains("unreadable (os error 5)"), "{}", lines[0]);
     assert!(restart_check(&profile("name = \"b\"\n"), &pc).is_none());
 }
+
+/// The NIC's class key with `value` for `*EEE`, the NIC restarted since.
+fn stored(value: Value) -> Pc {
+    let mut pc = nic_pc("0", 1000, 2000);
+    pc.reg.insert(("{nic_class}".into(), "*EEE".into()), value);
+    pc
+}
+
+#[test]
+fn a_driver_s_own_dword_of_the_wanted_number_is_the_value() {
+    // FOH 17.12.2026: the restarted NIC's class key held ASPM as REG_DWORD 0,
+    // the profile wants "0" (dasio#286).
+    let p = profile(NIC);
+    let pc = stored(Value::Dword(0));
+    let lines: Vec<String> = check(&p, &pc).iter().map(ToString::to_string).collect();
+    assert!(lines.is_empty(), "{lines:?}");
+    // Not written again: the write would ask for one more NIC restart, and
+    // the driver's next start would undo it.
+    assert!(plan(&p, &pc).is_empty(), "{:?}", plan(&p, &pc));
+    // It counts as held: written after the adapter's start it says so.
+    let mut late = stored(Value::Dword(0));
+    late.nic_times = nic_pc("0", 2000, 1000).nic_times;
+    assert_eq!(restart_lines(&p, &late).len(), 1);
+}
+
+#[test]
+fn a_dword_of_another_number_or_for_a_text_is_still_a_problem() {
+    let p = profile(NIC);
+    assert_eq!(check(&p, &stored(Value::Dword(1))).len(), 1);
+    assert_eq!(plan(&p, &stored(Value::Dword(1))).len(), 1);
+    let text = profile(&NIC.replace("string = \"0\"", "string = \"off\""));
+    assert_eq!(check(&text, &stored(Value::Dword(0))).len(), 1);
+}
+
+#[test]
+fn the_type_counts_on_every_other_key() {
+    for key in ["HKLM\\A", "{nic_device}"] {
+        let p = profile(&NIC.replace("{nic_class}", key));
+        let mut pc = nic_pc("0", 1000, 2000);
+        pc.reg.insert((key.into(), "*EEE".into()), Value::Dword(0));
+        assert_eq!(check(&p, &pc).len(), 1, "{key}");
+        assert_eq!(plan(&p, &pc).len(), 1, "{key}");
+    }
+}
