@@ -14,4 +14,10 @@ paths:
   `%LOCALAPPDATA%\dasio\closed-lid.log`. Needs RustDesk's driver.
 - A virtual display plugged in by hand is gone after a reboot; that is why
   this came back every few weeks.
+- With the lid closed EnumDisplayDevices lists no attached adapter at all
+  (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
+  virtual adapter, 0x5). Decide on adapters: the virtual one lists no
+  display under it, so a per-display check would plug it again and again. Out of the virtual
+  display only after a real one stayed 30 s; a plug-in not yet attached
+  is never repeated within 60 s (each call adds a display).
 - songs-snv has it (17.12.2026). mbc uses `vmon.ps1` by hand so far.

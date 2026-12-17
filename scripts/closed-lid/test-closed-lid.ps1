@@ -8,6 +8,8 @@ $cases = @(
     @{ name = 'only the virtual one'; attached = @($v); want = '' },
     @{ name = 'only a real one'; attached = @('AMD Radeon 760M Graphics'); want = '' },
     @{ name = 'the lid opened'; attached = @($v, 'AMD Radeon 760M Graphics'); want = 'out' },
+    @{ name = 'the stand-in beside the virtual one'; attached = @('WinDisc', $v); want = '' },
+    @{ name = 'the stand-in beside a real one'; attached = @('WinDisc', 'AMD Radeon 760M Graphics'); want = '' },
     @{ name = 'two real ones'; attached = @('AMD Radeon 760M Graphics', 'NVIDIA GeForce RTX 4060 Laptop GPU'); want = '' }
 )
 $failed = 0
