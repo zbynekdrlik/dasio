@@ -26,8 +26,17 @@ paths:
   out-then-in (never a second display, also after a restarted watch), a
   plug-in that shows nothing is tried again after 10 min (3 at most, until
   a display shows), and one Windows refuses after 1 min, then every 10 min.
+  The log says whether the take-out went through (`call ok`) or was
+  refused; whether usbmmidd refuses it with nothing plugged in is not
+  measured yet.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
-  on with its old code. `-Install`/`-Remove` end it by its command line.
+  on with its old code. `-Install`/`-Remove` end it by its command line;
+  `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
+  the process is read again before "stopped" is said. A watch that cannot
+  be ended fails `-Install` and puts the task back on with its old action.
+- `-Install` counts as done only when one watch runs the installed copy and
+  its `watch started (pid N)` line is in the log since the install: a watch
+  that dies in its start-up (an Add-Type compile refused) writes none.
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
   `$x += ...` instead. Program Files comes from HKLM (`ProgramFilesDir`),

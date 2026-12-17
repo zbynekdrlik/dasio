@@ -101,6 +101,37 @@ function Complete-Plug([hashtable]$State, [string]$Act, [string]$Why, [datetime]
     if ($Why) { $State.failedAt = $Now; $State.fails++; return }
     $State.pluggedAt = $Now; $State.tries++; $State.waitLogged = $false; $State.failedAt = $null; $State.fails = 0
 }
+# Plugs for one action of the watch. An 'in' takes one virtual display out
+# first: Windows does not tell a virtual display that is there but turned off
+# from one that never came (usbmmidd's four sources are listed either way, no
+# monitor device under it: mbc and songs-snv, 17.12.2026), so a second
+# plug-in, a retry or a restarted watch's first, could else add a second
+# display. Whether the driver refuses a take-out with nothing plugged in is
+# not measured; either answer is harmless, and the log says which it was.
+# $Set plugs in ($true) or out ($false) and returns '' or why it failed.
+# Returns why the action failed ('' when it went through) and the log text of
+# the take-out.
+function Invoke-Act([string]$Act, [scriptblock]$Set) {
+    $first = ''
+    if ($Act -eq 'in') {
+        $outWhy = & $Set $false
+        $first = " (one out first: $(if ($outWhy) { "refused, $outWhy" } else { 'call ok' }))"
+    }
+    $why = & $Set ($Act -eq 'in')
+    return @{ why = [string]$why; first = $first }
+}
+# Whether the log lines hold a watch's start line for that pid written since
+# $Since: -Install waits for it, so a watch that died in its start-up (an
+# Add-Type compile refused) is never reported as installed.
+function Test-Started([string[]]$Lines, [int]$WatchPid, [datetime]$Since) {
+    $from = $Since.ToUniversalTime().AddSeconds(-1)
+    foreach ($l in $Lines) {
+        if ($l -notmatch '^(\S+) watch started \(pid (\d+)\)' -or [int]$Matches[2] -ne $WatchPid) { continue }
+        $at = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal')
+        if ($at -ge $from) { return $true }
+    }
+    return $false
+}
 if ($FunctionsOnly) { return }
 
 # Ends every running watch. Stop-ScheduledTask ends only the task's conhost:
@@ -115,8 +146,10 @@ function Stop-Watch {
     foreach ($w in @(Get-Watch)) {
         try {
             Stop-Process -Id $w.ProcessId -Force -ErrorAction Stop
+            # A timeout is no terminating error here: the process is read again.
             Wait-Process -Id $w.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
-            "stopped the running watch (pid $($w.ProcessId))"
+            if (Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue) { Write-Warning "watch pid $($w.ProcessId) did not end within 10 s" }
+            else { "stopped the running watch (pid $($w.ProcessId))" }
         } catch {
             # Ended since the query: nothing to do. Anything else (access
             # denied) the check below turns into a refusal.
@@ -157,9 +190,15 @@ if ($Install) {
     $script = $target
     # Off first, as for -Remove: the 5-minute trigger must not start the old
     # action between the stop and the new registration (-Force enables it).
-    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName $task | Out-Null }
-    # A watch already running would keep its old code (IgnoreNew).
-    Stop-Watch
+    $had = [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)
+    if ($had) { Disable-ScheduledTask -TaskName $task | Out-Null }
+    # A watch already running would keep its old code (IgnoreNew). If it
+    # cannot be ended the task goes back on with its old action, so a PC
+    # whose lid closes still gets a watch after its next logon.
+    try { Stop-Watch } catch {
+        if ($had) { Enable-ScheduledTask -TaskName $task | Out-Null }
+        throw "$($_.Exception.Message) (nothing installed$(if ($had) { '; the task is on again with its old action' }))"
+    }
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`""
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $me
     # Every 5 minutes too: a watch that ended starts again (a running one stays).
@@ -167,14 +206,21 @@ if ($Install) {
     $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 5
     Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null
+    $since = Get-Date
     Start-ScheduledTask -TaskName $task
-    # Exactly one watch, and it runs the installed copy.
-    $until = (Get-Date).AddSeconds(30)
-    do { Start-Sleep -Seconds 1; $running = @(Get-Watch) } while (-not $running -and (Get-Date) -lt $until)
-    if ($running.Count -ne 1 -or $running[0].CommandLine -notlike "*$target*") {
-        throw "installed, but $($running.Count) watches run, want one running ${target}: $(@($running.CommandLine) -join ' | ')"
+    # Exactly one watch, running the installed copy, through its start-up: its
+    # start line with its pid is in the log, and it still runs after that.
+    $until = $since.AddSeconds(30); $started = $null
+    do {
+        Start-Sleep -Seconds 1
+        $running = @(Get-Watch)
+        if ($running.Count -eq 1 -and (Test-Started @(Get-Content $log -Tail 50 -ErrorAction SilentlyContinue) $running[0].ProcessId $since)) { $started = $running[0] }
+    } while (-not $started -and (Get-Date) -lt $until)
+    $running = @(Get-Watch)
+    if (-not $started -or $running.Count -ne 1 -or $running[0].ProcessId -ne $started.ProcessId -or $running[0].CommandLine -notlike "*$target*") {
+        throw "installed, but no single watch running $target got through its start in 30 s: $($running.Count) running$(@($running | ForEach-Object { "; pid $($_.ProcessId): $($_.CommandLine)" }) -join ''); see $log"
     }
-    "installed: $task for $me (watch pid $($running[0].ProcessId))"
+    "installed: $task for $me (watch pid $($started.ProcessId))"
     return
 }
 
@@ -238,7 +284,7 @@ if ($Unplug) {
     if ($why) { exit 1 }
     return
 }
-Write-Log "watch started as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $([ClosedLid.Native]::Attached() -join ', ')"
+Write-Log "watch started (pid $PID) as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $([ClosedLid.Native]::Attached() -join ', ')"
 $state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''
 while ($true) {
     try {
@@ -247,21 +293,13 @@ while ($true) {
         if ($act -eq 'stuck') {
             Write-Log "virtual display plugged in at $($state.pluggedAt.ToString('HH:mm:ss')) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
         } elseif ($act) {
-            # Every plug-in takes one out first. Windows does not tell a
-            # virtual display that is there but turned off from one that
-            # never came (usbmmidd's four sources are listed either way, no
-            # monitor device under it: mbc and songs-snv, 17.12.2026), so a
-            # second plug-in, a retry or a restarted watch's first, could
-            # else add a second display. Nothing to take out fails, harmless.
-            $outFirst = ''
-            if ($act -eq 'in') { $outFirst = Set-Plugged $false }
-            $why = Set-Plugged ($act -eq 'in')
+            $done = Invoke-Act $act { param($on) Set-Plugged $on }
+            $why = $done.why
             # The state first: a failed log line must not lead to a second plug-in.
             Complete-Plug $state $act $why (Get-Date)
             $logIt = $why -ne $lastError -or -not $why
             $lastError = $why
-            $first = if ($act -eq 'in') { " (one out first: $(if ($outFirst) { "none, $outFirst" } else { 'taken' }))" } else { '' }
-            if ($logIt) { Write-Log "virtual display $act$first$(if ($why) { " FAILED: $why" }), attached before: $($attached -join ', ')" }
+            if ($logIt) { Write-Log "virtual display $act$($done.first)$(if ($why) { " FAILED: $why" }), attached before: $($attached -join ', ')" }
         }
     } catch {
         # One failed pass (a locked log, a Windows call) never ends the watch.
