@@ -18,14 +18,21 @@ paths:
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). Decide on adapters: the virtual one lists no
   display under it, so a per-display check would plug it again and again. Out of the virtual
-  display only after a real one stayed 30 s; a plug-in not yet attached
-  is never repeated until Windows shows a display again (each call adds
-  one; a display turned off in Windows' settings would else pile them up).
+  display only after a real one stayed 30 s. Each plug-in call adds one
+  display, and Windows cannot tell a virtual display that is there but
+  turned off from one that never came: usbmmidd's four sources are listed
+  (state 0x0) either way and no monitor device appears under
+  ROOT\DISPLAY\0000 (mbc and songs-snv, 17.12.2026). So every plug-in is
+  out-then-in (never a second display, also after a restarted watch), a
+  plug-in that shows nothing is tried again after 10 min (3 at most, until
+  a display shows), and one Windows refuses after 1 min, then every 10 min.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
   on with its old code. `-Install`/`-Remove` end it by its command line.
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
-  `$x += ...` instead. `-Install` copies the script to
+  `$x += ...` instead. Program Files comes from HKLM (`ProgramFilesDir`),
+  never `$env:ProgramFiles`: the task runs in its user's environment, which
+  `HKCU\Environment` overrides. `-Install` copies the script to
   `C:\Program Files\dasio\closed-lid\` (admin-only by default: the elevated task
   must not run a file a user could change; no rights to set). Its log and
   Add-Type's TEMP live there too (the elevated watch never compiles into

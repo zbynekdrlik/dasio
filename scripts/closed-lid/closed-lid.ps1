@@ -14,7 +14,13 @@ $ErrorActionPreference = 'Stop'
 $task = 'dasio closed-lid display'
 # The task runs elevated, so everything it runs, writes or compiles lives
 # where only administrators write: the script, its log and Add-Type's TEMP.
-$dir = Join-Path $env:ProgramFiles 'dasio\closed-lid'
+# Program Files is read from HKLM, never $env:ProgramFiles: the task runs in
+# its user's environment, which HKCU\Environment (writable unelevated) can
+# override. What that environment still reaches (COR_PROFILER, PSModulePath)
+# gives no rights the user lacks: the task's user is an administrator who
+# elevates without a prompt on these PCs (ConsentPromptBehaviorAdmin 0).
+$programFiles = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -Name ProgramFilesDir).ProgramFilesDir
+$dir = Join-Path $programFiles 'dasio\closed-lid'
 $log = Join-Path $dir 'closed-lid.log'
 
 $virtualName = 'USB Mobile Monitor Virtual Display'
@@ -51,16 +57,18 @@ function Set-Virtual([bool]$On, [string[]]$Paths, [scriptblock]$Plug) {
 }
 # One pass of the watch. $State holds want, seen (looks in a row),
 # pluggedAt (a plug-in nothing has shown yet), tries (plug-ins since a display
-# was last shown) and waitLogged. Returns 'in' or 'out' (plug the virtual
-# display in or out now), 'stuck' (log once that a plug-in shows nothing) or
-# ''. In after two looks in a row (a display mode
-# switch passes by); out only after a real display stayed 30 s (a projector
-# that drops its link on standby does not toss the windows back and forth).
-# After a plug-in no second one (each call adds a display) until Windows
-# shows a display again, e.g. the virtual one turned back on in its settings;
-# only a plug-in that showed nothing in 10 min is tried again, 3 times at most.
+# was last shown), failedAt and fails (plug-ins Windows refused) and
+# waitLogged. Returns 'in' or 'out' (plug the virtual display in or out now),
+# 'stuck' (log once that a plug-in shows nothing) or ''. In after two looks in
+# a row (a display mode switch passes by); out only after a real display
+# stayed 30 s (a projector that drops its link on standby does not toss the
+# windows back and forth). After a plug-in no second one until Windows shows
+# a display again, e.g. the virtual one turned back on in its settings; a
+# plug-in that showed nothing in 10 min is tried again, 3 times at most (the
+# cap: pluggedAt is only cleared below 3 tries). A plug-in Windows refused is
+# tried again after 1 min, then every 10 min.
 function Step-Watch([hashtable]$State, [string[]]$Attached, [datetime]$Now, [int]$EveryS) {
-    if (Test-Shown $Attached) { $State.pluggedAt = $null; $State.tries = 0 }
+    if (Test-Shown $Attached) { $State.pluggedAt = $null; $State.tries = 0; $State.failedAt = $null; $State.fails = 0 }
     if ($State.pluggedAt -and $State.tries -lt 3 -and ($Now - $State.pluggedAt).TotalSeconds -ge 600) { $State.pluggedAt = $null }
     $step = Get-Step $Attached
     if ($step -ne $State.want) { $State.want = $step; $State.seen = 0 }
@@ -72,8 +80,8 @@ function Step-Watch([hashtable]$State, [string[]]$Attached, [datetime]$Now, [int
         }
         return ''
     }
+    if ($step -eq 'in' -and $State.failedAt -and ($Now - $State.failedAt).TotalSeconds -lt $(if ($State.fails -le 1) { 60 } else { 600 })) { return '' }
     $looks = if ($step -eq 'out') { [math]::Ceiling(30 / $EveryS) } else { 2 }
-    if ($step -eq 'in' -and $State.tries -ge 3) { return '' }
     if ($step -and $State.seen -ge $looks) {
         $State.want = ''; $State.seen = 0
         return $step
@@ -86,25 +94,37 @@ function Test-WatchLine([string]$CommandLine) {
     return $CommandLine -match '\\closed-lid[^\\]*\.ps1"?(\s+-EveryS\s+\d+)?\s*$'
 }
 
-# Records what a plug-in did: a working plug-in in starts the wait for a
-# display (and counts a try).
+# Records what a plug-in in did: a working one starts the wait for a display
+# (and counts a try), a refused one the wait before the next.
 function Complete-Plug([hashtable]$State, [string]$Act, [string]$Why, [datetime]$Now) {
-    if ($Act -eq 'in' -and -not $Why) { $State.pluggedAt = $Now; $State.tries++; $State.waitLogged = $false }
+    if ($Act -ne 'in') { return }
+    if ($Why) { $State.failedAt = $Now; $State.fails++; return }
+    $State.pluggedAt = $Now; $State.tries++; $State.waitLogged = $false; $State.failedAt = $null; $State.fails = 0
 }
 if ($FunctionsOnly) { return }
 
 # Ends every running watch. Stop-ScheduledTask ends only the task's conhost:
 # the watch under it (powershell running the script with no switch) runs on
 # with its old code.
+function Get-Watch {
+    Get-CimInstance -ClassName Win32_Process -Filter "Name = 'powershell.exe'" |
+        Where-Object { $_.ProcessId -ne $PID -and (Test-WatchLine $_.CommandLine) }
+}
 function Stop-Watch {
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-    Get-CimInstance -ClassName Win32_Process -Filter "Name = 'powershell.exe'" |
-        Where-Object { $_.ProcessId -ne $PID -and (Test-WatchLine $_.CommandLine) } |
-        ForEach-Object {
-            # It may have ended since the query.
-            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-            "stopped the running watch (pid $($_.ProcessId))"
+    foreach ($w in @(Get-Watch)) {
+        try {
+            Stop-Process -Id $w.ProcessId -Force -ErrorAction Stop
+            Wait-Process -Id $w.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+            "stopped the running watch (pid $($w.ProcessId))"
+        } catch {
+            # Ended since the query: nothing to do. Anything else (access
+            # denied) the check below turns into a refusal.
+            if ($_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*') { Write-Warning "watch pid $($w.ProcessId): $($_.Exception.Message)" }
         }
+    }
+    $left = @(Get-Watch)
+    if ($left) { throw "a watch still runs (pid $(@($left.ProcessId) -join ', ')): end it as its user or an administrator, then run this again" }
 }
 
 if ($Remove) {
@@ -135,6 +155,9 @@ if ($Install) {
     $target = Join-Path $dir 'closed-lid.ps1'
     if ($PSCommandPath -ne $target) { Copy-Item $PSCommandPath $target -Force }
     $script = $target
+    # Off first, as for -Remove: the 5-minute trigger must not start the old
+    # action between the stop and the new registration (-Force enables it).
+    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName $task | Out-Null }
     # A watch already running would keep its old code (IgnoreNew).
     Stop-Watch
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`""
@@ -145,7 +168,13 @@ if ($Install) {
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 5
     Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon, $again -Principal $who -Settings $set -Force | Out-Null
     Start-ScheduledTask -TaskName $task
-    "installed: $task for $me"
+    # Exactly one watch, and it runs the installed copy.
+    $until = (Get-Date).AddSeconds(30)
+    do { Start-Sleep -Seconds 1; $running = @(Get-Watch) } while (-not $running -and (Get-Date) -lt $until)
+    if ($running.Count -ne 1 -or $running[0].CommandLine -notlike "*$target*") {
+        throw "installed, but $($running.Count) watches run, want one running ${target}: $(@($running.CommandLine) -join ' | ')"
+    }
+    "installed: $task for $me (watch pid $($running[0].ProcessId))"
     return
 }
 
@@ -210,7 +239,7 @@ if ($Unplug) {
     return
 }
 Write-Log "watch started as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $([ClosedLid.Native]::Attached() -join ', ')"
-$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; waitLogged = $false }; $lastError = ''
+$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''
 while ($true) {
     try {
         $attached = @([ClosedLid.Native]::Attached())
@@ -218,12 +247,21 @@ while ($true) {
         if ($act -eq 'stuck') {
             Write-Log "virtual display plugged in at $($state.pluggedAt.ToString('HH:mm:ss')) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
         } elseif ($act) {
+            # Every plug-in takes one out first. Windows does not tell a
+            # virtual display that is there but turned off from one that
+            # never came (usbmmidd's four sources are listed either way, no
+            # monitor device under it: mbc and songs-snv, 17.12.2026), so a
+            # second plug-in, a retry or a restarted watch's first, could
+            # else add a second display. Nothing to take out fails, harmless.
+            $outFirst = ''
+            if ($act -eq 'in') { $outFirst = Set-Plugged $false }
             $why = Set-Plugged ($act -eq 'in')
             # The state first: a failed log line must not lead to a second plug-in.
             Complete-Plug $state $act $why (Get-Date)
             $logIt = $why -ne $lastError -or -not $why
             $lastError = $why
-            if ($logIt) { Write-Log "virtual display $act$(if ($why) { " FAILED: $why" }), attached before: $($attached -join ', ')" }
+            $first = if ($act -eq 'in') { " (one out first: $(if ($outFirst) { "none, $outFirst" } else { 'taken' }))" } else { '' }
+            if ($logIt) { Write-Log "virtual display $act$first$(if ($why) { " FAILED: $why" }), attached before: $($attached -join ', ')" }
         }
     } catch {
         # One failed pass (a locked log, a Windows call) never ends the watch.
