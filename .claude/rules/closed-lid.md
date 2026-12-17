@@ -38,8 +38,10 @@ paths:
 - `-Install` after disabling the old task runs stop, copy and register in
   one block: any failure puts the old task back on and starts it, and the
   message names the stage, what the old task runs and what the target file
-  holds. The copy goes to `closed-lid.ps1.new` and replaces the target
-  whole (the action runs that fixed path). Proven on songs-snv 17.12.2026
+  holds (read from the disk). The copy goes to `closed-lid.ps1.new`, then
+  `[IO.File]::Replace` with a `.old` backup puts it in place (the action
+  runs that fixed path). Not `Move-Item -Force`: on PowerShell 5.1 it
+  deletes the target first when the rename fails, leaving no script. Proven on songs-snv 17.12.2026
   with `.new` held open: "could not copy the script", the old task on
   again, one watch running.
 - `-Install` counts as done only when one watch runs the installed copy and

@@ -215,12 +215,18 @@ if ($Install) {
     try {
         # A watch already running would keep its old code (IgnoreNew).
         Stop-Watch
-        # The copy goes in beside the target and replaces it whole: the task's
-        # action runs this fixed path, so it never meets a half-written file.
+        # The copy goes in beside the target and then takes its place: the
+        # task's action runs this fixed path, so it never meets a half-written
+        # file. Not Move-Item -Force: on PowerShell 5.1 it deletes the target
+        # first when the rename fails, and the task would run no script at
+        # all. File.Replace with a backup keeps both under their names then.
         $stage = 'copy the script'
         if ($PSCommandPath -ne $target) {
-            Copy-Item $PSCommandPath "$target.new" -Force
-            Move-Item "$target.new" $target -Force
+            Copy-Item -LiteralPath $PSCommandPath "$target.new" -Force
+            if (Test-Path -LiteralPath $target) {
+                [IO.File]::Replace("$target.new", $target, "$target.old")
+                Remove-Item -LiteralPath "$target.old" -Force -ErrorAction SilentlyContinue
+            } else { Move-Item -LiteralPath "$target.new" $target }
         }
         $stage = 'register the task'
         $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$target`""
@@ -234,8 +240,15 @@ if ($Install) {
         # Whatever failed, the old task goes back on and runs (a watch that
         # survived keeps its instance, so it starts no second one): a PC
         # whose lid closes is never left without a watch.
+        $why = $_.Exception.Message
         if ($old) { Enable-ScheduledTask -TaskName $task | Out-Null; Start-ScheduledTask -TaskName $task }
-        throw "could not $stage`: $($_.Exception.Message) ($(if ($old) { "the old task is on again and runs: $oldRuns" } else { 'no task was there; none is registered' }); $target holds $(if ($stage -eq 'register the task') { 'the new script' } else { 'the script as it was' }))"
+        # What the task will run, read from the disk.
+        $holds = try {
+            if (-not (Test-Path -LiteralPath $target)) { 'no script' }
+            elseif ((Get-FileHash -LiteralPath $target).Hash -eq (Get-FileHash -LiteralPath $PSCommandPath).Hash) { 'the new script' }
+            else { 'the script as it was' }
+        } catch { "a script it could not read ($($_.Exception.Message))" }
+        throw "could not $stage`: $why ($(if ($old) { "the old task is on again and runs: $oldRuns" } else { 'no task was there; none is registered' }); $target holds $holds)"
     }
     $since = [datetime]::UtcNow
     Start-ScheduledTask -TaskName $task
