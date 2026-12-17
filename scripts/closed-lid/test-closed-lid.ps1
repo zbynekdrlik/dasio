@@ -53,21 +53,50 @@ $runs = @(
     @{ name = 'watch: a short empty look passes by'; looks = @(@(), @($r), @(), @($r)); want = '-,-,-,-' },
     @{ name = 'watch: no second plug-in while nothing shows, stuck once after 60 s'; looks = (@(1..2 | ForEach-Object { , @() }) + @(1..40 | ForEach-Object { , @() })); want = ('-,in,' + ((@('-') * 29) + 'stuck' + (@('-') * 10) -join ',')) },
     @{ name = 'watch: a shown display ends the wait, the next empty looks plug in again'; looks = @(@(), @(), @($v), @(), @()); want = '-,in,-,-,in' },
+    @{ name = 'watch: a plug-in that shows nothing is tried again after 10 min, 3 times at most'; looks = @(1..1000 | ForEach-Object { , @() }); want = 'in@1,stuck@31,in@301,stuck@331,in@601,stuck@631' },
     @{ name = 'watch: out only after 15 looks with a real display'; looks = @(1..15 | ForEach-Object { , @($v, $r) }); want = ((@('-') * 14) + 'out' -join ',') },
     @{ name = 'watch: one look without the real display restarts the 30 s'; looks = (@(1..10 | ForEach-Object { , @($v, $r) }) + , @($v) + @(1..14 | ForEach-Object { , @($v, $r) })); want = ((@('-') * 25) -join ',') }
 )
 foreach ($c in $runs) {
-    $st = @{ want = ''; seen = 0; pluggedAt = $null; waitLogged = $false }
+    $st = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; waitLogged = $false }
     $got = @()
     for ($i = 0; $i -lt $c.looks.Count; $i++) {
         $now = $t0.AddSeconds(2 * $i)
         $a = Step-Watch $st @($c.looks[$i]) $now 2
         # A plug-in that worked, as the loop records it.
-        if ($a -eq 'in') { $st.pluggedAt = $now; $st.waitLogged = $false }
+        Complete-Plug $st $a '' $now
         $got += $(if ($a) { $a } else { '-' })
     }
+    # A long run is compared as its actions with their look number.
+    if ($c.want -match '@') { $got = @(for ($i = 0; $i -lt $got.Count; $i++) { if ($got[$i] -ne '-') { "$($got[$i])@$i" } }) }
     if (($got -join ',') -ne $c.want) { "FAIL $($c.name): $($got -join ',') (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
-$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count
+# Which processes -Install and -Remove end as a running watch.
+$p = 'C:\Program Files\dasio\closed-lid\closed-lid.ps1'
+$lines = @(
+    @{ line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$p`""; want = $true },
+    @{ line = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p"; want = $true },
+    @{ line = "powershell.exe -File `"$p`" -EveryS 5"; want = $true },
+    @{ line = 'powershell.exe -File C:\ProgramData\dasio\tools\closed-lid-0.1.220.ps1'; want = $true },
+    @{ line = "powershell.exe -File `"$p`" -Install"; want = $false },
+    @{ line = "powershell.exe -File `"$p`" -Remove"; want = $false },
+    @{ line = "powershell.exe -File `"$p`" -Unplug"; want = $false },
+    @{ line = 'powershell.exe -File C:\dasio\scripts\closed-lid\test-closed-lid.ps1'; want = $false },
+    @{ line = 'powershell.exe -NoProfile -Command Get-Process'; want = $false }
+)
+foreach ($c in $lines) {
+    $got = Test-WatchLine $c.line
+    if ($got -ne $c.want) { "FAIL watch line: $($c.line) -> $got (want $($c.want))"; $failed++ } else { "ok   watch line $($c.want): $($c.line)" }
+}
+# A failed plug-in starts no wait; a working one does and counts a try.
+$st = @{ pluggedAt = $null; tries = 0; waitLogged = $true }
+Complete-Plug $st 'in' 'Windows error 2 on x' $t0
+$okFail = ($null -eq $st.pluggedAt -and $st.tries -eq 0)
+Complete-Plug $st 'out' '' $t0
+$okOut = ($null -eq $st.pluggedAt -and $st.tries -eq 0)
+Complete-Plug $st 'in' '' $t0
+$okIn = ($st.pluggedAt -eq $t0 -and $st.tries -eq 1 -and -not $st.waitLogged)
+if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plug bookkeeping: failed $okFail, out $okOut, in $okIn"; $failed++ }
+$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $lines.Count + 1
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"

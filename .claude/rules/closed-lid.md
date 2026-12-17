@@ -11,7 +11,7 @@ paths:
 - `closed-lid.ps1 -Install`, run elevated as the logged-in user: a logon task
   plugs RustDesk's virtual display (usbmmidd) in while no display is
   attached and takes it out once a real one is. Log:
-  `%LOCALAPPDATA%\dasio\closed-lid.log`. Needs RustDesk's driver.
+  `C:\Program Files\dasio\closed-lid\closed-lid.log`. Needs RustDesk's driver.
 - A virtual display plugged in by hand is gone after a reboot; that is why
   this came back every few weeks.
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
@@ -25,6 +25,9 @@ paths:
   on with its old code. `-Install`/`-Remove` end it by its command line.
 - PowerShell 5.1: `return` inside `$x = foreach (...)` in a function also
   returns what the loop already emitted (an array, not ''); collect with
-  `$x += ...` instead. `-Install` gives the tools folder to administrators
-  (icacls by SID: the groups have Slovak names on a Slovak Windows).
+  `$x += ...` instead. `-Install` copies the script to
+  `C:\Program Files\dasio\closed-lid\` (admin-only by default: the elevated task
+  must not run a file a user could change; no rights to set). Its log and
+  Add-Type's TEMP live there too (the elevated watch never compiles into
+  or writes through the user's folders).
 - songs-snv has it (17.12.2026). mbc uses `vmon.ps1` by hand so far.
