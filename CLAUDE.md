@@ -29,3 +29,4 @@ Design: `docs/design/2026-10-29-dante-asio-design.md`; MVP plan: `docs/plans/202
 - the kernel trace of an audio thread (`scripts/trace/`, capture, cut, readers) → `.claude/rules/kernel-trace.md` (auto-loads on its `paths:`)
 - the CI mutation gate (Windows glue, bounded loops, equivalent mutants, shards) → `.claude/rules/mutation-gate.md` (auto-loads on its `paths:`)
 - the boot wait for a calm Windows, the start-up counts kept apart (`phase=`) → `.claude/rules/startup-counts.md` (auto-loads on its `paths:`)
+- a PC with its lid closed or no monitor (the virtual display) → `.claude/rules/closed-lid.md` (auto-loads on its `paths:`)
