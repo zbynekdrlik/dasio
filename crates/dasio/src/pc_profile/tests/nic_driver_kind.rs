@@ -280,7 +280,7 @@ fn the_check_warns_when_the_nic_runs_another_version_of_its_family_s_driver() {
     let fine = pc(&[FOH_ID], Some("10.79.50.1003"), Some("Realtek"));
     assert_eq!(check(&e, &[], &fine), Vec::new());
     let want = "10.79.50.1003 from Realtek (rt640x64.inf)";
-    let why = "measured best; install it with install.ps1 -NicDriver <folder> (inside a dead-man on a one-NIC PC): FOH's driver store";
+    let why = "measured best; install it with install.ps1 -NicDriver <folder> (inside a dead-man whenever the PC's remote path runs on a NIC the driver's INF matches): FOH's driver store";
     let one = |r: &Pc, found: &str| {
         let got = check(&e, &[], r);
         assert_eq!(

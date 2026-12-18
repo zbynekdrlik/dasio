@@ -45,7 +45,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   with a gateway-ping watchdog, unbound TCP/IP from the base adapter and
   cut the PC off for the night. The Realtek NDIS driver itself under an
   EXISTING VLAN adapter keeps the base's bindings (songs-snv 18.12.2026,
-  the driver swapped under a dead-man, `pc-profile.md`).
+  the driver swapped under a dead-man, `pc-profile.md`). `install.ps1
+  -NicDriver` rolls back by itself on any miss it sees, but runs inside a
+  dead-man too whenever the PC's remote path runs on a NIC the driver's
+  INF matches (a second Realtek NIC takes the driver too).
 - **Elevated work runs only what non-administrators cannot change**
   (dasio#28 E19).
   - A bundle goes to an admin-only folder before `install.ps1` runs. That
@@ -165,8 +168,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   whole filter/network/baseline/NIC-driver block, so its Rust tests only match the script's text. A new Windows read
   there (a `Get-PnpDeviceProperty` key, a registry path) also gets a runtime check in `scripts/ci-service-test.ps1` on
   the runner's own adapter (the NIC driver step's two PnP reads are there), or it is first proven on a PC by running
-  the bundle's lines in the "fetch and check first" step. Text tests: pick needles unique in the whole file
-  (`if ($vlan -ne "0") {` also matches the filter step's `$tagged = ...`).
+  the bundle's lines in the "fetch and check first" step. Reads that are more than a line go into a bundled file
+  install.ps1 dot-sources and the runner runs as shipped: the NIC driver step's guard, `scripts/nic-driver-guard.ps1`
+  (`pc-profile.md`), whose every function `scripts/test_install_ps1.py` requires on the runner. Text tests: pick
+  needles unique in the whole file (`if ($vlan -ne "0") {` also matches the filter step's `$tagged = ...`).
 - **A script that loops forever is never run in the MCP shell's foreground**: the call times out after its limit
   and leaves the script's side effects (trace-run's `wpr -cancel` cancelled the hand-run ring, 28.11.2026). Start it
   detached with output to a file, or through its task.

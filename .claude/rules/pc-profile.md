@@ -136,8 +136,9 @@ paths:
   while a NIC-keyed entry reads as wanted, give ONE non-must problem
   `the Dante NIC's registry settings: written, NIC not restarted (...)`
   (`unreadable (...)` when a time cannot be read). It clears after the NIC
-  restarts; not must-have, since install.ps1 applies without restarting and
-  refuses only on exit 2. Key-level time: it cannot name the value. FOH's (0-3,
+  restarts; not must-have, since install.ps1 applies without restarting
+  (except right after its NIC driver step, below) and refuses only on exit
+  2. Key-level time: it cannot name the value. FOH's (0-3,
   base 0) and dsg's hand entries in their site profiles win until the
   rollout removes them; a site overrides all three or none (a lone base
   0 with the computed 3/3 reads 0-3 with 3 processors). The range holds
@@ -180,15 +181,17 @@ paths:
   from the Microsoft Update Catalog, update
   550e9b33-fbee-4f94-91be-35e40347bc1a), put inside the bundle folder.
   The earlier pin, 10.79.20.1003 `rt640x64sta.inf`, measured best on FOH
-  (dasio#1). `-NicDriver` is opt-in only: the adapter restarts (a
-  dead-man on a one-NIC PC). `pnputil /add-driver /install` gives the
+  (dasio#1). `-NicDriver` is opt-in only: the adapter restarts (inside a
+  dead-man whenever the PC's remote path runs on a NIC the driver's INF
+  matches). `pnputil /add-driver /install` gives the
   driver to EVERY device the INF matches: a second Realtek NIC (often the
   remote path) restarts too, and a running instance loses its NIC (the
   step is before the instance's stop). `hardware_ids` must name the device (`&DEV_`/`&PID_`),
   never a vendor alone; `why` is required. The package's SHA256 are the
   trust anchor; the signer CN only adds Windows' own catalog check.
-  pnputil keeps a driver Windows ranks higher: install.ps1 refuses after
-  the read-back; force the pinned one (the swap recipe below). A site
+  pnputil keeps a driver Windows ranks higher: install.ps1 rolls back and
+  refuses after the read-back; force the pinned one (the swap recipe
+  below). A site
   `[[nic_driver]]` with the same `family` wins (dsg pins its own
   10.79.50.1003 export); it needs 0.1.121+ on the PC. A new pinned
   package: read its files' SHA256 and the catalog's
@@ -212,12 +215,61 @@ paths:
     adapter kept its address. The iem-snv TCP/IP loss (10.11.2026) came
     from CREATING a VLAN in Realtek's GUI (8169DiagV2), not from the driver
     under an existing VLAN adapter. So `install.ps1 -NicDriver` runs under
-    layout A, and with Dante tagged it checks after the install that the
-    base NIC (the adapter with `nic_guid`'s GUID) still has `ms_tcpip`
-    bound and enabled, else it throws and the operator's dead-man rolls the
-    driver back. The check covers the Dante NIC only: pnputil also gives the
-    driver to a second Realtek NIC the INF takes; read its bindings too. On
-    a one-NIC PC run `-NicDriver` inside a dead-man (`pc-operations.md`).
+    layout A, and the step guards itself (PR 314 review, 18.12.2026;
+    `scripts/nic-driver-guard.ps1`, bundled, dot-sourced only when
+    SHA256SUMS lists it):
+    - Before pnputil it reads every physical NIC (`Get-NetAdapter
+      -Physical`: pnputil gives the driver to every device the INF
+      matches) by InterfaceGuid: link, first hardware ID, the INF its
+      driver came from (`DEVPKEY_Device_DriverInfPath`, the one to go back
+      to) and the ComponentIDs of its enabled bindings (`ms_tcpip`,
+      `rtk_vlanpt`, `dasio_pacer`), plus the Dante interface's address
+      (`iface`, the VLAN adapter, state Preferred). The Dante NIC not
+      among them, an unread INF or hardware ID, or the address not held
+      refuses with nothing changed. So does a Dante leg on another adapter
+      than the NIC (the VLAN adapter) holding its address from DHCP
+      (`PrefixOrigin`): it takes a new MAC at each restart of the base
+      (`pc-operations.md`), the lease would not come back and the step
+      would roll back. Each NIC's line (INF, hardware ID, link, bindings)
+      goes to the log, readable even when install.ps1 dies midway. The
+      rollback is compiled then too (`Add-Type` of newdev.dll
+      `UpdateDriverForPlugAndPlayDevicesW`, flags 5 = `INSTALLFLAG_FORCE` |
+      `INSTALLFLAG_NONINTERACTIVE`: as SYSTEM a dialog nobody sees would
+      hold the rollback, so it fails instead; TEMP/TMP on the admin-only
+      `C:\ProgramData\dasio\tmp` meanwhile).
+    - After pnputil it polls up to 60 s until the pinned version runs and
+      every NIC is up again (if it was) with every binding it had, and the
+      address is back: the restarted adapter's bindings return a moment
+      after its driver. A read that fails while an adapter restarts is that
+      poll's miss, and the wait goes on. Then it judges; pnputil's exit
+      code is logged.
+    - After the baseline step's `apply` the Dante NIC restarts
+      (`Restart-NetAdapter` on `nic_guid`'s adapter: the driver change
+      reset its settings, the apply's values take effect only after a
+      restart, songs-snv 18.12.2026), then the same wait and judgement,
+      the pinned version included (a dead-man that rolled the driver back
+      meanwhile is a miss).
+    - Any miss (pnputil's exit, another version, a NIC gone or down, a
+      lost binding, the address, an error reading them) rolls back by
+      itself: each NIC on another INF is forced back onto its recorded
+      one, else `pnputil /delete-driver <new oem> /uninstall /force`; it
+      waits up to 60 s for the PC as it was, and the throw names the
+      misses, what was rolled back and whether the PC is `back as before`.
+      The instance is never touched then (the step is before its stop).
+    - CI cannot run it on a real NIC (the runner's NIC carries the job, and
+      `-TestClock` skips the step): `ci-service-test.ps1` dot-sources the
+      bundle's own guard and runs its reads on the runner's NIC (the INF
+      against its class key's `InfPath`), each miss on a changed copy of
+      the snapshot, the rollback on an unchanged runner, and the forced
+      install with a hardware ID no device has (`ERROR_NO_SUCH_DEVINST`,
+      nothing changed). `Restart-NetAdapter` is not run there.
+    Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
+    on a NIC the driver's INF matches (`pc-operations.md`): the guard does
+    not cover install.ps1 itself dying midway. The dead-man covers the
+    whole install, not a fixed sum of the step's waits (the apply can run
+    `[[absent]]` uninstallers, up to 10 min each): write `keep` only after
+    `install.done` and a read through the LAN, with a window of at least
+    15 min, so it never rolls back while the guard still waits.
   - **The swap recipe** (songs-snv 18.12.2026, dasio#296): Windows keeps a
     driver it ranks higher than the pinned one (there `rt68cx21x64`
     1168.21), so `pnputil /add-driver /install` leaves the NIC on it and
@@ -230,7 +282,7 @@ paths:
     Write `keep` only after an MCP read through the LAN works. The swap
     resets the NIC's advanced settings: the device then refuses to start
     (must-have items) until `pc-profile apply` (as SYSTEM) and a NIC
-    restart.
+    restart (`install.ps1 -NicDriver` does both itself).
 - **`apply` never writes a driver's own values** (dasio#26, 0.1.190): in a driver's class key (`{nic_class}` or a
   literal `HKLM\SYSTEM\CurrentControlSet\Control\Class\...`), `DriverVersion`, `ProviderName`, `DriverDate`,
   `DriverDateData`, `DriverDesc`, `InfPath`, `InfSection`, `InfSectionExt`, `MatchingDeviceId` and `ComponentId` are

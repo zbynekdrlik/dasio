@@ -70,15 +70,78 @@ if ($driverExit -ne 0 -or -not ($driverVerdict -match "is of no family the basel
     throw "dasio's verdict on the runner NIC's driver (exit $driverExit): $($driverVerdict -join ' ')"
 }
 Write-Output "runner NIC: driver $runnerSvc, $($runnerIds.Count) hardware IDs; $($driverVerdict -join ' ')"
-# install.ps1's TCP/IP check after a NIC driver install with Dante tagged
-# (dasio#298): the same read, the adapter found by its GUID, on the runner's
-# adapter, which carries the runner's address, so its TCP/IP must read bound.
-$runnerBase = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $runnerNic.InterfaceGuid } | Select-Object -First 1
-$runnerLan = Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $runnerBase.Name } | Select-Object -First 1
-if (-not $runnerLan -or -not $runnerLan.Enabled) {
-    throw "the runner NIC's TCP/IP binding read: no enabled ms_tcpip binding on '$($runnerBase.Name)' ($($runnerNic.InterfaceGuid)), which holds $ip"
+# The guard of install.ps1's NIC driver step (dasio#298, PR #314 review):
+# the bundle's own nic-driver-guard.ps1, the functions install.ps1 runs, on
+# the runner. Its adapter carries the runner's address, so it is up with
+# TCP/IP bound; the INF read is checked against its class key.
+. (Join-Path $Bundle "nic-driver-guard.ps1")
+$nicState = Get-NicState
+$mine = $nicState[$runnerNic.InterfaceGuid]
+if (-not $mine) {
+    throw "the NIC guard's read: '$iface' ($($runnerNic.InterfaceGuid)) is not among the physical NICs: $(($nicState.Values | ForEach-Object { $_.Name }) -join ', ')"
 }
-Write-Output "runner NIC: TCP/IP (ms_tcpip) bound to '$($runnerBase.Name)'"
+$classKey = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$($runnerNic.PnPDeviceID)" -Name Driver).Driver
+$classInf = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$classKey" -Name InfPath).InfPath
+if (-not $mine.Up -or $mine.Bindings -notcontains "ms_tcpip" -or $mine.HardwareId -ne $runnerIds[0] -or $mine.Name -cne $iface -or
+    -not $mine.Inf -or $mine.Inf -ne $classInf -or -not (Test-Path -LiteralPath (Join-Path $env:windir "INF\$($mine.Inf)"))) {
+    throw "the NIC guard's read of '$iface': up $($mine.Up), bindings '$($mine.Bindings -join ', ')', hardware ID '$($mine.HardwareId)', INF '$($mine.Inf)' (class key: '$classInf')"
+}
+Write-Output "runner NIC: $($nicState.Count) physical; '$iface' up, INF $($mine.Inf), bindings $($mine.Bindings -join ', ')"
+# The install's log line per NIC, and how the Dante address was given (the
+# runner's from Azure's DHCP or set by hand: a PrefixOrigin either way).
+$logged = @(Format-NicState $nicState)
+$mineLine = "'$iface' ($($runnerNic.InterfaceGuid)): up True, INF $($mine.Inf), hardware ID $($mine.HardwareId), bindings $($mine.Bindings -join ', ')"
+if ($logged.Count -ne $nicState.Count -or $logged -cnotcontains $mineLine) { throw "the NIC guard's log lines: $($logged -join ' | ')" }
+$origin = Get-NicOrigin $iface $ip
+if (@("Dhcp", "Manual", "WellKnown", "Other", "RouterAdvertisement") -cnotcontains $origin) { throw "the NIC guard's read of how '$iface' got $ip`: '$origin'" }
+if ((Get-NicOrigin $iface "192.0.2.77") -ne "") { throw "the NIC guard reads an origin for an address '$iface' does not hold" }
+Write-Output "runner NIC: '$iface' holds $ip from $origin"
+# Nothing missing on an unchanged runner; each loss named on its own.
+function Copy-NicState($State) {
+    $copy = @{}
+    foreach ($key in $State.Keys) { $copy[$key] = $State[$key].PSObject.Copy() }
+    $copy
+}
+function Assert-NicMiss($After, [string]$Address, [string[]]$Want, [string]$What) {
+    $got = @(Get-NicMiss $nicState $After $iface $Address)
+    if (($got -join "|") -cne ($Want -join "|")) { throw "the NIC guard, ${What}: '$($got -join '|')', not '$($Want -join '|')'" }
+}
+$guid = $runnerNic.InterfaceGuid
+Assert-NicMiss (Get-NicState) $ip @() "an unchanged runner"
+$cut = Copy-NicState $nicState
+$cut[$guid].Bindings = @($cut[$guid].Bindings | Where-Object { $_ -ne "ms_tcpip" })
+Assert-NicMiss $cut $ip @("'$iface' no longer has ms_tcpip bound") "TCP/IP unbound"
+$down = Copy-NicState $nicState
+$down[$guid].Up = $false
+Assert-NicMiss $down $ip @("'$iface' is not up") "the link down"
+$gone = Copy-NicState $nicState
+$gone.Remove($guid)
+Assert-NicMiss $gone $ip @("'$iface' ($guid) is gone") "the adapter gone"
+Assert-NicMiss $nicState "192.0.2.77" @("'$iface' does not hold 192.0.2.77") "another address"
+$kept = @(Wait-NicKept $nicState $iface $ip { $true } 10)
+if ($kept.Count) { throw "the NIC guard's wait on an unchanged runner: $($kept -join '; ')" }
+# A read that fails in every poll is a miss at the deadline, never a throw.
+$failed = @(Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3)
+if (($failed -join "|") -cne "reading the NICs failed: a read failed") { throw "the NIC guard's wait with a failing read: '$($failed -join '|')'" }
+# Only the first read fails: the wait goes on and ends with nothing missing.
+$script:polls = 0
+$recovered = @(Wait-NicKept $nicState $iface $ip { $script:polls++; if ($script:polls -eq 1) { throw "a read failed" }; $true } 10)
+if ($recovered.Count -or $script:polls -lt 2) { throw "the NIC guard's wait stopped at a failing read: '$($recovered -join '|')' after $script:polls polls" }
+if (@(Get-NicMoved $nicState).Count) { throw "the NIC guard sees a driver INF moved on an unchanged runner" }
+$undo = Undo-NicDriver $nicState $iface $ip
+if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
+# The rollback's forced install compiles in an admin-only TEMP (TEMP and TMP
+# back after it) and reaches newdev.dll: a hardware ID no device has fails
+# with ERROR_NO_SUCH_DEVINST and changes nothing.
+$guardTemp = Join-Path $bundles "ci-guard-tmp"
+New-AdminOnlyFolder $guardTemp
+$tempBefore = "$env:TEMP|$env:TMP"
+Initialize-NicRollback $guardTemp
+if ("$env:TEMP|$env:TMP" -ne $tempBefore) { throw "Initialize-NicRollback left TEMP/TMP at $env:TEMP|$env:TMP, not $tempBefore" }
+$forced = [DasioNewDev]::Force("PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF", (Join-Path $env:windir "INF\$($mine.Inf)"))
+if ($forced -ne -536870389) { throw "the forced install for a hardware ID no device has: $('0x{0:X8}' -f $forced), not ERROR_NO_SUCH_DEVINST 0xE000020B" }
+if (@(Get-NicMoved $nicState).Count) { throw "the forced install for no device moved a driver INF" }
+Write-Output "runner NIC: the NIC guard reads and judges as install.ps1 does, its rollback finds nothing to undo here, and the forced install reaches newdev.dll"
 # The bundle ships dstack's Dante-leg script (dasio#298).
 if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }
 
@@ -115,6 +178,13 @@ Assert-Refused { & (Join-Path $Bundle "install.ps1") -Instance $instance -Config
 Assert-Refused { & (Join-Path $Bundle "install.ps1") -Instance $instance -Iface "dasio-no-such-interface" -Config $cfg -Name "ci-asio-dante" -TestClock } "has 0 IPv4 addresses"
 # A real clock needs dasio's NDIS filter bound to the adapter (dasio#125); the runner has none.
 Assert-Refused { & (Join-Path $Bundle "install.ps1") -Instance $instance -Ip $ip -Config $cfg -Name "ci-asio-dante" } "dasio_pacer\) is not bound to"
+# The NIC driver step's guard runs from the bundle only when SHA256SUMS lists
+# it, its hash and writers checked like every bundle file's (dasio#298).
+$unlisted = Join-Path $bundles "ci-unlisted"
+New-AdminOnlyFolder $unlisted
+Copy-Item -Force (Join-Path $Bundle "*") $unlisted
+Get-Content (Join-Path $Bundle "SHA256SUMS") | Where-Object { $_ -notmatch "  nic-driver-guard\.ps1$" } | Set-Content -Path (Join-Path $unlisted "SHA256SUMS")
+Assert-Refused { & (Join-Path $unlisted "install.ps1") -Instance $instance -Ip $ip -Config $cfg -Name "ci-asio-dante" -TestClock } "SHA256SUMS does not list nic-driver-guard\.ps1"
 
 # Elevated, the install runs only what non-administrators cannot change
 # (dasio#28 E19). Refused before anything changes: a bundle in a folder
