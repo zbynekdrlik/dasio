@@ -251,18 +251,41 @@ paths:
       meanwhile is a miss).
     - Any miss (pnputil's exit, another version, a NIC gone or down, a
       lost binding, the address, an error reading them) rolls back by
-      itself: each NIC on another INF is forced back onto its recorded
-      one, else `pnputil /delete-driver <new oem> /uninstall /force`; it
-      waits up to 60 s for the PC as it was, and the throw names the
-      misses, what was rolled back and whether the PC is `back as before`.
-      The instance is never touched then (the step is before its stop).
+      itself, each NIC on its own (its INF read up to 5 times, 2 s apart;
+      a NIC still unread is named and the next one rolled back). A NIC on
+      another INF is forced back onto its recorded one only when every
+      present device with its hardware ID (hardware or compatible IDs:
+      the force moves them all) was recorded on that same INF. The force
+      installs from the package's driver store copy
+      (`Get-WindowsDriver -Online` `OriginalFileName`, `-All` for an
+      inbox INF): `%windir%\INF\oemNN.inf` is the published INF without
+      the package's files. When it cannot force,
+      `pnputil /delete-driver <new oem> /uninstall /force` runs only when
+      no recorded NIC ran that package before the install (it strips
+      every device running it). Else no automatic step: the throw says
+      `not rolled back automatically: <why>; the dead-man rolls back`.
+      After a force, a package the install staged (not among the store's
+      published names read before pnputil) leaves the store with
+      `pnputil /delete-driver <new oem>` (no `/uninstall`; pnputil
+      refuses while a device runs it): Windows ranks it higher, so a
+      rescan or reboot would bring it back. It waits up to 60 s for the PC
+      as it was, and the throw names the misses, what was rolled back,
+      what was not, and whether the PC is `back as before`. The instance
+      is never touched then (the step is before its stop). The force by
+      hand (the swap recipe, a proof under a dead-man): dot-source the
+      guard, `Initialize-NicRollback <admin-only folder>`, then
+      `Invoke-NicForce <hardware ID> <published INF>` (`Resolve-NicInf`
+      alone reads the store copy).
     - CI cannot run it on a real NIC (the runner's NIC carries the job, and
       `-TestClock` skips the step): `ci-service-test.ps1` dot-sources the
       bundle's own guard and runs its reads on the runner's NIC (the INF
       against its class key's `InfPath`), each miss on a changed copy of
-      the snapshot, the rollback on an unchanged runner, and the forced
-      install with a hardware ID no device has (`ERROR_NO_SUCH_DEVINST`,
-      nothing changed). `Restart-NetAdapter` is not run there.
+      the snapshot, the force's two refusals (a device not recorded, one
+      recorded on another INF) on its own NIC, the store's published
+      names, the rollback on an unchanged runner, and the forced install
+      from its NIC's driver store copy with a hardware ID no device has
+      (`ERROR_NO_SUCH_DEVINST`, nothing changed). `Restart-NetAdapter` is
+      not run there.
     Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
     on a NIC the driver's INF matches (`pc-operations.md`): the guard does
     not cover install.ps1 itself dying midway. The dead-man covers the
@@ -278,7 +301,8 @@ paths:
     `oemNN.inf`), then newdev.dll `UpdateDriverForPlugAndPlayDevicesW(<the
     NIC's hardware ID>, <that inf>, INSTALLFLAG_FORCE)`; rollback (no
     `keep` file, and from a boot trigger too): force the old oem inf the
-    same way, else `pnputil /delete-driver <new oem> /uninstall /force`.
+    same way (from its driver store copy, `Invoke-NicForce`), else
+    `pnputil /delete-driver <new oem> /uninstall /force`.
     Write `keep` only after an MCP read through the LAN works. The swap
     resets the NIC's advanced settings: the device then refuses to start
     (must-have items) until `pc-profile apply` (as SYSTEM) and a NIC

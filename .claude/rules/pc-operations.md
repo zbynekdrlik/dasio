@@ -46,9 +46,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   cut the PC off for the night. The Realtek NDIS driver itself under an
   EXISTING VLAN adapter keeps the base's bindings (songs-snv 18.12.2026,
   the driver swapped under a dead-man, `pc-profile.md`). `install.ps1
-  -NicDriver` rolls back by itself on any miss it sees, but runs inside a
-  dead-man too whenever the PC's remote path runs on a NIC the driver's
-  INF matches (a second Realtek NIC takes the driver too).
+  -NicDriver` rolls back by itself on any miss it sees, where that moves
+  only NICs it recorded (else it leaves the rollback to the dead-man), so
+  it runs inside a dead-man too whenever the PC's remote path runs on a NIC
+  the driver's INF matches (a second Realtek NIC takes the driver too).
 - **Elevated work runs only what non-administrators cannot change**
   (dasio#28 E19).
   - A bundle goes to an admin-only folder before `install.ps1` runs. That
