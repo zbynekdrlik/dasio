@@ -269,8 +269,10 @@ paths:
       (it strips every device running it). Else no automatic step: the
       throw says `not rolled back automatically: <why>; the dead-man rolls
       back`.
-      After a force, a package the install staged (not among the store's
-      published names read before pnputil) leaves the store with
+      At the end, after a force or with no NIC moved (pnputil exit 259 or a
+      failure, a lost binding or address), every package the install staged
+      (not among the store's published names read before pnputil, read
+      again after the loop) leaves the store with
       `pnputil /delete-driver <new oem>` (no `/uninstall`; pnputil
       refuses while a device runs it, a refusal is named as not rolled
       back): Windows ranks it higher, so a rescan or reboot would bring it

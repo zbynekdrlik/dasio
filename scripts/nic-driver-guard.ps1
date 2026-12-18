@@ -221,11 +221,11 @@ function Get-NicForceBlock($Before, $Was) {
 # best driver back), only when no recorded NIC ran that package before the
 # install and the install staged it (else a device that is no recorded NIC
 # may have run it). Else no automatic step: the operator's dead-man rolls
-# back. A package the install staged ($Staged: Get-NicStaged before it;
-# not given = every package counts as staged before) leaves the store after
-# a force (pnputil /delete-driver without /uninstall, which
-# refuses while any device runs it), else Windows would rank it higher
-# again. Then it waits up to 60 s for the PC as $Before found it. Returns one
+# back. Every package the install staged ($Staged: Get-NicStaged before it;
+# not given = every package counts as staged before) leaves the store at
+# the end, after a force or with no NIC moved (pnputil /delete-driver
+# without /uninstall, which refuses while any device runs it), else Windows
+# would rank it higher again. Then it waits up to 60 s for the PC as $Before found it. Returns one
 # text: what it did and whether the PC is back as before. It never throws:
 # a rollback error is part of that text.
 function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$Staged) {
@@ -271,6 +271,17 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
                 }
             } catch {
                 $notDone += "'$($was.Name)': $($_.Exception.Message)"
+            }
+        }
+        # Every package this install staged leaves the store, also when no
+        # NIC moved (pnputil 259 or a failure, a lost binding or address):
+        # a rescan or reboot could pick it up later. pnputil refuses while
+        # a device still runs one, which is then named below.
+        if ($null -ne $Staged) {
+            try {
+                foreach ($oem in @(Get-NicStaged | Where-Object { $Staged -notcontains $_ -and $_ -like "oem*.inf" })) { $unstage += $oem }
+            } catch {
+                $notDone += "reading the driver store for packages this install staged failed: $($_.Exception.Message)"
             }
         }
         foreach ($oem in @($unstage | Sort-Object -Unique | Where-Object { $deleted -notcontains $_ })) {
