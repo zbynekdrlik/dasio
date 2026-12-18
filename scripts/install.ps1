@@ -464,19 +464,12 @@ if (-not $TestClock) {
     # again by the baseline step right after. On a PC with one NIC, run the
     # install inside a dead-man that rolls the driver back (pnputil
     # /delete-driver <new oem> /uninstall /force) unless a keep file comes.
-    # Dante tagged over the NIC (layout A, the standard everywhere, owner
-    # 18.12.2026) takes the driver: under songs-snv's existing Realtek VLAN
-    # adapter the base NIC kept TCP/IP and its untagged LAN (18.12.2026,
-    # dasio#298); the iem-snv loss of 10.11.2026 came from creating a VLAN
-    # in Realtek's GUI. Checked after the install all the same.
-    # Windows keeps a driver it ranks higher than the pinned one (songs-snv:
-    # Realtek's NetAdapterCx rt68cx21x64 1168.21 on its RTL8168), and the
-    # read-back below refuses. Force the pinned one inside the dead-man, as
-    # SYSTEM: newdev.dll UpdateDriverForPlugAndPlayDevicesW(<the NIC's
-    # hardware ID>, <the package's inf after pnputil /add-driver>,
-    # INSTALLFLAG_FORCE); the dead-man's rollback forces the old oem inf
-    # the same way, else pnputil /delete-driver <new oem> /uninstall /force.
-    # Then run the install again.
+    # Dante tagged over the NIC (layout A) takes the driver (songs-snv
+    # 18.12.2026, dasio#298); TCP/IP on the base NIC is checked after it.
+    # A driver Windows ranks higher stays: force the pinned one in the
+    # dead-man as SYSTEM, newdev.dll UpdateDriverForPlugAndPlayDevicesW(<hw
+    # id>, <inf>, INSTALLFLAG_FORCE); rollback: force the old oem inf, else
+    # pnputil /delete-driver <new oem> /uninstall /force (pc-profile.md).
     if ($NicDriver) {
         $pkgDir = (Resolve-Path -LiteralPath $NicDriver).ProviderPath.TrimEnd('\')
         $bundleDir = (Resolve-Path -LiteralPath $here).ProviderPath.TrimEnd('\') + '\'
@@ -521,8 +514,8 @@ if (-not $TestClock) {
         if (@(0, 3010, 259) -notcontains $pnputil) {
             throw "the NIC driver step: pnputil /add-driver $inf /install failed (exit $pnputil); '$nicAlias' may have restarted; the instance was not touched"
         }
-        # The adapter comes back with the new driver; Windows keeps a newer
-        # one it ranks higher (remove that one first, on site).
+        # The adapter comes back with the new driver; one Windows ranks higher
+        # stays (the read-back refuses: force the pinned one, above).
         $deadline = (Get-Date).AddSeconds(60)
         do {
             Start-Sleep -Seconds 2
@@ -532,17 +525,15 @@ if (-not $TestClock) {
             throw "the NIC driver step: no adapter has the Dante NIC's GUID $adapterGuid after pnputil /add-driver $inf /install (exit $pnputil): read the new one with Get-NetAdapter and set nic_guid in the PC profile; the instance was not touched"
         }
         if ($nowVersion -ne $wantVersion) {
-            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (Windows ranks the driver it runs higher: force the pinned one inside a dead-man with UpdateDriverForPlugAndPlayDevicesW and INSTALLFLAG_FORCE, as the comment above this step says, then run the install again); the instance was not touched"
+            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (Windows ranks the driver it runs higher: force the pinned one inside a dead-man with INSTALLFLAG_FORCE, as the comment above this step says, then run the install again); the instance was not touched"
         }
-        # Dante tagged over this NIC: the untagged LAN on the base NIC, often
-        # the PC's only remote path, needs TCP/IP still bound to it. A driver
-        # that unbound it fails the install loudly, and the operator's
-        # dead-man rolls the driver back (no keep file).
+        # Dante tagged: the untagged LAN (often the only remote path) needs
+        # TCP/IP still on the base NIC, else the dead-man rolls back.
         if ($vlan -ne "0") {
             $base = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
             $lan = Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $base.Name } | Select-Object -First 1
             if (-not $lan -or -not $lan.Enabled) {
-                throw "the NIC driver step: TCP/IP (ms_tcpip) left '$nicAlias' after pnputil /add-driver $inf /install (exit $pnputil), Dante tagged (VLAN $vlan) over it: its untagged LAN is gone; let the dead-man roll the driver back (no keep file); the instance was not touched"
+                throw "the NIC driver step: no enabled TCP/IP (ms_tcpip) binding read on '$nicAlias' after pnputil /add-driver $inf /install (exit $pnputil), Dante tagged (VLAN $vlan) over it: its untagged LAN is cut; let the dead-man roll the driver back (no keep file); the instance was not touched"
             }
             Write-Output "the NIC driver step: '$($base.Name)' keeps TCP/IP under Dante's VLAN $vlan"
         }

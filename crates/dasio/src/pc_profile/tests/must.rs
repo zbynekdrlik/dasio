@@ -704,12 +704,13 @@ fn install_ps1_refuses_another_nic_driver_and_checks_tcp_ip_after_the_ndis_drive
     );
     // The forced install for a driver Windows ranks lower, and its
     // rollback, stay written down beside the dead-man.
-    let force = at("UpdateDriverForPlugAndPlayDevicesW");
+    let force = at("newdev.dll UpdateDriverForPlugAndPlayDevicesW");
     let opt_in = at("if ($NicDriver) {");
     let pnputil = at("& pnputil.exe /add-driver");
     let back = at("if ($nowVersion -ne $wantVersion) {");
     let tcpip = at("-ComponentID ms_tcpip");
-    let lost = at("throw \"the NIC driver step: TCP/IP (ms_tcpip) left '$nicAlias'");
+    let lost =
+        at("throw \"the NIC driver step: no enabled TCP/IP (ms_tcpip) binding read on '$nicAlias'");
     let other = at("} else {\n        # The Dante NIC's driver is must-have (dasio#298");
     let service = at("-KeyName DEVPKEY_Device_Service).Data");
     let judged = at("$driver = @(& (Join-Path $here \"dasio.exe\") @driverArgs)");

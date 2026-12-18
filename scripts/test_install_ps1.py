@@ -149,6 +149,19 @@ class DanteOnANetworkOfItsOwn(unittest.TestCase):
         self.assertIn('Copy-FileRetry (Join-Path $here "dante-leg.ps1") $bin', CODE)
 
 
+class TcpIpAfterTheNicDriver(unittest.TestCase):
+    """dasio#298: with Dante tagged, the NIC driver step checks TCP/IP on the base NIC; CI runs the same read."""
+
+    READ = r"Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue \| Where-Object \{ \$_\.Name -ceq \$(\w+)\.Name \} \| Select-Object -First 1"
+
+    def test_the_runner_reads_the_binding_as_the_install_does(self):
+        for text, base in ((CODE, "base"), (CI_TEST, "runnerBase")):
+            found = re.findall(self.READ, text)
+            self.assertEqual(found, [base])
+            self.assertRegex(text, r"\$%s = Get-NetAdapter \| Where-Object \{ \$_\.InterfaceGuid -eq \$\w+(\.InterfaceGuid)? \}" % base)
+            self.assertRegex(text, r"if \(-not \$(\w+) -or -not \$\1\.Enabled\) \{\n\s*throw ")
+
+
 class DriverFixDelivery(unittest.TestCase):
     """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
 
