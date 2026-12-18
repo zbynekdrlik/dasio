@@ -291,7 +291,9 @@ paths:
       names, the rollback on an unchanged runner, and the forced install
       from its NIC's driver store copy with a hardware ID no device has
       (`ERROR_NO_SUCH_DEVINST`; no INF moved, the store's packages the
-      same). `Restart-NetAdapter` is
+      same). The runner (18.12.2026) has two netvsc NICs with the same first
+      hardware ID, both recorded on `wnetvsc.inf`, so the force's gate
+      passes there and both refusals are read as exact texts. `Restart-NetAdapter` is
       not run there.
     Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
     on a NIC the driver's INF matches (`pc-operations.md`): the guard does
