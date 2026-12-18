@@ -40,11 +40,12 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   one detached dead-man script. The script makes the change, then undoes
   it unless a `keep` file appears within N seconds. Create `keep` only after
   an MCP read through the new path works. Never guess health from "the
-  gateway answers": a router answers over any leg. Read the driver's VLAN
-  behaviour first: Realtek's PCIe driver unbinds TCP/IP from the base
-  adapter at the first VLAN (USB NICs may not). On iem-snv (10.11.2026) a
-  VLAN added through the GUI with a gateway-ping watchdog cut the PC off
-  for the night.
+  gateway answers": a router answers over any leg. Never create a VLAN in
+  Realtek's GUI (8169DiagV2): on iem-snv (10.11.2026) a VLAN added there,
+  with a gateway-ping watchdog, unbound TCP/IP from the base adapter and
+  cut the PC off for the night. The Realtek NDIS driver itself under an
+  EXISTING VLAN adapter keeps the base's bindings (songs-snv 18.12.2026,
+  the driver swapped under a dead-man, `pc-profile.md`).
 - **Elevated work runs only what non-administrators cannot change**
   (dasio#28 E19).
   - A bundle goes to an admin-only folder before `install.ps1` runs. That
@@ -176,28 +177,29 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`.
   For a soak, the MCP `Wait` tool caps at 300 s (use 240) and several
   `Wait` calls in one message run at the same time: send them one by one.
-- **A dasio PC on two networks** (owner, 16.12.2026, dasio#296): the site's
-  standard layout A, the LAN untagged on the physical NIC and Dante on a VLAN
-  adapter; dstack sets the VLAN and its rules up. dasio_pacer goes on the
-  PHYSICAL NIC (it cannot bind to a Realtek Virtual Adapter, no binding row
-  exists) and tags dasio's frames since 0.1.210 (dasio#151); `iface` is the
-  VLAN adapter, the profile's `nic_guid` the physical NIC. `dasio tx-nic --ip
-  <Dante address>` says which NIC and tag the start would use.
-  dsg alone stays on layout B (Dante UNTAGGED on the physical NIC, the LAN as
-  the tagged Realtek Virtual Adapter; owner 18.11.2026).
-  In layout B the Dante leg on the physical NIC can take DHCP with a fixed lease (its
-  MAC is stable) with `Set-NetIPInterface -IgnoreDefaultRoutes Enabled`
-  and metric 900; the LAN VLAN adapter takes a new random MAC at every base
-  restart, so its lease is not stable. Opening Realtek's 8169DiagV2 window
-  resets the base NIC twice (~5 s link drops each).
-  Give that LAN VLAN adapter a STATIC address outside the site's DHCP pool
-  (dsg at Poprad: 10.77.8.209/23, switched with a dead-man, keep written
-  through the new address): it then survives a reboot or a new random MAC
-  without anyone pinning the VMAC (18.11.2026, dasio#184). Dante Virtual
-  Soundcard cannot use a Realtek VLAN adapter at all (its interface list
-  offers only the physical NIC): a PC whose Dante is DVS needs Dante
-  untagged on the physical NIC, or no DVS (resolume-pp 18.11.2026: DVS
-  stopped after a move to its Dante70 VLAN adapter; owner: no DVS at PP).
+- **A dasio PC on two networks: layout A, everywhere** (owner 16.12.2026
+  and 18.12.2026, dasio#296: "vsade kde ma byt dante vlan tak musi byt ako
+  70 a obsluzna siet bez taggov"): the service LAN untagged on the physical
+  NIC, Dante tagged on VLAN 70 on a VLAN adapter; dstack sets the VLAN and
+  its rules up. Never propose another layout for a PC. dasio_pacer goes on
+  the PHYSICAL NIC (it cannot bind to a Realtek Virtual Adapter, no
+  binding row exists) and tags dasio's frames since 0.1.210 (dasio#151);
+  `iface` is the VLAN adapter, the profile's `nic_guid` the physical NIC.
+  `dasio tx-nic --ip <Dante address>` says which NIC and tag the start
+  would use. The Realtek NDIS driver (rt640x64) runs under it
+  (`pc-profile.md`, the `[[nic_driver]]` entry: songs-snv 18.12.2026).
+  dsg (read 18.12.2026) has no LAN VLAN: its Dante NIC is a Dante-only
+  port (static address, its own gateway) beside its SoundGrid port (no
+  IP), both on rt640x64 10.79.50.1003.
+  A Realtek VLAN adapter takes a new random MAC at every restart of the
+  base NIC (dsg 18.11.2026, dasio#184), so a DHCP lease on it is not
+  stable: give it a STATIC address outside the site's DHCP pool, switched
+  with a dead-man, keep written through the new address. Opening
+  Realtek's 8169DiagV2 window resets the base NIC twice (~5 s link drops
+  each). Dante Virtual Soundcard cannot use a Realtek VLAN adapter at all
+  (its interface list offers only the physical NIC), so DVS does not run
+  on a layout-A PC (resolume-pp 18.11.2026: DVS stopped after a move to
+  its Dante VLAN adapter; owner: no DVS at PP).
 - **An install run as SYSTEM writes SYSTEM's own HKCU** (`HKU\S-1-5-18`,
   which no one logs on with). Anything per-user it sets (dtray's Run value)
   needs a machine-wide place instead: dtray's autostart is one HKLM Run

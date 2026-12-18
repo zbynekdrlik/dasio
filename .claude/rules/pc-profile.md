@@ -166,35 +166,33 @@ paths:
   family) is a WARN "remove it". A site `[[nic_driver]]` of the same family
   keeps the baseline's `service` (one naming another driver does not
   load: a re-pin would be silent; state the deviation). Another version of the pinned
-  driver stays a WARN (FOH 10.79.50, dsg 10.80: newer Realtek wanted).
-  USB NICs match no entry. Realtek's PCIe NDIS driver unbinds TCP/IP from
-  the base NIC at the first Realtek VLAN, so a layout-A PC (LAN untagged on
-  the NIC, Dante on a VLAN adapter) cannot take it without moving to
-  layout B: `install.ps1 -NicDriver` refuses Dante tagged over the NIC
-  (it does not see a second Realtek NIC the INF also takes: one carrying a
-  Realtek VLAN loses TCP/IP the same way, check it first). On a one-NIC
-  PC run `-NicDriver` inside a dead-man (rollback `pnputil
-  /delete-driver <new oem> /uninstall /force`, `pc-operations.md`).
+  driver stays a WARN (newer Realtek wanted, owner 18.11.2026).
+  USB NICs match no entry.
   `version`, `provider` (checked, WARN + tray count), `inf`, `signer` (the
   catalog's CN) and every `files` name + SHA256 (checked only by
   `install.ps1 -NicDriver <folder>` through `dasio pc-profile nic-driver`,
   which refuses any extra, missing or changed file and any other signer).
-  The baseline pins FOH's Realtek 10.79.20.1003 `rt640x64sta.inf` for
-  RTL8125 and RTL8168. Realtek serves only its newest release (10.79 is
-  gone from realtek.com and absent from the Update Catalog), so the folder
-  is a copy of FOH's package (`pnputil /export-driver <oem inf> <folder>`,
-  FOH's oem name read with `pnputil /enum-drivers`), put inside the bundle
-  folder. `-NicDriver` is opt-in only: the adapter restarts, someone on
-  site. `pnputil /add-driver /install` gives the driver to EVERY device
-  the INF matches: a second Realtek NIC (often the remote path) restarts
-  too, and a running instance loses its NIC (the step is before the
-  instance's stop). `hardware_ids` must name the device (`&DEV_`/`&PID_`),
+  The baseline pins Realtek 10.79.50.1003 `rt640x64.inf` for RTL8125 and
+  RTL8168 (FOH, dsg and songs-snv run it, 18.12.2026; FOH's SHA256, read
+  on FOH and songs-snv). Realtek serves only its newest release, so the
+  folder is a copy of FOH's package (`pnputil /export-driver <oem inf>
+  <folder>`, FOH's oem name read with `pnputil /enum-drivers`; FOH took it
+  from the Microsoft Update Catalog, update
+  550e9b33-fbee-4f94-91be-35e40347bc1a), put inside the bundle folder.
+  The earlier pin, 10.79.20.1003 `rt640x64sta.inf`, measured best on FOH
+  (dasio#1). `-NicDriver` is opt-in only: the adapter restarts (a
+  dead-man on a one-NIC PC). `pnputil /add-driver /install` gives the
+  driver to EVERY device the INF matches: a second Realtek NIC (often the
+  remote path) restarts too, and a running instance loses its NIC (the
+  step is before the instance's stop). `hardware_ids` must name the device (`&DEV_`/`&PID_`),
   never a vendor alone; `why` is required. The package's SHA256 are the
-  trust anchor; the signer CN only adds Windows' own catalog check. pnputil keeps a newer driver Windows ranks higher (dsg's 10.80):
-  install.ps1 refuses after the read-back; remove that one first. A site
-  `[[nic_driver]]` with the same `family` wins (dsg measuring 10.80); it
-  needs 0.1.121+ on the PC. A new pinned package: read its files' SHA256
-  and the catalog's `Get-AuthenticodeSignature` on a PC running it.
+  trust anchor; the signer CN only adds Windows' own catalog check.
+  pnputil keeps a driver Windows ranks higher: install.ps1 refuses after
+  the read-back; force the pinned one (the swap recipe below). A site
+  `[[nic_driver]]` with the same `family` wins (dsg pins its own
+  10.79.50.1003 export); it needs 0.1.121+ on the PC. A new pinned
+  package: read its files' SHA256 and the catalog's
+  `Get-AuthenticodeSignature` on a PC running it.
   dsg 18.11.2026 (10.79.20 -> 10.79.50.1003, from a dead-man task: the
   old package stays in the driver store, so `pnputil /delete-driver
   <new oem> /uninstall /force` rolls back): the new driver set a second
@@ -202,8 +200,37 @@ paths:
   ON (hold every property of a NIC that matters, the SoundGrid port too,
   in the site profile), and the Dante leg's DHCP client sent no request
   any more (renew hung; switch sniff: nothing on 67/68), so the device
-  came up on link-local: give a Dante leg with a reserved lease its
-  static address instead (10.77.7.50/24, no gateway).
+  came up on link-local: give the Dante leg a static address instead.
+  - **Layout A only, and it takes the NDIS driver** (owner 18.12.2026:
+    "vsade kde ma byt dante vlan tak musi byt ako 70 a obsluzna siet bez
+    taggov": Dante tagged on VLAN 70, the service LAN untagged, on every
+    PC; never propose another layout). songs-snv (one RTL8168, Dante on
+    dstack's Realtek VLAN adapter) went from NetAdapterCx
+    `rt68cx21x64` to rt640x64 10.79.50.1003 under a dead-man on 18.12.2026
+    and no binding changed: the base kept `ms_tcpip` + `rtk_vlanpt` +
+    `dasio_pacer`, its untagged LAN address and gateway, and the VLAN
+    adapter kept its address. The iem-snv TCP/IP loss (10.11.2026) came
+    from CREATING a VLAN in Realtek's GUI (8169DiagV2), not from the driver
+    under an existing VLAN adapter. So `install.ps1 -NicDriver` runs under
+    layout A, and with Dante tagged it checks after the install that the
+    base NIC (the adapter with `nic_guid`'s GUID) still has `ms_tcpip`
+    bound and enabled, else it throws and the operator's dead-man rolls the
+    driver back. The check covers the Dante NIC only: pnputil also gives the
+    driver to a second Realtek NIC the INF takes; read its bindings too. On
+    a one-NIC PC run `-NicDriver` inside a dead-man (`pc-operations.md`).
+  - **The swap recipe** (songs-snv 18.12.2026, dasio#296): Windows keeps a
+    driver it ranks higher than the pinned one (there `rt68cx21x64`
+    1168.21), so `pnputil /add-driver /install` leaves the NIC on it and
+    install.ps1's read-back refuses. One detached dead-man script run as
+    SYSTEM: `pnputil /add-driver <the package's inf>` (it is published as
+    `oemNN.inf`), then newdev.dll `UpdateDriverForPlugAndPlayDevicesW(<the
+    NIC's hardware ID>, <that inf>, INSTALLFLAG_FORCE)`; rollback (no
+    `keep` file, and from a boot trigger too): force the old oem inf the
+    same way, else `pnputil /delete-driver <new oem> /uninstall /force`.
+    Write `keep` only after an MCP read through the LAN works. The swap
+    resets the NIC's advanced settings: the device then refuses to start
+    (must-have items) until `pc-profile apply` (as SYSTEM) and a NIC
+    restart.
 - **`apply` never writes a driver's own values** (dasio#26, 0.1.190): in a driver's class key (`{nic_class}` or a
   literal `HKLM\SYSTEM\CurrentControlSet\Control\Class\...`), `DriverVersion`, `ProviderName`, `DriverDate`,
   `DriverDateData`, `DriverDesc`, `InfPath`, `InfSection`, `InfSectionExt`, `MatchingDeviceId` and `ComponentId` are
@@ -234,8 +261,9 @@ paths:
     can cut a network path: the Dante NIC or a device it hangs on (its
     `CM_Get_Parent` chain); any PRESENT Net-class device
     (`CM_Get_Device_ID_List` class + present filter, whatever its address
-    or link: the remote path, layout B's LAN VLAN adapter, a VF under a
-    synthetic adapter, a Wintun adapter, KDNIC too), a device in its parent
+    or link: the remote path, a Realtek VLAN adapter (layout A's Dante
+    leg), a VF under a synthetic adapter, a Wintun adapter, KDNIC too), a
+    device in its parent
     chain or below it; a device whose removal stops one (its
     `DEVPKEY_Device_Children` and `DEVPKEY_Device_RemovalRelations`, each
     read whole in one `CM_Get_DevNode_PropertyW` call, followed down as
