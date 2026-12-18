@@ -70,6 +70,15 @@ if ($driverExit -ne 0 -or -not ($driverVerdict -match "is of no family the basel
     throw "dasio's verdict on the runner NIC's driver (exit $driverExit): $($driverVerdict -join ' ')"
 }
 Write-Output "runner NIC: driver $runnerSvc, $($runnerIds.Count) hardware IDs; $($driverVerdict -join ' ')"
+# install.ps1's TCP/IP check after a NIC driver install with Dante tagged
+# (dasio#298): the same read, the adapter found by its GUID, on the runner's
+# adapter, which carries the runner's address, so its TCP/IP must read bound.
+$runnerBase = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $runnerNic.InterfaceGuid } | Select-Object -First 1
+$runnerLan = Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $runnerBase.Name } | Select-Object -First 1
+if (-not $runnerLan -or -not $runnerLan.Enabled) {
+    throw "the runner NIC's TCP/IP binding read: no enabled ms_tcpip binding on '$($runnerBase.Name)' ($($runnerNic.InterfaceGuid)), which holds $ip"
+}
+Write-Output "runner NIC: TCP/IP (ms_tcpip) bound to '$($runnerBase.Name)'"
 # The bundle ships dstack's Dante-leg script (dasio#298).
 if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }
 
