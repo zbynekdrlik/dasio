@@ -367,7 +367,7 @@ pub fn check(entries: &[NicDriverEntry], deviations: &[Deviation], r: &dyn Reade
                     found: format!("{version} from {provider}"),
                     want: format!("{} from {} ({})", e.version, e.provider, e.inf),
                     why: format!(
-                        "{}; install it with install.ps1 -NicDriver <folder> (someone on site): {}",
+                        "{}; install it with install.ps1 -NicDriver <folder> (inside a dead-man on a one-NIC PC): {}",
                         e.why, e.source
                     ),
                     must: false,

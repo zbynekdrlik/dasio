@@ -4,7 +4,7 @@
 //! driver than the entry's `service` stops the device, unless the PC's
 //! site profile names that driver with its reason
 //! (`[[nic_driver_deviation]]`). Another version of the pinned driver
-//! stays a WARN (FOH 10.79.50, dsg 10.80).
+//! stays a WARN (newer Realtek releases are wanted, owner 18.11.2026).
 
 use super::super::nic_driver::{
     Deviation, Verdict, check, command, judge, site_services, validate_deviations,
@@ -15,14 +15,14 @@ use super::nic_driver_kind::{DSG_ID, FOH_ID, args, entry, pc};
 
 const FAMILY: &str = "Realtek PCIe (rt640x64)";
 const CX: &str = "rt68cx21x64";
-const WANT: &str = "rt640x64 10.79.20.1003 from Realtek (rt640x64sta.inf)";
+const WANT: &str = "rt640x64 10.79.50.1003 from Realtek (rt640x64.inf)";
 const MUST_WHY: &str = "measured best; a NIC of this family on another driver is must-have (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> (FOH's driver store)";
 
 fn deviation(family: &str, service: &str) -> Deviation {
     Deviation {
         family: family.into(),
         service: service.into(),
-        why: "layout A until its move to layout B".into(),
+        why: "Realtek's NetAdapterCx driver measured here first".into(),
     }
 }
 
@@ -141,7 +141,7 @@ fn a_stated_deviation_is_a_warn_that_says_why() {
             what: format!("the Dante NIC's driver ({FAMILY})"),
             found: format!("{CX} (1168.21.903.2024 from Realtek)"),
             want: WANT.into(),
-            why: "on purpose, this PC's site profile says: layout A until its move to layout B"
+            why: "on purpose, this PC's site profile says: Realtek's NetAdapterCx driver measured here first"
                 .into(),
             must: false,
         }]
@@ -162,8 +162,8 @@ fn a_deviation_that_does_nothing_says_remove_it() {
         must: false,
     };
     let d = deviation(FAMILY, CX);
-    // The NIC runs the pinned driver again (after its move to layout B).
-    let fine = pc(&[DSG_ID], Some("10.79.20.1003"), Some("Realtek"));
+    // The NIC runs the pinned driver again (the deviation left behind).
+    let fine = pc(&[DSG_ID], Some("10.79.50.1003"), Some("Realtek"));
     assert_eq!(
         check(&[entry()], std::slice::from_ref(&d), &fine),
         vec![unused(
@@ -205,7 +205,7 @@ fn a_deviation_that_does_nothing_says_remove_it() {
         unused(&intel, &format!("the Dante NIC ({FAMILY}) runs {CX}"))
     );
     // A driver not read.
-    let mut unread = pc(&[DSG_ID], Some("10.79.20.1003"), Some("Realtek"));
+    let mut unread = pc(&[DSG_ID], Some("10.79.50.1003"), Some("Realtek"));
     unread.nic_service = None;
     let got = check(&[entry()], std::slice::from_ref(&d), &unread);
     assert_eq!(
@@ -224,8 +224,8 @@ fn a_deviation_that_does_nothing_says_remove_it() {
 
 #[test]
 fn newer_versions_of_the_pinned_driver_stay_a_warn() {
-    // FOH 10.79.50, dsg 10.80: owner wants newer Realtek versions.
-    for v in ["10.79.50.1003", "10.80.20.407"] {
+    // Realtek's later releases: owner wants newer Realtek versions.
+    for v in ["10.79.60.1003", "10.80.20.407"] {
         let got = check(&[entry()], &[], &pc(&[FOH_ID], Some(v), Some("Realtek")));
         assert_eq!(got.len(), 1);
         assert!(!got[0].must, "{v}");
@@ -267,7 +267,7 @@ fn the_service_s_must_have_reaches_the_device_start() {
         texts.iter().any(
             |t| t.starts_with(&format!("the Dante NIC's driver ({FAMILY}): {CX} "))
                 && t.ends_with(
-                    "on purpose, this PC's site profile says: layout A until its move to layout B"
+                    "on purpose, this PC's site profile says: Realtek's NetAdapterCx driver measured here first"
                 )
         ),
         "{texts:#?}"
@@ -322,7 +322,7 @@ fn an_entry_s_service_when_given_is_not_empty() {
 #[test]
 fn a_site_profile_states_a_deviation_and_a_broken_one_does_not_load() {
     let site = parse(&format!(
-        "name = \"x\"\n[[nic_driver_deviation]]\nfamily = \"{FAMILY}\"\nservice = \"{CX}\"\nwhy = \"layout A\"\n"
+        "name = \"x\"\n[[nic_driver_deviation]]\nfamily = \"{FAMILY}\"\nservice = \"{CX}\"\nwhy = \"measured here\"\n"
     ))
     .unwrap();
     assert_eq!(
@@ -330,7 +330,7 @@ fn a_site_profile_states_a_deviation_and_a_broken_one_does_not_load() {
         vec![Deviation {
             family: FAMILY.into(),
             service: CX.into(),
-            why: "layout A".into(),
+            why: "measured here".into(),
         }]
     );
     assert_eq!(
@@ -382,7 +382,8 @@ fn a_site_entry_of_the_family_keeps_the_baseline_s_driver_unless_it_names_one() 
     let mut base = baseline_only(&baseline().unwrap());
     base.nic_driver = vec![entry()];
     let mut site = parse("name = \"dsg\"\n").unwrap();
-    // dsg's 10.80 entry, written before entries named their driver.
+    // A site entry of the family (a newer release measured on one PC),
+    // written before entries named their driver.
     let mut dsg = entry();
     dsg.family = "REALTEK PCIE (RT640X64)".into();
     dsg.version = "10.80.20.407".into();
@@ -498,7 +499,7 @@ fn nic_driver_command_judges_the_running_driver() {
         command(&e, &d, &running(CX)),
         (
             vec![format!(
-                "the Dante NIC runs {CX}, not {FAMILY}'s pinned rt640x64: on purpose, this PC's site profile says: layout A until its move to layout B"
+                "the Dante NIC runs {CX}, not {FAMILY}'s pinned rt640x64: on purpose, this PC's site profile says: Realtek's NetAdapterCx driver measured here first"
             )],
             0
         )
@@ -507,7 +508,7 @@ fn nic_driver_command_judges_the_running_driver() {
         command(&e, &[], &running(CX)),
         (
             vec![format!(
-                "REFUSED the Dante NIC runs {CX}, not {FAMILY}'s pinned rt640x64 (rt640x64sta.inf 10.79.20.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> (FOH's driver store), or say in this PC's site profile why it runs {CX}: [[nic_driver_deviation]] family = \"{FAMILY}\", service = \"{CX}\", why = \"...\""
+                "REFUSED the Dante NIC runs {CX}, not {FAMILY}'s pinned rt640x64 (rt640x64.inf 10.79.50.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> (FOH's driver store), or say in this PC's site profile why it runs {CX}: [[nic_driver_deviation]] family = \"{FAMILY}\", service = \"{CX}\", why = \"...\""
             )],
             2
         )
@@ -517,7 +518,7 @@ fn nic_driver_command_judges_the_running_driver() {
         command(&e, &d, &running("none")),
         (
             vec![format!(
-                "REFUSED the Dante NIC runs a driver whose service could not be read, not {FAMILY}'s pinned rt640x64 (rt640x64sta.inf 10.79.20.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> (FOH's driver store)"
+                "REFUSED the Dante NIC runs a driver whose service could not be read, not {FAMILY}'s pinned rt640x64 (rt640x64.inf 10.79.50.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> (FOH's driver store)"
             )],
             2
         )

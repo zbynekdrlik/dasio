@@ -23,14 +23,14 @@
 #   --service`, dasio#298) unless the PC's profile says why
 #   ([[nic_driver_deviation]]); -NicDriver puts the pinned one,
 # - with -NicDriver <folder> only (never by default: a NIC driver change
-#   restarts the adapter, so it runs with someone on site or inside a
-#   dead-man), refuses Dante tagged over the NIC (layout A: Realtek's NDIS
-#   driver unbinds TCP/IP from it at the first VLAN), and installs the
-#   Dante NIC family's pinned driver package before that step: the folder
+#   restarts the adapter, so on a one-NIC PC it runs inside a dead-man),
+#   installs the Dante NIC family's pinned driver package before that
+#   step, Dante tagged over the NIC (layout A) or not: the folder
 #   (inside this bundle folder) must be exactly the baseline's package,
 #   every file's SHA256 and the catalog's signer checked by `dasio pc-profile
 #   nic-driver` (dasio#128); refuses on any difference with nothing changed,
-#   and refuses when the adapter does not run the pinned version afterwards;
+#   and refuses when the adapter does not run the pinned version afterwards,
+#   or, with Dante tagged, when TCP/IP is no longer bound to the NIC;
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
@@ -464,15 +464,13 @@ if (-not $TestClock) {
     # again by the baseline step right after. On a PC with one NIC, run the
     # install inside a dead-man that rolls the driver back (pnputil
     # /delete-driver <new oem> /uninstall /force) unless a keep file comes.
+    # Dante tagged over the NIC (layout A) takes the driver (songs-snv
+    # 18.12.2026, dasio#298); TCP/IP on the base NIC is checked after it.
+    # A driver Windows ranks higher stays: force the pinned one in the
+    # dead-man as SYSTEM, newdev.dll UpdateDriverForPlugAndPlayDevicesW(<hw
+    # id>, <inf>, INSTALLFLAG_FORCE); rollback: force the old oem inf, else
+    # pnputil /delete-driver <new oem> /uninstall /force (pc-profile.md).
     if ($NicDriver) {
-        # Realtek's PCIe NDIS driver unbinds TCP/IP from the base NIC at the
-        # first Realtek VLAN (iem-snv 10.11.2026, pc-operations.md): with
-        # Dante tagged over this NIC (layout A) the untagged LAN on it, often
-        # the PC's only remote path, would go. Layout B first (dsg: Dante
-        # untagged on the NIC, the LAN on the VLAN adapter, dasio#298).
-        if ($vlan -ne "0") {
-            throw "the NIC driver step: Dante goes out tagged (VLAN $vlan) over '$nicAlias' (layout A): the pinned NDIS driver unbinds TCP/IP from that NIC at the first Realtek VLAN, so the untagged LAN on it would go; move the PC to layout B first (Dante untagged on the NIC, the LAN on a VLAN adapter, the switch port changed for it); nothing changed"
-        }
         $pkgDir = (Resolve-Path -LiteralPath $NicDriver).ProviderPath.TrimEnd('\')
         $bundleDir = (Resolve-Path -LiteralPath $here).ProviderPath.TrimEnd('\') + '\'
         if (-not ($pkgDir + '\').StartsWith($bundleDir, [System.StringComparison]::OrdinalIgnoreCase) -or ($pkgDir + '\') -eq $bundleDir) {
@@ -516,8 +514,8 @@ if (-not $TestClock) {
         if (@(0, 3010, 259) -notcontains $pnputil) {
             throw "the NIC driver step: pnputil /add-driver $inf /install failed (exit $pnputil); '$nicAlias' may have restarted; the instance was not touched"
         }
-        # The adapter comes back with the new driver; Windows keeps a newer
-        # one it ranks higher (remove that one first, on site).
+        # The adapter comes back with the new driver; one Windows ranks higher
+        # stays (the read-back refuses: force the pinned one, above).
         $deadline = (Get-Date).AddSeconds(60)
         do {
             Start-Sleep -Seconds 2
@@ -527,7 +525,17 @@ if (-not $TestClock) {
             throw "the NIC driver step: no adapter has the Dante NIC's GUID $adapterGuid after pnputil /add-driver $inf /install (exit $pnputil): read the new one with Get-NetAdapter and set nic_guid in the PC profile; the instance was not touched"
         }
         if ($nowVersion -ne $wantVersion) {
-            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (a newer driver Windows ranks higher stays: pnputil /delete-driver <its oem inf> /uninstall, on site, then run the install again); the instance was not touched"
+            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (Windows ranks the driver it runs higher: force the pinned one inside a dead-man with INSTALLFLAG_FORCE, as the comment above this step says, then run the install again); the instance was not touched"
+        }
+        # Dante tagged: the untagged LAN (often the only remote path) needs
+        # TCP/IP still on the base NIC, else the dead-man rolls back.
+        if ($vlan -ne "0") {
+            $base = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
+            $lan = Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $base.Name } | Select-Object -First 1
+            if (-not $lan -or -not $lan.Enabled) {
+                throw "the NIC driver step: no enabled TCP/IP (ms_tcpip) binding read on '$nicAlias' after pnputil /add-driver $inf /install (exit $pnputil), Dante tagged (VLAN $vlan) over it: its untagged LAN is cut; let the dead-man roll the driver back (no keep file); the instance was not touched"
+            }
+            Write-Output "the NIC driver step: '$($base.Name)' keeps TCP/IP under Dante's VLAN $vlan"
         }
         Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion"
     } else {
@@ -548,9 +556,7 @@ if (-not $TestClock) {
         $driverExit = $LASTEXITCODE
         $driver | ForEach-Object { Write-Output $_ }
         if ($driverExit -ne 0) {
-            # Under layout A, -NicDriver itself refuses (below): name the move first.
-            $first = if ($vlan -ne "0") { "move the PC to layout B (Dante untagged on '$nicAlias', the LAN on a VLAN adapter), then install with -NicDriver <folder>" } else { "install with -NicDriver <folder>" }
-            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): $first, or say in the PC profile why it runs that driver; nothing changed"
+            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder> (inside a dead-man on a one-NIC PC), or say in the PC profile why it runs that driver; nothing changed"
         }
     }
     & (Join-Path $here "dasio.exe") pc-profile apply

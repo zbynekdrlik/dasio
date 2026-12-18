@@ -65,12 +65,12 @@ fn nic_driver_accepts_the_pinned_package_and_refuses_any_other() {
         ok,
         (
             Some(0),
-            "the package is Realtek PCIe (rt640x64)'s pinned driver (rt640x64sta.inf 10.79.20.1003, signed by Microsoft Windows Hardware Compatibility Publisher)\nINF rt640x64sta.inf\nVERSION 10.79.20.1003\n".to_string()
+            "the package is Realtek PCIe (rt640x64)'s pinned driver (rt640x64.inf 10.79.50.1003, signed by Microsoft Windows Hardware Compatibility Publisher)\nINF rt640x64.inf\nVERSION 10.79.50.1003\n".to_string()
         )
     );
     assert_eq!(changed.0, Some(2), "{}", changed.1);
     assert!(
-        changed.1.starts_with("REFUSED this is not Realtek PCIe (rt640x64)'s pinned package (rt640x64sta.inf 10.79.20.1003 from "),
+        changed.1.starts_with("REFUSED this is not Realtek PCIe (rt640x64)'s pinned package (rt640x64.inf 10.79.50.1003 from "),
         "{}",
         changed.1
     );
@@ -109,7 +109,7 @@ fn nic_driver_refuses_another_running_driver_unless_the_site_profile_says_why() 
     let site = dir.join("pc-profile.toml");
     std::fs::write(
         &site,
-        "name = \"x\"\n[[nic_driver_deviation]]\nfamily = \"Realtek PCIe (rt640x64)\"\nservice = \"rt68cx21x64\"\nwhy = \"layout A\"\n",
+        "name = \"x\"\n[[nic_driver_deviation]]\nfamily = \"Realtek PCIe (rt640x64)\"\nservice = \"rt68cx21x64\"\nwhy = \"measured here\"\n",
     )
     .unwrap();
     let rtl8168 = r"PCI\VEN_10EC&DEV_8168&SUBSYS_189B1025&REV_15";
@@ -140,7 +140,7 @@ fn nic_driver_refuses_another_running_driver_unless_the_site_profile_says_why() 
     );
     assert_eq!(other.0, Some(2), "{}", other.1);
     assert!(
-        other.1.starts_with("REFUSED the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64 (rt640x64sta.inf 10.79.20.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> ("),
+        other.1.starts_with("REFUSED the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64 (rt640x64.inf 10.79.50.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> ("),
         "{}",
         other.1
     );
@@ -148,7 +148,7 @@ fn nic_driver_refuses_another_running_driver_unless_the_site_profile_says_why() 
         stated,
         (
             Some(0),
-            "the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64: on purpose, this PC's site profile says: layout A\n".to_string()
+            "the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64: on purpose, this PC's site profile says: measured here\n".to_string()
         )
     );
     assert_eq!(third.0, Some(2), "{}", third.1);

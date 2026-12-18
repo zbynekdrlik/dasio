@@ -175,9 +175,9 @@ pub fn merge(base: &Profile, site: &Profile) -> Profile {
         .cloned()
         .collect();
     // A site entry of a family the baseline pins keeps the baseline's
-    // driver (dasio#298: dsg's 10.80 entry): a PC on another driver states
-    // a [[nic_driver_deviation]], never a re-pin ([`load_merged`] refuses
-    // one naming another driver).
+    // driver (dasio#298: one written before entries named their driver): a
+    // PC on another driver states a [[nic_driver_deviation]], never a
+    // re-pin ([`load_merged`] refuses one naming another driver).
     nic_driver.extend(site.nic_driver.iter().map(|s| {
         let service = base
             .nic_driver
