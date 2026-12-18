@@ -52,9 +52,10 @@ pub struct NicDriverEntry {
     pub why: String,
     /// The driver service the package binds (the NIC's Enum key's
     /// `Service`, e.g. `rt640x64`, case ignored): a NIC of the family on
-    /// any other driver is must-have (dasio#298). A site entry of the same
-    /// family without one takes the baseline's ([`super::merge`]); an entry
-    /// with none judges only the version and provider.
+    /// any other driver is must-have (dasio#298). A site entry of a family
+    /// the baseline pins keeps the baseline's ([`super::merge`]; another
+    /// one does not load, [`site_services`]); an entry with none judges
+    /// only the version and provider.
     #[serde(default)]
     pub service: Option<String>,
 }
@@ -144,6 +145,30 @@ pub fn validate(e: &NicDriverEntry) -> Result<(), String> {
     let cats = e.files.iter().filter(|f| is_catalog(&f.name)).count();
     if cats != 1 {
         return fail(&format!("give exactly one .cat file, not {cats}"));
+    }
+    Ok(())
+}
+
+/// A site `[[nic_driver]]` of a family the baseline pins may not name
+/// another driver (dasio#298): that would re-pin the family silently; a PC
+/// on another driver states a [[`Deviation`]] instead. The same driver, or
+/// none (the baseline's is kept), is fine.
+pub fn site_services(base: &[NicDriverEntry], site: &[NicDriverEntry]) -> Result<(), String> {
+    for s in site {
+        let Some(have) = s.service.as_deref() else {
+            continue;
+        };
+        if let Some(pinned) = base
+            .iter()
+            .find(|b| b.family.eq_ignore_ascii_case(&s.family))
+            .and_then(|b| b.service.as_deref())
+            && !have.eq_ignore_ascii_case(pinned)
+        {
+            return Err(format!(
+                "nic_driver {:?}: service {have} is not the baseline's {pinned}; a PC that runs another driver says why in [[nic_driver_deviation]] (family, service, why)",
+                s.family
+            ));
+        }
     }
     Ok(())
 }
@@ -294,7 +319,8 @@ fn read_text(r: &dyn Reader, name: &str) -> String {
 /// out; a stated deviation one WARN quoting its reason; the pinned driver
 /// at another version or provider one WARN. Then a WARN for each
 /// deviation that does nothing. Nothing at all for a NIC not found (its
-/// own problem says that).
+/// own problem says that) or whose hardware IDs were not read (the Enum
+/// key's `HardwareID`, written by PnP for every device).
 pub fn check(entries: &[NicDriverEntry], deviations: &[Deviation], r: &dyn Reader) -> Vec<Problem> {
     let ids = r.nic_hardware_ids();
     if ids.is_empty() {

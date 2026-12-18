@@ -175,14 +175,16 @@ pub fn merge(base: &Profile, site: &Profile) -> Profile {
         .cloned()
         .collect();
     // A site entry of a family the baseline pins keeps the baseline's
-    // driver unless it names its own (dasio#298: dsg's 10.80 entry).
+    // driver (dasio#298: dsg's 10.80 entry): a PC on another driver states
+    // a [[nic_driver_deviation]], never a re-pin ([`load_merged`] refuses
+    // one naming another driver).
     nic_driver.extend(site.nic_driver.iter().map(|s| {
-        let service = s.service.clone().or_else(|| {
-            base.nic_driver
-                .iter()
-                .find(|b| b.family.eq_ignore_ascii_case(&s.family))
-                .and_then(|b| b.service.clone())
-        });
+        let service = base
+            .nic_driver
+            .iter()
+            .find(|b| b.family.eq_ignore_ascii_case(&s.family))
+            .and_then(|b| b.service.clone())
+            .or_else(|| s.service.clone());
         NicDriverEntry {
             service,
             ..s.clone()
@@ -252,10 +254,12 @@ pub fn load(path: &std::path::Path, cpus: usize) -> Result<Profile, String> {
 pub fn load_merged(path: &std::path::Path) -> Result<Profile, String> {
     let base = baseline()?;
     Ok(match std::fs::read_to_string(path) {
-        Ok(text) => merge(
-            &base,
-            &parse(&text).map_err(|e| format!("{}: {e}", path.display()))?,
-        ),
+        Ok(text) => {
+            let site = parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            nic_driver::site_services(&base.nic_driver, &site.nic_driver)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            merge(&base, &site)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => baseline_only(&base),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     })
@@ -276,7 +280,7 @@ pub fn must_have_failure(problems: &[String]) -> Option<String> {
         return None;
     }
     Some(format!(
-        "the PC misses {} must-have item(s) of dasio's baseline (dasio#128): {}; set them (dasio pc-profile apply, then restart the Dante NIC) and start dasio again",
+        "the PC misses {} must-have item(s) of dasio's baseline (dasio#128): {}; set them (dasio pc-profile apply, then restart the Dante NIC; a NIC driver: install.ps1 -NicDriver) and start dasio again",
         must.len(),
         must.join("; ")
     ))

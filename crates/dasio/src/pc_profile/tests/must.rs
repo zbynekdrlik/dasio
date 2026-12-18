@@ -72,7 +72,7 @@ fn must_have_failure_names_every_must_have_item_and_nothing_else() {
     .unwrap();
     assert_eq!(
         why,
-        "the PC misses 2 must-have item(s) of dasio's baseline (dasio#128): registry A: absent; bcd testsigning: \"No\"; set them (dasio pc-profile apply, then restart the Dante NIC) and start dasio again"
+        "the PC misses 2 must-have item(s) of dasio's baseline (dasio#128): registry A: absent; bcd testsigning: \"No\"; set them (dasio pc-profile apply, then restart the Dante NIC; a NIC driver: install.ps1 -NicDriver) and start dasio again"
     );
 }
 

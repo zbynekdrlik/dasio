@@ -6,7 +6,9 @@
 //! (`[[nic_driver_deviation]]`). Another version of the pinned driver
 //! stays a WARN (FOH 10.79.50, dsg 10.80).
 
-use super::super::nic_driver::{Deviation, Verdict, check, command, judge, validate_deviations};
+use super::super::nic_driver::{
+    Deviation, Verdict, check, command, judge, site_services, validate_deviations,
+};
 use super::super::*;
 use super::Pc;
 use super::nic_driver_kind::{DSG_ID, FOH_ID, args, entry, pc};
@@ -233,28 +235,34 @@ fn newer_versions_of_the_pinned_driver_stay_a_warn() {
 #[test]
 fn the_service_s_must_have_reaches_the_device_start() {
     // The whole check of a baseline-only PC whose RTL8168 runs the Cx
-    // driver: the service's start refuses on it (must_have_failure).
+    // driver (test signing on, the baseline's other must-have item): the
+    // service's start refuses on the driver alone (must_have_failure).
     let mut p = baseline_only(&baseline().unwrap());
     p.registry.clear();
-    let texts: Vec<String> = super::super::check(&p, &cx_pc())
+    let signed = || {
+        let mut r = cx_pc();
+        r.bcd = vec![("testsigning".into(), "Yes".into())];
+        r
+    };
+    let texts: Vec<String> = super::super::check(&p, &signed())
         .iter()
         .map(ToString::to_string)
         .collect();
     let why = must_have_failure(&texts).expect("must-have");
     assert!(
-        why.contains(&format!("the Dante NIC's driver ({FAMILY}): {CX}")),
+        why.starts_with(&format!(
+            "the PC misses 1 must-have item(s) of dasio's baseline (dasio#128): the Dante NIC's driver ({FAMILY}): {CX} "
+        )),
         "{why}"
     );
-    // The same PC with the site profile's stated deviation: the driver is
-    // no must-have item any more (the mock PC misses others of the
-    // baseline, e.g. test signing), only a WARN naming the reason.
+    // The same PC with the site profile's stated deviation starts: no
+    // must-have item, the driver a WARN naming the reason.
     p.nic_driver_deviation = vec![deviation(FAMILY, CX)];
-    let texts: Vec<String> = super::super::check(&p, &cx_pc())
+    let texts: Vec<String> = super::super::check(&p, &signed())
         .iter()
         .map(ToString::to_string)
         .collect();
-    let why = must_have_failure(&texts).unwrap_or_default();
-    assert!(!why.contains("the Dante NIC's driver"), "{why}");
+    assert_eq!(must_have_failure(&texts), None, "{texts:#?}");
     assert!(
         texts.iter().any(
             |t| t.starts_with(&format!("the Dante NIC's driver ({FAMILY}): {CX} "))
@@ -388,13 +396,85 @@ fn a_site_entry_of_the_family_keeps_the_baseline_s_driver_unless_it_names_one() 
     assert_eq!(merged.nic_driver[0].version, "10.80.20.407");
     // A family the baseline does not pin stays without one.
     assert_eq!(merged.nic_driver[1], own);
-    // A site entry naming its own driver keeps it.
+    // A site entry naming another driver never re-pins the family: the
+    // baseline's driver stays (review of dasio#298), and such a site file
+    // does not load (site_services, below).
     dsg.service = Some("rt68cx21x64".into());
     site.nic_driver = vec![dsg];
     assert_eq!(
         merge(&base, &site).nic_driver[0].service.as_deref(),
-        Some("rt68cx21x64")
+        Some("rt640x64")
     );
+}
+
+#[test]
+fn a_site_entry_may_not_re_pin_a_baseline_family_to_another_driver() {
+    let base = [entry()];
+    let mut site = entry();
+    site.family = "REALTEK PCIE (RT640X64)".into();
+    site.service = Some(CX.into());
+    assert_eq!(
+        site_services(&base, std::slice::from_ref(&site)),
+        Err(format!(
+            "nic_driver \"REALTEK PCIE (RT640X64)\": service {CX} is not the baseline's rt640x64; a PC that runs another driver says why in [[nic_driver_deviation]] (family, service, why)"
+        ))
+    );
+    // The same driver (case ignored), none, or a family of its own: fine.
+    site.service = Some("RT640X64".into());
+    assert_eq!(site_services(&base, std::slice::from_ref(&site)), Ok(()));
+    site.service = None;
+    assert_eq!(site_services(&base, std::slice::from_ref(&site)), Ok(()));
+    site.family = "Intel".into();
+    site.service = Some("e1d".into());
+    assert_eq!(site_services(&base, std::slice::from_ref(&site)), Ok(()));
+    // A baseline entry that pins no driver takes any.
+    let mut open = entry();
+    open.service = None;
+    site.family = FAMILY.into();
+    site.service = Some(CX.into());
+    assert_eq!(site_services(&[open], std::slice::from_ref(&site)), Ok(()));
+}
+
+#[test]
+fn load_merged_refuses_a_site_file_re_pinning_the_driver() {
+    let dir = std::env::temp_dir().join(format!("dasio-nicdrv-repin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = baseline().unwrap();
+    let e = &base.nic_driver[0];
+    let files: String = e
+        .files
+        .iter()
+        .map(|f| {
+            format!(
+                "[[nic_driver.files]]\nname = \"{}\"\nsha256 = \"{}\"\n",
+                f.name, f.sha256
+            )
+        })
+        .collect();
+    let entry_text = |service: &str| {
+        format!(
+            "name = \"x\"\n[[nic_driver]]\nfamily = \"{FAMILY}\"\nhardware_ids = ['PCI\\VEN_10EC&DEV_8168']\nversion = \"1\"\nprovider = \"p\"\ninf = \"{}\"\nsigner = \"s\"\nsource = \"there\"\nwhy = \"w\"\n{service}{files}",
+            e.inf
+        )
+    };
+    let site = dir.join("pc-profile.toml");
+    std::fs::write(&site, entry_text(&format!("service = \"{CX}\"\n"))).unwrap();
+    let refused = load_merged(&site);
+    std::fs::write(&site, entry_text("")).unwrap();
+    let kept = load_merged(&site);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let why = refused.unwrap_err();
+    assert!(why.starts_with(&site.display().to_string()), "{why}");
+    assert!(
+        why.ends_with(&format!(
+            "nic_driver \"{FAMILY}\": service {CX} is not the baseline's rt640x64; a PC that runs another driver says why in [[nic_driver_deviation]] (family, service, why)"
+        )),
+        "{why}"
+    );
+    let kept = kept.unwrap();
+    assert_eq!(kept.nic_driver.len(), 1);
+    assert_eq!(kept.nic_driver[0].service.as_deref(), Some("rt640x64"));
+    assert_eq!(kept.nic_driver[0].version, "1");
 }
 
 /// `nic-driver --hardware-id <id>... --service <driver>`: install.ps1's

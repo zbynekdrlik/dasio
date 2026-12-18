@@ -49,6 +49,27 @@ $iface = $route.InterfaceAlias
 $ifaceAddrs = @(Get-NetIPAddress -InterfaceAlias $iface -AddressFamily IPv4)
 if ($ifaceAddrs.Count -ne 1 -or $ifaceAddrs[0].IPAddress -ne $ip) { throw "the runner's interface '$iface' does not hold exactly ${ip}: $($ifaceAddrs.IPAddress -join ', ')" }
 Write-Output "runner address $ip on '$iface'"
+# install.ps1's NIC driver step (dasio#298, skipped by the test-clock installs
+# below) reads the Dante NIC's hardware IDs and driver service through PnP:
+# the same two reads on the runner's adapter, the service checked against its
+# Enum key, then dasio's verdict on them (a runner NIC is of no pinned family).
+$runnerNic = Get-NetAdapter | Where-Object { $_.Name -ceq $iface } | Select-Object -First 1
+if (-not $runnerNic) { throw "no adapter named '$iface' on the runner" }
+$runnerIds = @((Get-PnpDeviceProperty -InstanceId $runnerNic.PnPDeviceID -KeyName DEVPKEY_Device_HardwareIds).Data)
+$runnerSvc = (Get-PnpDeviceProperty -InstanceId $runnerNic.PnPDeviceID -KeyName DEVPKEY_Device_Service).Data
+$enumSvc = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$($runnerNic.PnPDeviceID)" -Name Service).Service
+if ($runnerIds.Count -eq 0 -or -not $runnerSvc -or $runnerSvc -ne $enumSvc) {
+    throw "the runner NIC's PnP reads: hardware IDs '$($runnerIds -join ', ')', service '$runnerSvc', its Enum key's Service '$enumSvc'"
+}
+$driverArgs = @("pc-profile", "nic-driver")
+foreach ($id in $runnerIds) { $driverArgs += @("--hardware-id", $id) }
+$driverArgs += @("--service", $runnerSvc)
+$driverVerdict = @(& (Join-Path $Bundle "dasio.exe") @driverArgs)
+$driverExit = $LASTEXITCODE
+if ($driverExit -ne 0 -or -not ($driverVerdict -match "is of no family the baseline pins a driver for")) {
+    throw "dasio's verdict on the runner NIC's driver (exit $driverExit): $($driverVerdict -join ' ')"
+}
+Write-Output "runner NIC: driver $runnerSvc, $($runnerIds.Count) hardware IDs; $($driverVerdict -join ' ')"
 # The bundle ships dstack's Dante-leg script (dasio#298).
 if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }
 

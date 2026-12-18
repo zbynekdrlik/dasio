@@ -164,13 +164,16 @@ paths:
   `family`, `service` (exactly the driver it runs), `why` = a WARN quoting
   the why; one that does nothing (back on the pinned driver, another
   family) is a WARN "remove it". A site `[[nic_driver]]` of the same family
-  without `service` keeps the baseline's. Another version of the pinned
+  keeps the baseline's `service` (one naming another driver does not
+  load: a re-pin would be silent; state the deviation). Another version of the pinned
   driver stays a WARN (FOH 10.79.50, dsg 10.80: newer Realtek wanted).
   USB NICs match no entry. Realtek's PCIe NDIS driver unbinds TCP/IP from
   the base NIC at the first Realtek VLAN, so a layout-A PC (LAN untagged on
   the NIC, Dante on a VLAN adapter) cannot take it without moving to
-  layout B: `install.ps1 -NicDriver` refuses Dante tagged over the NIC. On
-  a one-NIC PC run `-NicDriver` inside a dead-man (rollback `pnputil
+  layout B: `install.ps1 -NicDriver` refuses Dante tagged over the NIC
+  (it does not see a second Realtek NIC the INF also takes: one carrying a
+  Realtek VLAN loses TCP/IP the same way, check it first). On a one-NIC
+  PC run `-NicDriver` inside a dead-man (rollback `pnputil
   /delete-driver <new oem> /uninstall /force`, `pc-operations.md`).
   `version`, `provider` (checked, WARN + tray count), `inf`, `signer` (the
   catalog's CN) and every `files` name + SHA256 (checked only by
@@ -290,7 +293,8 @@ paths:
   profile with `dasio_cpus` needs dasio 0.1.114+.
 - **Must-have items** (`must = true`, dasio#128): the Dante NIC's timing
   settings (Realtek PCIe), LSO and EEE off on every Dante NIC that has the
-  keyword (an absent keyword is fine, dasio#24) and `testsigning`. A wrong or missing one: the device
+  keyword (an absent keyword is fine, dasio#24), `testsigning` and the
+  Dante NIC's driver (`[[nic_driver]] service`, dasio#298). A wrong or missing one: the device
   does not start / ends at the 10-min check (the SCM restarts it, the start
   names it again), `dasio pc-profile check|apply` exits 2 with a
   `MUST-HAVE` line, and `install.ps1` refuses before touching the instance.

@@ -548,7 +548,9 @@ if (-not $TestClock) {
         $driverExit = $LASTEXITCODE
         $driver | ForEach-Object { Write-Output $_ }
         if ($driverExit -ne 0) {
-            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder>, or say in the PC profile why it runs that driver; nothing changed"
+            # Under layout A, -NicDriver itself refuses (below): name the move first.
+            $first = if ($vlan -ne "0") { "move the PC to layout B (Dante untagged on '$nicAlias', the LAN on a VLAN adapter), then install with -NicDriver <folder>" } else { "install with -NicDriver <folder>" }
+            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): $first, or say in the PC profile why it runs that driver; nothing changed"
         }
     }
     & (Join-Path $here "dasio.exe") pc-profile apply
