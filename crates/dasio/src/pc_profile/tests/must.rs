@@ -763,21 +763,35 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     );
     // Before pnputil, a miss refuses with nothing changed.
     for (from, to) in [(listed, unread), (unread, held), (held, compiled)] {
-        assert!(s[from..to].contains("nothing changed\""), "{}", &s[from..to]);
+        assert!(
+            s[from..to].contains("nothing changed\""),
+            "{}",
+            &s[from..to]
+        );
     }
     // Every miss after pnputil (its exit, the version, the NICs, an error
     // reading them) reaches the one throw that rolls back first.
     assert!(s[compiled..pnputil].ends_with("try {\n            "));
     let after = &s[pnputil..installed];
-    assert!(after.contains("$nicMiss += \"pnputil /add-driver $inf /install failed (exit $pnputil)\""));
-    assert!(after.contains("$nicMiss += \"'$nicAlias' runs driver '$nowVersion', not the pinned $wantVersion"));
+    assert!(
+        after.contains("$nicMiss += \"pnputil /add-driver $inf /install failed (exit $pnputil)\"")
+    );
+    assert!(after.contains(
+        "$nicMiss += \"'$nicAlias' runs driver '$nowVersion', not the pinned $wantVersion"
+    ));
     assert!(after.contains("} catch {\n            $nicMiss += \"reading the NICs failed: "));
     assert!(!after.contains("throw"));
-    assert_eq!(s.matches("Undo-NicDriver $nicBefore $alias $danteIp").count(), 2);
+    assert_eq!(
+        s.matches("Undo-NicDriver $nicBefore $alias $danteIp")
+            .count(),
+        2
+    );
     // The restart only after the driver step, inside its own guard.
     let second = s[apply..].find("if ($NicDriver) {").map(|i| apply + i);
     assert!(second.is_some_and(|i| i < restart));
-    assert!(s[restart..restarted].contains("} catch {\n            $nicMiss += \"the restart or the read after it failed: "));
+    assert!(s[restart..restarted].contains(
+        "} catch {\n            $nicMiss += \"the restart or the read after it failed: "
+    ));
     // The whole -NicDriver branch is blind to the VLAN, and the one-binding
     // read is gone (the guard reads every enabled binding of every NIC).
     assert!(!s[opt_in..other].contains("$vlan"));
