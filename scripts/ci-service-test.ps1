@@ -131,15 +131,16 @@ if (@(Get-NicMoved $nicState).Count) { throw "the NIC guard sees a driver INF mo
 if ((Read-NicInf $runnerNic.PnPDeviceID) -ne $mine.Inf) { throw "the rollback's read of '$iface''s driver INF: '$(Read-NicInf $runnerNic.PnPDeviceID)', not '$($mine.Inf)'" }
 # The driver store's third-party packages before an install, by published
 # name: the rollback deletes one only when the install staged it.
-$staged = @(Get-NicStaged)
-$notOem = @($staged | Where-Object { $_ -notlike "oem*.inf" })
+$storeNames = @(Get-NicStaged)
+$notOem = @($storeNames | Where-Object { $_ -notlike "oem*.inf" })
 if ($notOem.Count) { throw "the driver store's published names: $($notOem -join ', '), not oemNN.inf" }
-Write-Output "runner NIC: $($staged.Count) third-party driver packages in the store"
+Write-Output "runner NIC: $($storeNames.Count) third-party driver packages in the store"
 # A forced install moves every present device with the hardware ID: the
 # rollback forces only when each was recorded on the same INF.
 $noDevice = $mine.PSObject.Copy()
 $noDevice.HardwareId = "PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF"
-if ((Get-NicForceBlock $nicState $noDevice) -ne "") { throw "the NIC guard blocks a forced install no device takes: $(Get-NicForceBlock $nicState $noDevice)" }
+$noSelf = Get-NicForceBlock $nicState $noDevice
+if ($noSelf -cne "'$iface' ($($mine.PnpId)) is not among the present devices with $($noDevice.HardwareId)") { throw "the NIC guard, a forced install that misses its own NIC: '$noSelf'" }
 $base = Get-NicForceBlock $nicState $mine
 Write-Output "runner NIC: a forced install by '$iface''s hardware ID: $(if ($base) { $base } else { 'every device it moves was recorded on its INF' })"
 $unrecorded = Copy-NicState $nicState
@@ -155,7 +156,7 @@ if (-not $base) {
 } elseif (-not $why1 -or -not $why2) {
     throw "the NIC guard allows a forced install with less recorded than on the runner: '$why1' / '$why2'"
 }
-$undo = Undo-NicDriver $nicState $iface $ip $staged
+$undo = Undo-NicDriver $nicState $iface $ip $storeNames
 if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
 # The rollback's forced install compiles in an admin-only TEMP (TEMP and TMP
 # back after it) and reaches newdev.dll: a hardware ID no device has fails
@@ -177,6 +178,7 @@ if ($noPackage -notlike "the driver store holds 0 packages published as oem99999
 $forced = Invoke-NicForce "PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF" $mine.Inf
 if ($forced.Error -ne -536870389 -or $forced.Inf -ne $storeInf -or $forced.Reboot) { throw "the forced install for a hardware ID no device has: $('0x{0:X8}' -f $forced.Error) from '$($forced.Inf)', not ERROR_NO_SUCH_DEVINST 0xE000020B from $storeInf" }
 if (@(Get-NicMoved $nicState).Count) { throw "the forced install for no device moved a driver INF" }
+if ((@(Get-NicStaged | Sort-Object) -join "|") -ne (@($storeNames | Sort-Object) -join "|")) { throw "the forced install for no device changed the driver store's packages" }
 Write-Output "runner NIC: the NIC guard reads and judges as install.ps1 does, its rollback finds nothing to undo here, and the forced install reaches newdev.dll"
 # The bundle ships dstack's Dante-leg script (dasio#298).
 if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }

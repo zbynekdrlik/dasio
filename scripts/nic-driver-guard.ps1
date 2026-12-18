@@ -79,12 +79,14 @@ function Get-NicMoved($Before) {
     }
 }
 
-# One NIC's driver INF, read up to 5 times 2 s apart: a read can fail while
-# the adapter restarts. Throws the last error.
+# One NIC's driver INF, read up to 5 times 2 s apart: a read can fail, or
+# come back empty, while the adapter restarts. Throws the last error.
 function Read-NicInf([string]$PnpId) {
     for ($try = 1; ; $try++) {
         try {
-            return (Get-PnpDeviceProperty -InstanceId $PnpId -KeyName DEVPKEY_Device_DriverInfPath).Data
+            $inf = (Get-PnpDeviceProperty -InstanceId $PnpId -KeyName DEVPKEY_Device_DriverInfPath).Data
+            if (-not $inf) { throw "no driver INF read for $PnpId" }
+            return $inf
         } catch {
             if ($try -ge 5) { throw }
             Start-Sleep -Seconds 2
@@ -165,11 +167,16 @@ function Get-NicStaged {
 # The driver store's own copy of the package Windows published as $Inf
 # (oemNN.inf, or an inbox INF's name): the INF folder holds only the
 # published INF, without the package's files, so a forced install from
-# there may fail. Throws unless exactly one copy is found.
+# there may fail. Of several copies (an inbox INF serviced twice) the one
+# whose INF equals the published one (Windows publishes the active copy).
+# Throws unless exactly one copy is found.
 function Resolve-NicInf([string]$Inf) {
-    $pkg = @(Get-WindowsDriver -Online | Where-Object { $_.Driver -eq $Inf })
-    if (-not $pkg.Count) { $pkg = @(Get-WindowsDriver -Online -All | Where-Object { $_.Driver -eq $Inf }) }
-    $found = @($pkg | Where-Object { $_.OriginalFileName -and (Test-Path -LiteralPath $_.OriginalFileName) } | ForEach-Object { "$($_.OriginalFileName)" } | Sort-Object -Unique)
+    $all = if ($Inf -like "oem*.inf") { @(Get-WindowsDriver -Online) } else { @(Get-WindowsDriver -Online -All) }
+    $found = @($all | Where-Object { $_.Driver -eq $Inf -and $_.OriginalFileName -and (Test-Path -LiteralPath $_.OriginalFileName) } | ForEach-Object { "$($_.OriginalFileName)" } | Sort-Object -Unique)
+    if ($found.Count -gt 1) {
+        $published = (Get-FileHash -LiteralPath (Join-Path $env:windir "INF\$Inf")).Hash
+        $found = @($found | Where-Object { (Get-FileHash -LiteralPath $_).Hash -eq $published })
+    }
     if ($found.Count -ne 1) { throw "the driver store holds $($found.Count) packages published as $Inf ($($found -join ', '))" }
     $found[0]
 }
@@ -188,15 +195,20 @@ function Invoke-NicForce([string]$HardwareId, [string]$Inf) {
 
 # Why forcing $Was's recorded INF by its hardware ID would move a device
 # the snapshot $Before did not record on that INF (the forced install takes
-# every present device with the ID), or "" when it would not.
+# every present device with the ID; compatible IDs are counted too, to be
+# safe), or "" when it would not. The NIC itself not among those devices
+# (gone, or their IDs not read) blocks it too.
 function Get-NicForceBlock($Before, $Was) {
     $recorded = @{}
     foreach ($nic in $Before.Values) { $recorded[$nic.PnpId] = $nic }
+    $itself = $false
     foreach ($dev in @(Get-PnpDevice -PresentOnly | Where-Object { @($_.HardwareID) + @($_.CompatibleID) -contains $Was.HardwareId })) {
+        if ($dev.InstanceId -eq $Was.PnpId) { $itself = $true }
         $nic = $recorded[$dev.InstanceId]
         if (-not $nic) { return "forcing $($Was.Inf) by $($Was.HardwareId) would also move $($dev.InstanceId), which was not recorded" }
         if ($nic.Inf -ne $Was.Inf) { return "forcing $($Was.Inf) by $($Was.HardwareId) would also move '$($nic.Name)', which ran $($nic.Inf)" }
     }
+    if (-not $itself) { return "'$($Was.Name)' ($($Was.PnpId)) is not among the present devices with $($Was.HardwareId)" }
     ""
 }
 
@@ -207,9 +219,11 @@ function Get-NicForceBlock($Before, $Was) {
 # package it runs now leaves the store and its devices (pnputil
 # /delete-driver <new oem> /uninstall /force, Windows then puts the next
 # best driver back), only when no recorded NIC ran that package before the
-# install. Else no automatic step: the operator's dead-man rolls back. A
-# package the install staged ($Staged: Get-NicStaged before it) leaves the
-# store after a force (pnputil /delete-driver without /uninstall, which
+# install and the install staged it (else a device that is no recorded NIC
+# may have run it). Else no automatic step: the operator's dead-man rolls
+# back. A package the install staged ($Staged: Get-NicStaged before it;
+# not given = every package counts as staged before) leaves the store after
+# a force (pnputil /delete-driver without /uninstall, which
 # refuses while any device runs it), else Windows would rank it higher
 # again. Then it waits up to 60 s for the PC as $Before found it. Returns one
 # text: what it did and whether the PC is back as before. It never throws:
@@ -218,6 +232,7 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
     $done = @()
     $notDone = @()
     $unstage = @()
+    $deleted = @()
     $left = @()
     try {
         foreach ($guid in @($Before.Keys | Sort-Object)) {
@@ -234,7 +249,7 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
                         if ($forced.Error -eq 0) {
                             $reboot = if ($forced.Reboot) { " (Windows wants a reboot to finish it)" } else { "" }
                             $done += "'$($was.Name)' forced from $inf back to $($was.Inf) ($($forced.Inf))$reboot"
-                            if ($Staged -notcontains $inf -and $inf -like "oem*.inf") { $unstage += $inf }
+                            if ($null -ne $Staged -and $Staged -notcontains $inf -and $inf -like "oem*.inf") { $unstage += $inf }
                             continue
                         }
                         $block = "forcing $($was.Inf) from $($forced.Inf) failed (0x$('{0:X8}' -f $forced.Error))"
@@ -247,17 +262,24 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
                     $notDone += "'$($was.Name)': $block; $inf is no driver store package to delete"
                 } elseif ($ranIt.Count) {
                     $notDone += "'$($was.Name)': $block; $($ranIt -join ', ') ran $inf before the install, so deleting it would strip that NIC too"
+                } elseif ($null -eq $Staged -or $Staged -contains $inf) {
+                    $notDone += "'$($was.Name)': $block; $inf was in the driver store before the install, so deleting it could strip a device that ran it"
                 } else {
                     & pnputil.exe /delete-driver $inf /uninstall /force | ForEach-Object { Write-Host $_ }
                     $done += "'$($was.Name)': $block; pnputil /delete-driver $inf /uninstall /force exit $LASTEXITCODE"
+                    $deleted += $inf
                 }
             } catch {
                 $notDone += "'$($was.Name)': $($_.Exception.Message)"
             }
         }
-        foreach ($oem in @($unstage | Sort-Object -Unique)) {
+        foreach ($oem in @($unstage | Sort-Object -Unique | Where-Object { $deleted -notcontains $_ })) {
             & pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }
-            $done += "pnputil /delete-driver $oem (staged by this install) exit $LASTEXITCODE"
+            if ($LASTEXITCODE -eq 0) {
+                $done += "pnputil /delete-driver $oem (staged by this install) exit 0"
+            } else {
+                $notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"
+            }
         }
         $deadline = (Get-Date).AddSeconds(60)
         do {
