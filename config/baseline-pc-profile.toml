@@ -1577,9 +1577,13 @@ task = '\MicrosoftEdgeUpdateBrowserReplacementTask'
 why = "Edge's updater task, added by Edge's MSI install next to the two families and left after them (dsg 17.11.2026): owner 16.11.2026: no browser and no updater on a dasio PC, removed, not only disabled (dasio#128)"
 
 # The Dante NIC's driver package per NIC family (dasio#128), by the NIC's
-# hardware, whichever driver is bound now (an inbox rtcx21 on a RTL8168
-# reads as the wrong version and provider). Checked only (WARN + tray
-# count): `install.ps1 -NicDriver <folder>` installs it, after `dasio
+# hardware, whichever driver is bound now. Its driver (`service`) is
+# must-have (dasio#298, owner 18.12.2026): a RTL8125/8168 on any other
+# driver (Realtek's NetAdapterCx rt68cx21x64, the inbox rtcx21) stops the
+# device unless the PC's site profile names that driver with its reason
+# ([[nic_driver_deviation]] family, service, why); its version and
+# provider are checked only (WARN + tray count; newer Realtek versions are
+# wanted). `install.ps1 -NicDriver <folder>` installs it, after `dasio
 # pc-profile nic-driver` found the folder to be exactly these files (SHA256)
 # with the catalog signed by `signer`. Realtek no longer serves 10.79 (its
 # download page lists only the newest release, the Microsoft Update Catalog
@@ -1587,6 +1591,7 @@ why = "Edge's updater task, added by Edge's MSI install next to the two families
 [[nic_driver]]
 family = "Realtek PCIe (rt640x64)"
 hardware_ids = ['PCI\VEN_10EC&DEV_8125', 'PCI\VEN_10EC&DEV_8168']
+service = "rt640x64"
 version = "10.79.20.1003"
 provider = "Realtek"
 inf = "rt640x64sta.inf"

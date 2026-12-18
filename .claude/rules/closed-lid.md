@@ -59,4 +59,5 @@ paths:
   must not run a file a user could change; no rights to set). Its log and
   Add-Type's TEMP live there too (the elevated watch never compiles into
   or writes through the user's folders).
-- songs-snv has it (17.12.2026). mbc uses `vmon.ps1` by hand so far.
+- songs-snv and mbc have it (17.12.2026). `vmon.ps1` by hand is not needed on
+  a PC with the watch.

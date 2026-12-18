@@ -18,8 +18,14 @@
 #   refuses, naming the step, a profile without the device adapter's
 #   nic_guid and a must-have item left unset (exit 2: the Dante NIC's
 #   settings, test signing, a profile that does not load),
+# - refuses, before anything changes, a Dante NIC of a pinned family on
+#   another driver than the pinned one (`dasio pc-profile nic-driver
+#   --service`, dasio#298) unless the PC's profile says why
+#   ([[nic_driver_deviation]]); -NicDriver puts the pinned one,
 # - with -NicDriver <folder> only (never by default: a NIC driver change
-#   restarts the adapter, so it runs with someone on site), installs the
+#   restarts the adapter, so it runs with someone on site or inside a
+#   dead-man), refuses Dante tagged over the NIC (layout A: Realtek's NDIS
+#   driver unbinds TCP/IP from it at the first VLAN), and installs the
 #   Dante NIC family's pinned driver package before that step: the folder
 #   (inside this bundle folder) must be exactly the baseline's package,
 #   every file's SHA256 and the catalog's signer checked by `dasio pc-profile
@@ -447,12 +453,26 @@ if (-not $TestClock) {
     if ($roomExit -ne 0) {
         throw "the CPU step: dasio refused instance $Instance (exit $roomExit, the line above); nothing changed"
     }
+    # The Dante NIC's PnP device: its hardware IDs pick the NIC family whose
+    # pinned driver it must run (dasio#128, dasio#298).
+    $nicAdapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
+    $hwids = @((Get-PnpDeviceProperty -InstanceId $nicAdapter.PnPDeviceID -KeyName DEVPKEY_Device_HardwareIds).Data)
     # The Dante NIC's pinned driver package (dasio#128), only when asked.
     # dasio decides whether the folder is exactly the baseline's package
     # (every file's SHA256, the catalog's signer) before pnputil touches
     # anything; the NIC's settings, which a driver change resets, are set
-    # again by the baseline step right after.
+    # again by the baseline step right after. On a PC with one NIC, run the
+    # install inside a dead-man that rolls the driver back (pnputil
+    # /delete-driver <new oem> /uninstall /force) unless a keep file comes.
     if ($NicDriver) {
+        # Realtek's PCIe NDIS driver unbinds TCP/IP from the base NIC at the
+        # first Realtek VLAN (iem-snv 10.11.2026, pc-operations.md): with
+        # Dante tagged over this NIC (layout A) the untagged LAN on it, often
+        # the PC's only remote path, would go. Layout B first (dsg: Dante
+        # untagged on the NIC, the LAN on the VLAN adapter, dasio#298).
+        if ($vlan -ne "0") {
+            throw "the NIC driver step: Dante goes out tagged (VLAN $vlan) over '$nicAlias' (layout A): the pinned NDIS driver unbinds TCP/IP from that NIC at the first Realtek VLAN, so the untagged LAN on it would go; move the PC to layout B first (Dante untagged on the NIC, the LAN on a VLAN adapter, the switch port changed for it); nothing changed"
+        }
         $pkgDir = (Resolve-Path -LiteralPath $NicDriver).ProviderPath.TrimEnd('\')
         $bundleDir = (Resolve-Path -LiteralPath $here).ProviderPath.TrimEnd('\') + '\'
         if (-not ($pkgDir + '\').StartsWith($bundleDir, [System.StringComparison]::OrdinalIgnoreCase) -or ($pkgDir + '\') -eq $bundleDir) {
@@ -469,8 +489,6 @@ if (-not $TestClock) {
             throw "the NIC driver step: $pkgDir holds $($cats.Count) catalog (.cat) files, a driver package has one; nothing changed"
         }
         $sig = Get-AuthenticodeSignature -LiteralPath $cats[0].FullName
-        $nicAdapter = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
-        $hwids = @((Get-PnpDeviceProperty -InstanceId $nicAdapter.PnPDeviceID -KeyName DEVPKEY_Device_HardwareIds).Data)
         $verifyArgs = @("pc-profile", "nic-driver")
         foreach ($id in $hwids) { $verifyArgs += @("--hardware-id", $id) }
         foreach ($f in $pkgFiles) {
@@ -512,6 +530,28 @@ if (-not $TestClock) {
             throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (a newer driver Windows ranks higher stays: pnputil /delete-driver <its oem inf> /uninstall, on site, then run the install again); the instance was not touched"
         }
         Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion"
+    } else {
+        # The Dante NIC's driver is must-have (dasio#298, owner 18.12.2026):
+        # a NIC of a pinned family on another driver (a RTL8168 on Realtek's
+        # NetAdapterCx rt68cx21x64, the inbox rtcx21) refuses the install
+        # before anything changes, unless the PC's site profile says why
+        # ([[nic_driver_deviation]]). The same decision the service's check
+        # makes at its start and every 10 min.
+        $svc = (Get-PnpDeviceProperty -InstanceId $nicAdapter.PnPDeviceID -KeyName DEVPKEY_Device_Service).Data
+        # An empty argument never reaches dasio on Windows PowerShell: "none"
+        # (a driver not read, refused as not the pinned one).
+        if (-not $svc) { $svc = "none" }
+        $driverArgs = @("pc-profile", "nic-driver")
+        foreach ($id in $hwids) { $driverArgs += @("--hardware-id", $id) }
+        $driverArgs += @("--service", $svc)
+        $driver = @(& (Join-Path $here "dasio.exe") @driverArgs)
+        $driverExit = $LASTEXITCODE
+        $driver | ForEach-Object { Write-Output $_ }
+        if ($driverExit -ne 0) {
+            # Under layout A, -NicDriver itself refuses (below): name the move first.
+            $first = if ($vlan -ne "0") { "move the PC to layout B (Dante untagged on '$nicAlias', the LAN on a VLAN adapter), then install with -NicDriver <folder>" } else { "install with -NicDriver <folder>" }
+            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): $first, or say in the PC profile why it runs that driver; nothing changed"
+        }
     }
     & (Join-Path $here "dasio.exe") pc-profile apply
     $applied = $LASTEXITCODE

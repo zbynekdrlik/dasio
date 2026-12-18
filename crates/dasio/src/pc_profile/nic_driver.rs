@@ -1,16 +1,23 @@
 //! `[[nic_driver]]` entries (dasio#128): the measured best driver package
 //! for a family of Dante NICs, named by the NIC's hardware (its PnP
-//! hardware IDs), not by the driver bound to it now. The check reports a
-//! Dante NIC of that family running another driver (its version or
-//! provider), a WARN and the tray's count, never must-have; `install.ps1
-//! -NicDriver <folder>` installs the pinned package only after
+//! hardware IDs), not by the driver bound to it now. The driver itself
+//! (the entry's `service`) is must-have (dasio#298, owner 18.12.2026: a
+//! RTL8168 on Realtek's NetAdapterCx driver ran on a new PC as one silent
+//! WARN): a NIC of the family on any other driver stops the device, unless
+//! the PC's site profile names that driver with its reason
+//! (`[[nic_driver_deviation]]`, [`Deviation`]), which makes it a WARN that
+//! quotes the reason. Another version or provider of the pinned driver is a
+//! WARN and the tray's count (newer Realtek versions are wanted).
+//! `install.ps1 -NicDriver <folder>` installs the pinned package only after
 //! [`command`] found the folder to be exactly that package (every file's
-//! SHA256, the catalog's Authenticode signer).
+//! SHA256, the catalog's Authenticode signer); without `-NicDriver` it asks
+//! [`command`] about the driver the NIC runs and refuses another one.
 //!
-//! The portable part (validation, matching, the check, the package
-//! decision) is here; reading the NIC's hardware IDs is
-//! [`windows`](super::windows), hashing and the signature are read by
-//! install.ps1 and handed to `dasio pc-profile nic-driver`.
+//! The portable part (validation, matching, [`judge`], the check, the
+//! package decision) is here; reading the NIC's hardware IDs and driver
+//! service is [`windows`](super::windows), hashing, the signature and the
+//! running driver are read by install.ps1 and handed to `dasio pc-profile
+//! nic-driver`.
 
 use serde::Deserialize;
 
@@ -42,6 +49,29 @@ pub struct NicDriverEntry {
     /// Where the package comes from.
     pub source: String,
     /// Why this driver (the evidence), shown with a mismatch.
+    pub why: String,
+    /// The driver service the package binds (the NIC's Enum key's
+    /// `Service`, e.g. `rt640x64`, case ignored): a NIC of the family on
+    /// any other driver is must-have (dasio#298). A site entry of a family
+    /// the baseline pins keeps the baseline's ([`super::merge`]; another
+    /// one does not load, [`site_services`]); an entry with none judges
+    /// only the version and provider.
+    #[serde(default)]
+    pub service: Option<String>,
+}
+
+/// `[[nic_driver_deviation]]` (dasio#298, site profile only): this PC runs
+/// `service` on a NIC of `family` on purpose instead of the family's pinned
+/// driver, for the reason `why`. That driver is then a WARN quoting the
+/// reason, never must-have; a deviation that does nothing says so.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Deviation {
+    /// The `[[nic_driver]]` family it departs from (case ignored).
+    pub family: String,
+    /// The driver service the NIC runs instead (case ignored).
+    pub service: String,
+    /// Why this PC must deviate, shown with the WARN.
     pub why: String,
 }
 
@@ -86,6 +116,9 @@ pub fn validate(e: &NicDriverEntry) -> Result<(), String> {
             return fail(&format!("{field} must not be empty"));
         }
     }
+    if e.service.as_deref().is_some_and(|s| s.trim().is_empty()) {
+        return fail("service must not be empty");
+    }
     for (i, f) in e.files.iter().enumerate() {
         if f.name.is_empty() || f.name.contains(['\\', '/', ':']) || f.name == ".." {
             return fail(&format!(
@@ -112,6 +145,57 @@ pub fn validate(e: &NicDriverEntry) -> Result<(), String> {
     let cats = e.files.iter().filter(|f| is_catalog(&f.name)).count();
     if cats != 1 {
         return fail(&format!("give exactly one .cat file, not {cats}"));
+    }
+    Ok(())
+}
+
+/// A site `[[nic_driver]]` of a family the baseline pins may not name
+/// another driver (dasio#298): that would re-pin the family silently; a PC
+/// on another driver states a [[`Deviation`]] instead. The same driver, or
+/// none (the baseline's is kept), is fine.
+pub fn site_services(base: &[NicDriverEntry], site: &[NicDriverEntry]) -> Result<(), String> {
+    for s in site {
+        let Some(have) = s.service.as_deref() else {
+            continue;
+        };
+        if let Some(pinned) = base
+            .iter()
+            .find(|b| b.family.eq_ignore_ascii_case(&s.family))
+            .and_then(|b| b.service.as_deref())
+            && !have.eq_ignore_ascii_case(pinned)
+        {
+            return Err(format!(
+                "nic_driver {:?}: service {have} is not the baseline's {pinned}; a PC that runs another driver says why in [[nic_driver_deviation]] (family, service, why)",
+                s.family
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a PC's deviations must hold: a family, a driver and a reason, one
+/// deviation per family (a NIC runs one driver).
+pub fn validate_deviations(list: &[Deviation]) -> Result<(), String> {
+    for (i, d) in list.iter().enumerate() {
+        let fail = |what: &str| Err(format!("nic_driver_deviation {:?}: {what}", d.family));
+        for (field, v) in [
+            ("family", &d.family),
+            ("service", &d.service),
+            ("why", &d.why),
+        ] {
+            if v.trim().is_empty() {
+                return fail(&format!("{field} must not be empty"));
+            }
+        }
+        if list[..i]
+            .iter()
+            .any(|x| x.family.eq_ignore_ascii_case(&d.family))
+        {
+            return Err(format!(
+                "nic_driver_deviation {:?} is named twice",
+                d.family
+            ));
+        }
     }
     Ok(())
 }
@@ -144,6 +228,82 @@ pub fn pick<'a>(entries: &'a [NicDriverEntry], ids: &[String]) -> Option<&'a Nic
     })
 }
 
+/// The Dante NIC's driver against the entries and the PC's deviations.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict<'a> {
+    /// No entry takes the NIC (or its hardware IDs are not known).
+    NoFamily,
+    /// Its family's pinned driver, or the entry pins no driver service.
+    Pinned(&'a NicDriverEntry),
+    /// The driver the PC's site profile names on purpose for its family.
+    Deviates(&'a NicDriverEntry, &'a Deviation),
+    /// Any other driver, or one not read: must-have.
+    Other(&'a NicDriverEntry),
+}
+
+/// Which [`Verdict`] a NIC with hardware IDs `ids` running driver service
+/// `running` (`None`: not read) gets.
+pub fn judge<'a>(
+    entries: &'a [NicDriverEntry],
+    deviations: &'a [Deviation],
+    ids: &[String],
+    running: Option<&str>,
+) -> Verdict<'a> {
+    let Some(e) = pick(entries, ids) else {
+        return Verdict::NoFamily;
+    };
+    let Some(pinned) = e.service.as_deref() else {
+        return Verdict::Pinned(e);
+    };
+    let Some(running) = running else {
+        return Verdict::Other(e);
+    };
+    if running.eq_ignore_ascii_case(pinned) {
+        return Verdict::Pinned(e);
+    }
+    match deviations.iter().find(|d| {
+        d.family.eq_ignore_ascii_case(&e.family) && d.service.eq_ignore_ascii_case(running)
+    }) {
+        Some(d) => Verdict::Deviates(e, d),
+        None => Verdict::Other(e),
+    }
+}
+
+/// A driver as the check names it.
+fn driver_text(running: Option<&str>) -> String {
+    running.map_or_else(
+        || "a driver whose service could not be read".to_string(),
+        String::from,
+    )
+}
+
+/// What the profile wants of a NIC of `e`'s family.
+fn want_text(e: &NicDriverEntry) -> String {
+    format!(
+        "{} {} from {} ({})",
+        e.service.as_deref().unwrap_or_default(),
+        e.version,
+        e.provider,
+        e.inf
+    )
+}
+
+/// The two ways out of another driver: the pinned package, or the PC's
+/// stated reason for the driver it runs (only for a driver that was read).
+fn way_out(e: &NicDriverEntry, running: Option<&str>) -> String {
+    let mut out = format!(
+        "put the pinned one with install.ps1 -NicDriver <folder> ({})",
+        e.source
+    );
+    if let Some(s) = running {
+        out.push_str(&format!(
+            ", or say in this PC's site profile why it runs {s}: [[nic_driver_deviation]] family = \"{}\", service = \"{s}\", why = \"...\"",
+            e.family
+        ));
+    }
+    out
+}
+
 /// A string value as the check shows it.
 fn read_text(r: &dyn Reader, name: &str) -> String {
     match r.reg("{nic_class}", name) {
@@ -154,30 +314,87 @@ fn read_text(r: &dyn Reader, name: &str) -> String {
     }
 }
 
-/// The Dante NIC's driver against its family's entry: one problem (WARN,
-/// never must-have) when its version or provider is not the pinned one;
-/// nothing for a NIC of no listed family or one not found (the NIC's own
-/// problem says that).
-pub fn check(entries: &[NicDriverEntry], r: &dyn Reader) -> Vec<Problem> {
+/// The Dante NIC's driver against its family's entry ([`judge`]): another
+/// driver, or one not read, is one must-have problem naming both ways
+/// out; a stated deviation one WARN quoting its reason; the pinned driver
+/// at another version or provider one WARN. Then a WARN for each
+/// deviation that does nothing. Nothing at all for a NIC not found (its
+/// own problem says that) or whose hardware IDs were not read (the Enum
+/// key's `HardwareID`, written by PnP for every device).
+pub fn check(entries: &[NicDriverEntry], deviations: &[Deviation], r: &dyn Reader) -> Vec<Problem> {
     let ids = r.nic_hardware_ids();
-    let Some(e) = pick(entries, &ids) else {
-        return Vec::new();
-    };
-    let version = read_text(r, "DriverVersion");
-    let provider = read_text(r, "ProviderName");
-    if version == e.version && provider == e.provider {
+    if ids.is_empty() {
         return Vec::new();
     }
-    vec![Problem {
-        what: format!("the Dante NIC's driver ({})", e.family),
-        found: format!("{version} from {provider}"),
-        want: format!("{} from {} ({})", e.version, e.provider, e.inf),
-        why: format!(
-            "{}; install it with install.ps1 -NicDriver <folder> (someone on site): {}",
-            e.why, e.source
-        ),
-        must: false,
-    }]
+    let running = r.nic_service();
+    let running = running.as_deref();
+    let verdict = judge(entries, deviations, &ids, running);
+    let mut out = Vec::new();
+    let found = || {
+        format!(
+            "{} ({} from {})",
+            driver_text(running),
+            read_text(r, "DriverVersion"),
+            read_text(r, "ProviderName")
+        )
+    };
+    match verdict {
+        Verdict::NoFamily => {}
+        Verdict::Other(e) => out.push(Problem {
+            what: format!("the Dante NIC's driver ({})", e.family),
+            found: found(),
+            want: want_text(e),
+            why: format!(
+                "{}; a NIC of this family on another driver is must-have (dasio#298): {}",
+                e.why,
+                way_out(e, running)
+            ),
+            must: true,
+        }),
+        Verdict::Deviates(e, d) => out.push(Problem {
+            what: format!("the Dante NIC's driver ({})", e.family),
+            found: found(),
+            want: want_text(e),
+            why: format!("on purpose, this PC's site profile says: {}", d.why),
+            must: false,
+        }),
+        Verdict::Pinned(e) => {
+            let version = read_text(r, "DriverVersion");
+            let provider = read_text(r, "ProviderName");
+            if version != e.version || provider != e.provider {
+                out.push(Problem {
+                    what: format!("the Dante NIC's driver ({})", e.family),
+                    found: format!("{version} from {provider}"),
+                    want: format!("{} from {} ({})", e.version, e.provider, e.inf),
+                    why: format!(
+                        "{}; install it with install.ps1 -NicDriver <folder> (someone on site): {}",
+                        e.why, e.source
+                    ),
+                    must: false,
+                });
+            }
+        }
+    }
+    let family = match &verdict {
+        Verdict::NoFamily => "no pinned family".to_string(),
+        Verdict::Pinned(e) | Verdict::Deviates(e, _) | Verdict::Other(e) => e.family.clone(),
+    };
+    for d in deviations {
+        if matches!(verdict, Verdict::Deviates(_, used) if used == d) {
+            continue;
+        }
+        out.push(Problem {
+            what: format!(
+                "the site profile's nic_driver_deviation ({} on {})",
+                d.family, d.service
+            ),
+            found: format!("the Dante NIC ({family}) runs {}", driver_text(running)),
+            want: "a deviation only for the driver a NIC of its family runs instead of the pinned one: remove it".into(),
+            why: d.why.clone(),
+            must: false,
+        });
+    }
+    out
 }
 
 /// A driver package as install.ps1 read it.
@@ -244,10 +461,19 @@ pub fn verify(e: &NicDriverEntry, pkg: &Package) -> Vec<String> {
 /// to print and the exit code: 0 with `INF <name>` and `VERSION <v>` on a
 /// match, 2 with a `REFUSED` line naming every reason otherwise, 64 on
 /// arguments it cannot read.
-pub fn command(entries: &[NicDriverEntry], args: &[String]) -> (Vec<String>, u8) {
+///
+/// `--hardware-id <id>... --service <driver>` instead (install.ps1's step
+/// without `-NicDriver`, dasio#298): whether the driver the NIC runs may
+/// stay ([`running_driver`]); `none` = a service install.ps1 could not
+/// read.
+pub fn command(
+    entries: &[NicDriverEntry],
+    deviations: &[Deviation],
+    args: &[String],
+) -> (Vec<String>, u8) {
     let mut ids = Vec::new();
     let mut pkg = Package::default();
-    let (mut signature, mut signer) = (None, None);
+    let (mut signature, mut signer, mut service) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let Some(v) = it.next() else {
@@ -261,8 +487,25 @@ pub fn command(entries: &[NicDriverEntry], args: &[String]) -> (Vec<String>, u8)
             },
             "--signature" => signature = Some(v.clone()),
             "--signer" => signer = Some(v.clone()),
+            "--service" => service = Some(v.clone()),
             _ => return (vec![format!("{a}: not an argument of nic-driver")], 64),
         }
+    }
+    if let Some(service) = service {
+        if !pkg.files.is_empty() || signature.is_some() || signer.is_some() {
+            return (
+                vec![
+                    "give --service alone, or the package's --file, --signature and --signer"
+                        .into(),
+                ],
+                64,
+            );
+        }
+        if ids.is_empty() {
+            return (vec!["give --hardware-id with --service".into()], 64);
+        }
+        let running = (!service.eq_ignore_ascii_case("none")).then_some(service.as_str());
+        return running_driver(entries, deviations, &ids, running);
     }
     let (Some(signature), Some(signer)) = (signature, signer) else {
         return (vec!["give --signature and --signer".into()], 64);
@@ -306,4 +549,53 @@ pub fn command(entries: &[NicDriverEntry], args: &[String]) -> (Vec<String>, u8)
         ],
         0,
     )
+}
+
+/// Whether the Dante NIC with hardware IDs `ids` may run driver `running`
+/// (`None`: not read), for [`command`]: 0 for no pinned family, the pinned
+/// driver or the PC's stated deviation, 2 with a `REFUSED` line naming
+/// both ways out for any other.
+fn running_driver(
+    entries: &[NicDriverEntry],
+    deviations: &[Deviation],
+    ids: &[String],
+    running: Option<&str>,
+) -> (Vec<String>, u8) {
+    let driver = driver_text(running);
+    match judge(entries, deviations, ids, running) {
+        Verdict::NoFamily => (
+            vec![format!(
+                "the Dante NIC ({}) is of no family the baseline pins a driver for",
+                ids.join(", ")
+            )],
+            0,
+        ),
+        Verdict::Pinned(e) => (
+            vec![format!(
+                "the Dante NIC runs {driver}, {}'s driver",
+                e.family
+            )],
+            0,
+        ),
+        Verdict::Deviates(e, d) => (
+            vec![format!(
+                "the Dante NIC runs {driver}, not {}'s pinned {}: on purpose, this PC's site profile says: {}",
+                e.family,
+                e.service.as_deref().unwrap_or_default(),
+                d.why
+            )],
+            0,
+        ),
+        Verdict::Other(e) => (
+            vec![format!(
+                "REFUSED the Dante NIC runs {driver}, not {}'s pinned {} ({} {}), a must-have item (dasio#298): {}",
+                e.family,
+                e.service.as_deref().unwrap_or_default(),
+                e.inf,
+                e.version,
+                way_out(e, running)
+            )],
+            2,
+        ),
+    }
 }
