@@ -1127,7 +1127,7 @@ fn the_shipped_baseline_parses_and_holds_the_must_haves() {
     assert!(
         b.nic_driver
             .iter()
-            .any(|e| e.version == "10.79.20.1003" && e.inf == "rt640x64sta.inf")
+            .any(|e| e.version == "10.79.50.1003" && e.inf == "rt640x64.inf")
     );
     assert!(!b.registry.iter().any(|e| e.name == "DriverVersion"));
     // The filter's deferred receive is on everywhere; its CPU comes from
