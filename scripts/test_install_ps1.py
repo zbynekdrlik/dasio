@@ -297,7 +297,7 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("} elseif ($ranIt.Count) {", b[ran:delete])
         self.assertIn("ran $inf before the install, so deleting it would strip that NIC too", b[ran:delete])
         self.assertIn('if ($inf -notlike "oem*.inf") {', b[ran:delete])
-        self.assertEqual(b.count("/uninstall /force"), 1)
+        self.assertEqual(b.count("& pnputil.exe /delete-driver $inf /uninstall /force"), 1)
 
     def test_a_package_this_install_staged_leaves_the_store_after_a_force(self):
         """PR #315 review: after a successful Force the new package stays staged and Windows ranks it higher, so a
