@@ -323,6 +323,14 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("& pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }", b[unstage:])
         self.assertIn('$done += "pnputil /delete-driver $oem (staged by this install) exit 0"', b[unstage:])
         self.assertIn('$notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"', b[unstage:])
+        # PR #316 review: a package this install staged leaves the store also when no NIC moved (pnputil exit
+        # 259 or a failure, a lost binding or address): the store is read again after the loop, every package
+        # not in $Staged is queued, and that read failing is named, not the whole rollback.
+        restage = b.index("foreach ($oem in @(Get-NicStaged | Where-Object { $Staged -notcontains $_ -and $_ -like \"oem*.inf\" })) { $unstage += $oem }")
+        self.assertLess(b.index("$deleted += $inf"), restage)
+        self.assertLess(restage, unstage)
+        self.assertIn("if ($null -ne $Staged) {", b[b.index("$deleted += $inf"):restage])
+        self.assertIn('$notDone += "reading the driver store for packages this install staged failed: $($_.Exception.Message)"', b[restage:unstage])
         # install.ps1 reads the store before pnputil and hands it to both rollbacks.
         read = CODE.index("$nicStaged = @(Get-NicStaged)")
         self.assertLess(read, CODE.index("& pnputil.exe /add-driver"))
