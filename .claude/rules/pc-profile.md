@@ -276,10 +276,12 @@ paths:
       force replaced and, also with no NIC moved (pnputil exit 259 or a
       failure, a lost binding or address), every package of the install's
       own INF file name (a package of another INF that Windows staged
-      meanwhile stays), with
+      meanwhile stays; install.log names what the match found, `none`
+      included, and CI reads the match on the runner's real third-party
+      packages), with
       `pnputil /delete-driver <new oem>` (no `/uninstall`; pnputil
       refuses while a device runs it, a refusal is named as not rolled
-      back): Windows ranks it higher, so a rescan or reboot would bring it
+      back; 3010 counts as done): Windows ranks it higher, so a rescan or reboot would bring it
       back. It waits up to 60 s for the PC
       as it was, and the throw names the misses, what was rolled back,
       what was not, and whether the PC is `back as before`. The instance

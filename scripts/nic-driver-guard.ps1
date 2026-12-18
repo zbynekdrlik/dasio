@@ -164,6 +164,13 @@ function Get-NicStaged {
     @(Get-WindowsDriver -Online | ForEach-Object { "$($_.Driver)" })
 }
 
+# The published names (oemNN.inf) of the third-party packages whose INF
+# has the file name $PackageInf and that are not among $Staged (the store
+# read before the install): what the rollback deletes with no NIC moved.
+function Get-NicStagedOf([string[]]$Staged, [string]$PackageInf) {
+    @(Get-WindowsDriver -Online | Where-Object { "$($_.Driver)" -like "oem*.inf" -and $Staged -notcontains "$($_.Driver)" -and [IO.Path]::GetFileName("$($_.OriginalFileName)") -eq $PackageInf } | ForEach-Object { "$($_.Driver)" })
+}
+
 # The driver store's own copy of the package Windows published as $Inf
 # (oemNN.inf, or an inbox INF's name): the INF folder holds only the
 # published INF, without the package's files, so a forced install from
@@ -286,17 +293,20 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
         # device still runs one, which is then named below.
         if ($null -ne $Staged -and $PackageInf) {
             try {
-                foreach ($oem in @(Get-WindowsDriver -Online | Where-Object { "$($_.Driver)" -like "oem*.inf" -and $Staged -notcontains "$($_.Driver)" -and [IO.Path]::GetFileName("$($_.OriginalFileName)") -eq $PackageInf } | ForEach-Object { "$($_.Driver)" })) { $unstage += $oem }
+                $mine = @(Get-NicStagedOf $Staged $PackageInf)
+                Write-Host "the rollback: packages of $PackageInf staged by this install: $(if ($mine.Count) { $mine -join ', ' } else { 'none' })"
+                foreach ($oem in $mine) { $unstage += $oem }
             } catch {
                 $notDone += "reading the driver store for packages this install staged failed: $($_.Exception.Message)"
             }
         }
         foreach ($oem in @($unstage | Sort-Object -Unique | Where-Object { $deleted -notcontains $_ })) {
             & pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -eq 0) {
-                $done += "pnputil /delete-driver $oem (staged by this install) exit 0"
+            $exit = $LASTEXITCODE
+            if ($exit -eq 0 -or $exit -eq 3010) {
+                $done += "pnputil /delete-driver $oem (staged by this install) exit $exit"
             } else {
-                $notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"
+                $notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $exit"
             }
         }
         $deadline = (Get-Date).AddSeconds(60)

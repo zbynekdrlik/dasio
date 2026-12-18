@@ -135,6 +135,16 @@ $storeNames = @(Get-NicStaged)
 $notOem = @($storeNames | Where-Object { $_ -notlike "oem*.inf" })
 if ($notOem.Count) { throw "the driver store's published names: $($notOem -join ', '), not oemNN.inf" }
 Write-Output "runner NIC: $($storeNames.Count) third-party driver packages in the store"
+# The rollback's sweep (no NIC moved) finds a package by its INF's file
+# name: read here on the runner's real packages, read only.
+$third = @(Get-WindowsDriver -Online)
+if (-not $third.Count) { throw "the runner's driver store has no third-party package to check the rollback's sweep on" }
+foreach ($pkg in $third) {
+    $name = [IO.Path]::GetFileName("$($pkg.OriginalFileName)")
+    if (@(Get-NicStagedOf @() $name) -notcontains "$($pkg.Driver)") { throw "the rollback's sweep does not find $($pkg.Driver) by its INF $name ('$($pkg.OriginalFileName)')" }
+    if (@(Get-NicStagedOf $storeNames $name).Count) { throw "the rollback's sweep finds a package of $name that was in the store before: $(@(Get-NicStagedOf $storeNames $name) -join ', ')" }
+}
+Write-Output "runner NIC: the rollback's sweep finds each of the $($third.Count) third-party packages by its INF's file name"
 # A forced install moves every present device with the hardware ID: the
 # rollback forces only when each was recorded on the same INF.
 $noDevice = $mine.PSObject.Copy()
