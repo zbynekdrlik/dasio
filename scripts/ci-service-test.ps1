@@ -128,7 +128,34 @@ $script:polls = 0
 $recovered = @(Wait-NicKept $nicState $iface $ip { $script:polls++; if ($script:polls -eq 1) { throw "a read failed" }; $true } 10)
 if ($recovered.Count -or $script:polls -lt 2) { throw "the NIC guard's wait stopped at a failing read: '$($recovered -join '|')' after $script:polls polls" }
 if (@(Get-NicMoved $nicState).Count) { throw "the NIC guard sees a driver INF moved on an unchanged runner" }
-$undo = Undo-NicDriver $nicState $iface $ip
+if ((Read-NicInf $runnerNic.PnPDeviceID) -ne $mine.Inf) { throw "the rollback's read of '$iface''s driver INF: '$(Read-NicInf $runnerNic.PnPDeviceID)', not '$($mine.Inf)'" }
+# The driver store's third-party packages before an install, by published
+# name: the rollback deletes one only when the install staged it.
+$staged = @(Get-NicStaged)
+$notOem = @($staged | Where-Object { $_ -notlike "oem*.inf" })
+if ($notOem.Count) { throw "the driver store's published names: $($notOem -join ', '), not oemNN.inf" }
+Write-Output "runner NIC: $($staged.Count) third-party driver packages in the store"
+# A forced install moves every present device with the hardware ID: the
+# rollback forces only when each was recorded on the same INF.
+$noDevice = $mine.PSObject.Copy()
+$noDevice.HardwareId = "PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF"
+if ((Get-NicForceBlock $nicState $noDevice) -ne "") { throw "the NIC guard blocks a forced install no device takes: $(Get-NicForceBlock $nicState $noDevice)" }
+$base = Get-NicForceBlock $nicState $mine
+Write-Output "runner NIC: a forced install by '$iface''s hardware ID: $(if ($base) { $base } else { 'every device it moves was recorded on its INF' })"
+$unrecorded = Copy-NicState $nicState
+$unrecorded.Remove($guid)
+$why1 = Get-NicForceBlock $unrecorded $mine
+$otherInf = Copy-NicState $nicState
+$otherInf[$guid].Inf = "oem99999.inf"
+$why2 = Get-NicForceBlock $otherInf $mine
+$runnerDev = (Get-PnpDevice -InstanceId $runnerNic.PnPDeviceID).InstanceId
+if (-not $base) {
+    if ($why1 -cne "forcing $($mine.Inf) by $($mine.HardwareId) would also move $runnerDev, which was not recorded") { throw "the NIC guard, the runner NIC not recorded: '$why1'" }
+    if ($why2 -cne "forcing $($mine.Inf) by $($mine.HardwareId) would also move '$iface', which ran oem99999.inf") { throw "the NIC guard, the runner NIC recorded on another INF: '$why2'" }
+} elseif (-not $why1 -or -not $why2) {
+    throw "the NIC guard allows a forced install with less recorded than on the runner: '$why1' / '$why2'"
+}
+$undo = Undo-NicDriver $nicState $iface $ip $staged
 if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
 # The rollback's forced install compiles in an admin-only TEMP (TEMP and TMP
 # back after it) and reaches newdev.dll: a hardware ID no device has fails
@@ -138,8 +165,17 @@ New-AdminOnlyFolder $guardTemp
 $tempBefore = "$env:TEMP|$env:TMP"
 Initialize-NicRollback $guardTemp
 if ("$env:TEMP|$env:TMP" -ne $tempBefore) { throw "Initialize-NicRollback left TEMP/TMP at $env:TEMP|$env:TMP, not $tempBefore" }
-$forced = [DasioNewDev]::Force("PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF", (Join-Path $env:windir "INF\$($mine.Inf)"))
-if ($forced -ne -536870389) { throw "the forced install for a hardware ID no device has: $('0x{0:X8}' -f $forced), not ERROR_NO_SUCH_DEVINST 0xE000020B" }
+# It forces from the package's own driver store copy (the INF folder holds
+# only the published INF), resolved here for the runner NIC's driver, read
+# only: the hardware ID no device has moves nothing.
+$storeInf = Resolve-NicInf $mine.Inf
+if ($storeInf -notlike "$env:windir\System32\DriverStore\FileRepository\*" -or -not (Test-Path -LiteralPath $storeInf)) { throw "the driver store copy of $($mine.Inf): '$storeInf'" }
+Write-Output "runner NIC: $($mine.Inf) is $storeInf in the driver store"
+$noPackage = ""
+try { Resolve-NicInf "oem99999.inf" | Out-Null } catch { $noPackage = $_.Exception.Message }
+if ($noPackage -notlike "the driver store holds 0 packages published as oem99999.inf*") { throw "the driver store copy of a package it does not hold: '$noPackage'" }
+$forced = Invoke-NicForce "PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF" $mine.Inf
+if ($forced.Error -ne -536870389 -or $forced.Inf -ne $storeInf -or $forced.Reboot) { throw "the forced install for a hardware ID no device has: $('0x{0:X8}' -f $forced.Error) from '$($forced.Inf)', not ERROR_NO_SUCH_DEVINST 0xE000020B from $storeInf" }
 if (@(Get-NicMoved $nicState).Count) { throw "the forced install for no device moved a driver INF" }
 Write-Output "runner NIC: the NIC guard reads and judges as install.ps1 does, its rollback finds nothing to undo here, and the forced install reaches newdev.dll"
 # The bundle ships dstack's Dante-leg script (dasio#298).
