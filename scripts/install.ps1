@@ -551,7 +551,8 @@ if (-not $TestClock) {
         }
         Format-NicState $nicBefore | ForEach-Object { Write-Output "the NIC driver step, before the install: $_" }
         # The packages in the driver store before it: the rollback deletes
-        # only one this install staged (PR #315 review).
+        # only one this install staged, of its own INF (PR #315 and #317
+        # reviews).
         $nicStaged = @(Get-NicStaged)
         Write-Output "the NIC driver step: $($nicStaged.Count) third-party driver packages in the store before the install"
         # The pinned driver on the Dante NIC, judged after the install and
@@ -584,7 +585,7 @@ if (-not $TestClock) {
             $nicMiss += "the install or the read after it failed: $($_.Exception.Message)"
         }
         if ($nicMiss.Count) {
-            throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged); the instance was not touched"
+            throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged $inf); the instance was not touched"
         }
         Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
     } else {
@@ -628,7 +629,7 @@ if (-not $TestClock) {
             $nicMiss += "the restart or the read after it failed: $($_.Exception.Message)"
         }
         if ($nicMiss.Count) {
-            throw "the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged); the instance was not touched"
+            throw "the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged $inf); the instance was not touched"
         }
         Write-Output "the NIC driver step: '$nicAlias' restarted with the baseline's settings; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
     }

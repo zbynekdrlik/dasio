@@ -262,18 +262,26 @@ paths:
       inbox INF; of several copies the one equal to the published INF):
       `%windir%\INF\oemNN.inf` is the published INF without the package's
       files. That force has not run on a device yet (CI's hardware ID
-      matches none, so newdev never reads the INF): the hand proof on
-      songs-snv (dasio#298) is its first. When it cannot force,
+      matches none, so newdev never reads the INF): proved by hand on
+      songs-snv 18.12.2026, NetAdapterCx and back from the store copies,
+      err=0, bindings and addresses kept (dasio#298). When it cannot force,
       `pnputil /delete-driver <new oem> /uninstall /force` runs only when
       the install staged that package and no recorded NIC ran it before
-      (it strips every device running it). Else no automatic step: the
+      (it strips every device running it); an exit other than 0 or 3010
+      is named as still in the store. Else no automatic step: the
       throw says `not rolled back automatically: <why>; the dead-man rolls
       back`.
-      After a force, a package the install staged (not among the store's
-      published names read before pnputil) leaves the store with
+      At the end, a package the install staged (not among the store's
+      published names read before pnputil) leaves the store: the one a
+      force replaced and, also with no NIC moved (pnputil exit 259 or a
+      failure, a lost binding or address), every package of the install's
+      own INF file name (a package of another INF that Windows staged
+      meanwhile stays; install.log names what the match found, `none`
+      included, and CI reads the match on the runner's real third-party
+      packages), with
       `pnputil /delete-driver <new oem>` (no `/uninstall`; pnputil
       refuses while a device runs it, a refusal is named as not rolled
-      back): Windows ranks it higher, so a rescan or reboot would bring it
+      back; 3010 counts as done): Windows ranks it higher, so a rescan or reboot would bring it
       back. It waits up to 60 s for the PC
       as it was, and the throw names the misses, what was rolled back,
       what was not, and whether the PC is `back as before`. The instance
@@ -291,7 +299,9 @@ paths:
       names, the rollback on an unchanged runner, and the forced install
       from its NIC's driver store copy with a hardware ID no device has
       (`ERROR_NO_SUCH_DEVINST`; no INF moved, the store's packages the
-      same). `Restart-NetAdapter` is
+      same). The runner (18.12.2026) has two netvsc NICs with the same first
+      hardware ID, both recorded on `wnetvsc.inf`, so the force's gate
+      passes there and both refusals are read as exact texts. `Restart-NetAdapter` is
       not run there.
     Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
     on a NIC the driver's INF matches (`pc-operations.md`): the guard does

@@ -173,6 +173,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   install.ps1 dot-sources and the runner runs as shipped: the NIC driver step's guard, `scripts/nic-driver-guard.ps1`
   (`pc-profile.md`), whose every function `scripts/test_install_ps1.py` requires on the runner. Text tests: pick
   needles unique in the whole file (`if ($vlan -ne "0") {` also matches the filter step's `$tagged = ...`).
+  The guard's decisions run on dev1 too, without Windows: a pwsh 7 tarball unpacked in the scratchpad, a script
+  that defines the cmdlets it calls as functions (Get-NetAdapter, Get-PnpDevice, Get-WindowsDriver, `pnputil.exe`)
+  and a PS class `DasioNewDev`, then dot-sources the guard. Stub `Get-Date` and `Start-Sleep` on one fake clock,
+  else every case that ends `NOT back as before` spins its 60 s wait for real (PR 316: 18 cases in seconds).
 - **A script that loops forever is never run in the MCP shell's foreground**: the call times out after its limit
   and leaves the script's side effects (trace-run's `wpr -cancel` cancelled the hand-run ring, 28.11.2026). Start it
   detached with output to a file, or through its task.

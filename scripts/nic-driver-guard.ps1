@@ -164,6 +164,13 @@ function Get-NicStaged {
     @(Get-WindowsDriver -Online | ForEach-Object { "$($_.Driver)" })
 }
 
+# The published names (oemNN.inf) of the third-party packages whose INF
+# has the file name $PackageInf and that are not among $Staged (the store
+# read before the install): what the rollback deletes with no NIC moved.
+function Get-NicStagedOf([string[]]$Staged, [string]$PackageInf) {
+    @(Get-WindowsDriver -Online | Where-Object { "$($_.Driver)" -like "oem*.inf" -and $Staged -notcontains "$($_.Driver)" -and [IO.Path]::GetFileName("$($_.OriginalFileName)") -eq $PackageInf } | ForEach-Object { "$($_.Driver)" })
+}
+
 # The driver store's own copy of the package Windows published as $Inf
 # (oemNN.inf, or an inbox INF's name): the INF folder holds only the
 # published INF, without the package's files, so a forced install from
@@ -222,13 +229,15 @@ function Get-NicForceBlock($Before, $Was) {
 # install and the install staged it (else a device that is no recorded NIC
 # may have run it). Else no automatic step: the operator's dead-man rolls
 # back. A package the install staged ($Staged: Get-NicStaged before it;
-# not given = every package counts as staged before) leaves the store after
-# a force (pnputil /delete-driver without /uninstall, which
-# refuses while any device runs it), else Windows would rank it higher
-# again. Then it waits up to 60 s for the PC as $Before found it. Returns one
+# not given = every package counts as staged before) leaves the store at
+# the end (pnputil /delete-driver without /uninstall, which refuses while
+# any device runs it), else Windows would rank it higher again: the one a
+# force replaced, and, also with no NIC moved, every package of the
+# install's INF ($PackageInf, its file name; not given = none) that was
+# not in the store before. Then it waits up to 60 s for the PC as $Before found it. Returns one
 # text: what it did and whether the PC is back as before. It never throws:
 # a rollback error is part of that text.
-function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$Staged) {
+function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$Staged, [string]$PackageInf) {
     $done = @()
     $notDone = @()
     $unstage = @()
@@ -266,19 +275,38 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$St
                     $notDone += "'$($was.Name)': $block; $inf was in the driver store before the install, so deleting it could strip a device that ran it"
                 } else {
                     & pnputil.exe /delete-driver $inf /uninstall /force | ForEach-Object { Write-Host $_ }
-                    $done += "'$($was.Name)': $block; pnputil /delete-driver $inf /uninstall /force exit $LASTEXITCODE"
+                    $exit = $LASTEXITCODE
+                    # 3010: deleted, Windows wants a reboot to finish it.
+                    if ($exit -eq 0 -or $exit -eq 3010) { $done += "'$($was.Name)': $block; pnputil /delete-driver $inf /uninstall /force exit $exit" } else { $notDone += "'$($was.Name)': $block; pnputil /delete-driver $inf /uninstall /force exit ${exit}: $inf is still in the driver store" }
+                    # Tried once: a failure is named above, the sweep below does not try again.
                     $deleted += $inf
                 }
             } catch {
                 $notDone += "'$($was.Name)': $($_.Exception.Message)"
             }
         }
+        # Every package of the install's own INF ($PackageInf, its file
+        # name) that was not in the store before leaves it, also when no NIC
+        # moved (pnputil 259 or a failure, a lost binding or address): a
+        # rescan or reboot could pick it up later. A package of another INF
+        # that Windows staged meanwhile stays. pnputil refuses while a
+        # device still runs one, which is then named below.
+        if ($null -ne $Staged -and $PackageInf) {
+            try {
+                $mine = @(Get-NicStagedOf $Staged $PackageInf)
+                Write-Host "the rollback: packages of $PackageInf staged by this install: $(if ($mine.Count) { $mine -join ', ' } else { 'none' })"
+                foreach ($oem in $mine) { $unstage += $oem }
+            } catch {
+                $notDone += "reading the driver store for packages this install staged failed: $($_.Exception.Message)"
+            }
+        }
         foreach ($oem in @($unstage | Sort-Object -Unique | Where-Object { $deleted -notcontains $_ })) {
             & pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -eq 0) {
-                $done += "pnputil /delete-driver $oem (staged by this install) exit 0"
+            $exit = $LASTEXITCODE
+            if ($exit -eq 0 -or $exit -eq 3010) {
+                $done += "pnputil /delete-driver $oem (staged by this install) exit $exit"
             } else {
-                $notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"
+                $notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $exit"
             }
         }
         $deadline = (Get-Date).AddSeconds(60)
