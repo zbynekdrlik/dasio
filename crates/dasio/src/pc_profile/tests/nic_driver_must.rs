@@ -40,10 +40,19 @@ fn judge_tells_the_pinned_driver_a_stated_deviation_and_any_other_apart() {
     let e = [entry()];
     let d = [deviation(FAMILY, CX)];
     let nic = ids(&[DSG_ID]);
-    assert_eq!(judge(&e, &d, &nic, Some("rt640x64")), Verdict::Pinned(&e[0]));
+    assert_eq!(
+        judge(&e, &d, &nic, Some("rt640x64")),
+        Verdict::Pinned(&e[0])
+    );
     // Case is no difference, for the service and for the family.
-    assert_eq!(judge(&e, &d, &nic, Some("RT640X64")), Verdict::Pinned(&e[0]));
-    assert_eq!(judge(&e, &d, &nic, Some(CX)), Verdict::Deviates(&e[0], &d[0]));
+    assert_eq!(
+        judge(&e, &d, &nic, Some("RT640X64")),
+        Verdict::Pinned(&e[0])
+    );
+    assert_eq!(
+        judge(&e, &d, &nic, Some(CX)),
+        Verdict::Deviates(&e[0], &d[0])
+    );
     let upper = [deviation("REALTEK PCIE (RT640X64)", "RT68CX21X64")];
     assert_eq!(
         judge(&e, &upper, &nic, Some(CX)),
@@ -61,7 +70,12 @@ fn judge_tells_the_pinned_driver_a_stated_deviation_and_any_other_apart() {
     assert_eq!(judge(&e, &d, &nic, None), Verdict::Other(&e[0]));
     // No family takes the NIC (mbc's USB RTL8156): any driver.
     assert_eq!(
-        judge(&e, &d, &ids(&[r"USB\VID_0BDA&PID_8156"]), Some("rtu56cx22x64")),
+        judge(
+            &e,
+            &d,
+            &ids(&[r"USB\VID_0BDA&PID_8156"]),
+            Some("rtu56cx22x64")
+        ),
         Verdict::NoFamily
     );
     assert_eq!(judge(&e, &d, &[], Some(CX)), Verdict::NoFamily);
@@ -150,7 +164,10 @@ fn a_deviation_that_does_nothing_says_remove_it() {
     let fine = pc(&[DSG_ID], Some("10.79.20.1003"), Some("Realtek"));
     assert_eq!(
         check(&[entry()], std::slice::from_ref(&d), &fine),
-        vec![unused(&d, &format!("the Dante NIC ({FAMILY}) runs rt640x64"))]
+        vec![unused(
+            &d,
+            &format!("the Dante NIC ({FAMILY}) runs rt640x64")
+        )]
     );
     // A third driver: must-have, and the deviation does not cover it.
     let mut inbox = cx_pc();
@@ -163,7 +180,11 @@ fn a_deviation_that_does_nothing_says_remove_it() {
         unused(&d, &format!("the Dante NIC ({FAMILY}) runs rtcx21"))
     );
     // A NIC of no pinned family (mbc's USB NIC).
-    let mut usb = pc(&[r"USB\VID_0BDA&PID_8156"], Some("1156.21"), Some("Realtek"));
+    let mut usb = pc(
+        &[r"USB\VID_0BDA&PID_8156"],
+        Some("1156.21"),
+        Some("Realtek"),
+    );
     usb.nic_service = Some("rtu56cx22x64".into());
     assert_eq!(
         check(&[entry()], std::slice::from_ref(&d), &usb),
@@ -224,13 +245,25 @@ fn the_service_s_must_have_reaches_the_device_start() {
         why.contains(&format!("the Dante NIC's driver ({FAMILY}): {CX}")),
         "{why}"
     );
-    // The same PC with the site profile's stated deviation starts.
+    // The same PC with the site profile's stated deviation: the driver is
+    // no must-have item any more (the mock PC misses others of the
+    // baseline, e.g. test signing), only a WARN naming the reason.
     p.nic_driver_deviation = vec![deviation(FAMILY, CX)];
     let texts: Vec<String> = super::super::check(&p, &cx_pc())
         .iter()
         .map(ToString::to_string)
         .collect();
-    assert_eq!(must_have_failure(&texts), None, "{texts:#?}");
+    let why = must_have_failure(&texts).unwrap_or_default();
+    assert!(!why.contains("the Dante NIC's driver"), "{why}");
+    assert!(
+        texts.iter().any(
+            |t| t.starts_with(&format!("the Dante NIC's driver ({FAMILY}): {CX} "))
+                && t.ends_with(
+                    "on purpose, this PC's site profile says: layout A until its move to layout B"
+                )
+        ),
+        "{texts:#?}"
+    );
 }
 
 #[test]
@@ -270,7 +303,9 @@ fn an_entry_s_service_when_given_is_not_empty() {
     e.service = Some(" ".into());
     assert_eq!(
         super::super::nic_driver::validate(&e),
-        Err(format!("nic_driver \"{FAMILY}\": service must not be empty"))
+        Err(format!(
+            "nic_driver \"{FAMILY}\": service must not be empty"
+        ))
     );
     e.service = None;
     assert_eq!(super::super::nic_driver::validate(&e), Ok(()));
@@ -327,7 +362,11 @@ fn a_site_profile_states_a_deviation_and_a_broken_one_does_not_load() {
         in_process(&merged).nic_driver_deviation,
         merged.nic_driver_deviation
     );
-    assert!(baseline_only(&with_base_one).nic_driver_deviation.is_empty());
+    assert!(
+        baseline_only(&with_base_one)
+            .nic_driver_deviation
+            .is_empty()
+    );
 }
 
 #[test]
@@ -426,7 +465,14 @@ fn nic_driver_command_takes_the_running_driver_or_a_package_not_both() {
     };
     let both = "give --service alone, or the package's --file, --signature and --signer";
     bad(
-        &["--hardware-id", FOH_ID, "--service", "rt640x64", "--file", "a=b"],
+        &[
+            "--hardware-id",
+            FOH_ID,
+            "--service",
+            "rt640x64",
+            "--file",
+            "a=b",
+        ],
         both,
     );
     bad(
@@ -451,6 +497,9 @@ fn nic_driver_command_takes_the_running_driver_or_a_package_not_both() {
         ],
         both,
     );
-    bad(&["--service", "rt640x64"], "give --hardware-id with --service");
+    bad(
+        &["--service", "rt640x64"],
+        "give --hardware-id with --service",
+    );
     bad(&["--service"], "--service: needs a value");
 }
