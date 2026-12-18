@@ -715,6 +715,9 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let listed = at("if (-not $nicBefore[$adapterGuid]) {");
     let unread = at("Where-Object { -not $_.Inf -or -not $_.HardwareId }");
     let held = at("$nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)");
+    // The driver store before the install: a package it stages leaves the
+    // store again after a forced rollback (PR #315 review).
+    let staged = at("$nicStaged = @(Get-NicStaged)");
     let pinned = at(
         "$pinned = { (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion -eq $wantVersion }",
     );
@@ -723,7 +726,8 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let wait =
         at("\n                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)");
     let back = at("if ($danteNic -and $nowVersion -ne $wantVersion) {");
-    let undo = "$(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched\"";
+    let undo =
+        "$(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged); the instance was not touched\"";
     let installed = at(&format!(
         "throw \"the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); {undo}"
     ));
@@ -751,7 +755,8 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
             && before < listed
             && listed < unread
             && unread < held
-            && held < pinned
+            && held < staged
+            && staged < pinned
             && pinned < compiled
             && compiled < pnputil
             && pnputil < wait
@@ -791,7 +796,7 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     ));
     assert!(!after.contains("throw"));
     assert_eq!(
-        s.matches("Undo-NicDriver $nicBefore $alias $danteIp")
+        s.matches("Undo-NicDriver $nicBefore $alias $danteIp $nicStaged)")
             .count(),
         2
     );

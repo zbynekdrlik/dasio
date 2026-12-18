@@ -257,37 +257,132 @@ class NicDriverGuard(unittest.TestCase):
         self.assertLess(CODE.index("Protect-DataFolder $root\n"), compiled)
         self.assertLess(compiled, CODE.index("& pnputil.exe /add-driver"))
 
-    def test_the_rollback_forces_the_recorded_inf_else_deletes_the_new_package_and_never_throws(self):
+    def test_the_rollback_takes_each_nic_on_its_own_and_never_throws(self):
+        """PR #315 review: one failing read (an adapter mid-restart) no longer ends the whole rollback."""
         b = guard_body("Undo-NicDriver")
-        self.assertIn("foreach ($moved in @(Get-NicMoved $Before)) {", b)
-        self.assertIn('$err = [DasioNewDev]::Force($was.HardwareId, (Join-Path $env:windir "INF\\$($was.Inf)"))', b)
-        self.assertIn('if ($inf -like "oem*.inf") {', b)
-        self.assertIn("& pnputil.exe /delete-driver $inf /uninstall /force", b)
-        self.assertLess(b.index("[DasioNewDev]::Force"), b.index("pnputil.exe /delete-driver"))
+        loop = b.index("foreach ($guid in @($Before.Keys | Sort-Object)) {")
+        self.assertNotIn("Get-NicMoved $Before)) {", b)
+        per_nic = b.index("try {\n                $inf = Read-NicInf $was.PnpId", loop)
+        self.assertIn('} catch {\n                $notDone += "\'$($was.Name)\': $($_.Exception.Message)"', b[per_nic:])
         self.assertIn("$deadline = (Get-Date).AddSeconds(60)", b)
         self.assertIn("$left += @(Get-NicMiss $Before (Get-NicState) $Alias $Address)", b)
         self.assertIn('return "the rollback failed: $($_.Exception.Message)', b)
         self.assertIn("NOT back as before: $($left -join '; ')", b)
-        self.assertIn('$what = if ($done.Count) { "rolled back by itself ($($done -join \'; \'))" } else { "nothing to roll back (no NIC\'s driver changed)" }', b)
+        self.assertIn('if ($done.Count) { $parts += "rolled back by itself ($($done -join \'; \'))" }', b)
+        self.assertIn('if ($notDone.Count) { $parts += "not rolled back automatically: $($notDone -join \'; \'); the dead-man rolls back" }', b)
+        self.assertIn('if (-not $parts.Count) { $parts = @("nothing to roll back (no NIC\'s driver changed)") }', b)
         self.assertIn('"$what, back as before"', b)
-        self.assertIn('if ([DasioNewDev]::RebootRequired) { " (Windows wants a reboot to finish it)" }', b)
+        read = guard_body("Read-NicInf")
+        self.assertIn("$inf = (Get-PnpDeviceProperty -InstanceId $PnpId -KeyName DEVPKEY_Device_DriverInfPath).Data", read)
+        # An empty read is no INF to go back from (review of this fix): retried like an error, never "moved".
+        self.assertIn('if (-not $inf) { throw "no driver INF read for $PnpId" }', read)
+        self.assertLess(read.index("if (-not $inf) { throw"), read.index("} catch {"))
+        self.assertIn("if ($try -ge 5) { throw }", read)
         moved = guard_body("Get-NicMoved")
         self.assertIn("Get-PnpDeviceProperty -InstanceId $was.PnpId -KeyName DEVPKEY_Device_DriverInfPath", moved)
+
+    def test_the_force_moves_only_recorded_devices_and_the_delete_strips_no_recorded_nic(self):
+        """PR #315 review: Force moves every present device with the hardware ID, the delete every device on the
+        package; each runs only when that touches nothing the snapshot did not record on the old driver."""
+        block = guard_body("Get-NicForceBlock")
+        self.assertIn("Get-PnpDevice -PresentOnly | Where-Object { @($_.HardwareID) + @($_.CompatibleID) -contains $Was.HardwareId }", block)
+        self.assertIn("would also move $($dev.InstanceId), which was not recorded", block)
+        self.assertIn("would also move '$($nic.Name)', which ran $($nic.Inf)", block)
+        # IDs not read, or the NIC gone, match nothing: that must not read as "moves nothing else".
+        self.assertIn("if ($dev.InstanceId -eq $Was.PnpId) { $itself = $true }", block)
+        self.assertIn("if (-not $itself) { return \"'$($Was.Name)' ($($Was.PnpId)) is not among the present devices with $($Was.HardwareId)\" }", block)
+        b = guard_body("Undo-NicDriver")
+        gate = b.index("$block = Get-NicForceBlock $Before $was")
+        force = b.index("$forced = Invoke-NicForce $was.HardwareId $was.Inf")
+        self.assertLess(gate, force)
+        self.assertIn("if (-not $block) {", b[gate:force])
+        ran = b.index("$ranIt = @($Before.Values | Where-Object { $_.Inf -eq $inf }")
+        delete = b.index("& pnputil.exe /delete-driver $inf /uninstall /force")
+        self.assertLess(force, ran)
+        self.assertLess(ran, delete)
+        self.assertIn("} elseif ($ranIt.Count) {", b[ran:delete])
+        self.assertIn("ran $inf before the install, so deleting it would strip that NIC too", b[ran:delete])
+        # A package already in the store may run on a device that is no recorded NIC (review of this fix).
+        self.assertIn("} elseif ($null -eq $Staged -or $Staged -contains $inf) {", b[ran:delete])
+        self.assertIn("$inf was in the driver store before the install, so deleting it could strip a device that ran it", b[ran:delete])
+        self.assertIn('if ($inf -notlike "oem*.inf") {', b[ran:delete])
+        self.assertEqual(b.count("& pnputil.exe /delete-driver $inf /uninstall /force"), 1)
+
+    def test_a_package_this_install_staged_leaves_the_store_after_a_force(self):
+        """PR #315 review: after a successful Force the new package stays staged and Windows ranks it higher, so a
+        rescan or reboot could bring it back: it is deleted (no /uninstall: pnputil refuses while a device runs it)
+        when it was not in the store before the install."""
+        staged = guard_body("Get-NicStaged")
+        self.assertIn('@(Get-WindowsDriver -Online | ForEach-Object { "$($_.Driver)" })', staged)
+        b = guard_body("Undo-NicDriver")
+        self.assertIn("function Undo-NicDriver($Before, [string]$Alias, [string]$Address, [string[]]$Staged) {", b)
+        self.assertIn('if ($null -ne $Staged -and $Staged -notcontains $inf -and $inf -like "oem*.inf") { $unstage += $inf }', b)
+        unstage = b.index("foreach ($oem in @($unstage | Sort-Object -Unique | Where-Object { $deleted -notcontains $_ })) {")
+        self.assertLess(b.index("$forced = Invoke-NicForce"), unstage)
+        self.assertLess(b.index("$deleted += $inf"), unstage)
+        self.assertIn("& pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }", b[unstage:])
+        self.assertIn('$done += "pnputil /delete-driver $oem (staged by this install) exit 0"', b[unstage:])
+        self.assertIn('$notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"', b[unstage:])
+        # install.ps1 reads the store before pnputil and hands it to both rollbacks.
+        read = CODE.index("$nicStaged = @(Get-NicStaged)")
+        self.assertLess(read, CODE.index("& pnputil.exe /add-driver"))
+        self.assertEqual(CODE.count("Undo-NicDriver $nicBefore $alias $danteIp $nicStaged)"), 2)
+
+    def test_the_force_installs_from_the_driver_store_copy(self):
+        """PR #315 review: the published INF in the Windows INF folder (oemNN.inf) has none of the package's files."""
+        resolve = guard_body("Resolve-NicInf")
+        # The published INF is read only to pick the active one of several store copies.
+        self.assertEqual(guard().count('Join-Path $env:windir "INF\\'), 1)
+        self.assertIn('$published = (Get-FileHash -LiteralPath (Join-Path $env:windir "INF\\$Inf")).Hash', resolve)
+        self.assertIn("if ($found.Count -gt 1) {", resolve)
+        self.assertIn('$all = if ($Inf -like "oem*.inf") { @(Get-WindowsDriver -Online) } else { @(Get-WindowsDriver -Online -All) }', resolve)
+        self.assertIn("$_.Driver -eq $Inf -and $_.OriginalFileName -and (Test-Path -LiteralPath $_.OriginalFileName)", resolve)
+        self.assertIn('if ($found.Count -ne 1) { throw "the driver store holds $($found.Count) packages published as $Inf', resolve)
+        force = guard_body("Invoke-NicForce")
+        self.assertIn("$storeInf = Resolve-NicInf $Inf", force)
+        self.assertIn("$err = [DasioNewDev]::Force($HardwareId, $storeInf)", force)
+        self.assertIn("[pscustomobject]@{ Error = $err; Inf = $storeInf; Reboot = ($err -eq 0 -and [DasioNewDev]::RebootRequired) }", force)
+        b = guard_body("Undo-NicDriver")
+        self.assertIn('$reboot = if ($forced.Reboot) { " (Windows wants a reboot to finish it)" } else { "" }', b)
+        self.assertNotIn("[DasioNewDev]::Force", b)
 
     def test_every_function_the_install_runs_is_run_on_the_runner(self):
         defined = re.findall(r"^function ([\w-]+)", guard(), re.M)
         self.assertEqual(
             sorted(defined),
-            ["Format-NicState", "Get-NicMiss", "Get-NicMoved", "Get-NicOrigin", "Get-NicState", "Initialize-NicRollback", "Undo-NicDriver", "Wait-NicKept"],
+            [
+                "Format-NicState",
+                "Get-NicForceBlock",
+                "Get-NicMiss",
+                "Get-NicMoved",
+                "Get-NicOrigin",
+                "Get-NicStaged",
+                "Get-NicState",
+                "Initialize-NicRollback",
+                "Invoke-NicForce",
+                "Read-NicInf",
+                "Resolve-NicInf",
+                "Undo-NicDriver",
+                "Wait-NicKept",
+            ],
         )
         source = CI_TEST.index('. (Join-Path $Bundle "nic-driver-guard.ps1")')
         for name in defined:
             self.assertGreater(CI_TEST.find(name, source), source, f"ci-service-test.ps1 does not run {name}")
-        # install.ps1 runs the rest itself (Get-NicMoved only through the rollback).
-        for name in set(defined) - {"Get-NicMoved"}:
+        # install.ps1 runs these itself; the rest only through the rollback.
+        for name in ["Format-NicState", "Get-NicMiss", "Get-NicOrigin", "Get-NicStaged", "Get-NicState", "Initialize-NicRollback", "Undo-NicDriver", "Wait-NicKept"]:
             self.assertRegex(CODE, re.escape(name) + r"(?![\w-])", f"install.ps1 does not run {name}")
-        # The forced install reaches newdev.dll on the runner and changes nothing.
-        self.assertIn("$forced -ne -536870389", CI_TEST)
+        # The forced install, from the runner NIC's own driver store copy, reaches newdev.dll and changes nothing.
+        self.assertIn('$forced = Invoke-NicForce "PCI\\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF" $mine.Inf', CI_TEST)
+        self.assertIn("$forced.Error -ne -536870389", CI_TEST)
+        self.assertIn('$storeInf = Resolve-NicInf $mine.Inf', CI_TEST)
+        self.assertIn('"$env:windir\\System32\\DriverStore\\FileRepository\\*"', CI_TEST)
+        # Each refusal of the Force is read on the runner's own NIC.
+        self.assertIn("Get-NicForceBlock $unrecorded $mine", CI_TEST)
+        self.assertIn("Get-NicForceBlock $otherInf $mine", CI_TEST)
+        self.assertIn("$noSelf = Get-NicForceBlock $nicState $noDevice", CI_TEST)
+        # The no-device force leaves the driver store's packages as they were.
+        self.assertIn('if ((@(Get-NicStaged | Sort-Object) -join "|") -ne (@($storeNames | Sort-Object) -join "|"))', CI_TEST)
         # The wait goes on past a failing read on the runner, and the rollback finds nothing there.
         self.assertIn('Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3', CI_TEST)
         self.assertIn('$script:polls -eq 1) { throw "a read failed" }; $true } 10', CI_TEST)

@@ -36,8 +36,9 @@
 #   changed), restarts the Dante NIC after the baseline step (the driver
 #   change reset its settings), and when after the install or that restart
 #   the adapter does not run the pinned version or any of those is gone,
-#   puts the recorded drivers back by itself and fails naming what was
-#   missing and whether the PC is back as before;
+#   puts the recorded drivers back by itself where that moves only NICs it
+#   recorded (else the dead-man rolls back) and fails naming what was
+#   missing, what was rolled back and whether the PC is back as before;
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
@@ -484,8 +485,10 @@ if (-not $TestClock) {
     # puts the recorded drivers back before the install fails.
     # A driver Windows ranks higher stays: force the pinned one in the
     # dead-man as SYSTEM, newdev.dll UpdateDriverForPlugAndPlayDevicesW(<hw
-    # id>, <inf>, INSTALLFLAG_FORCE); rollback: force the old oem inf, else
-    # pnputil /delete-driver <new oem> /uninstall /force (pc-profile.md).
+    # id>, <inf>, INSTALLFLAG_FORCE); rollback: force the old package from
+    # its driver store copy when every device the force moves was recorded
+    # on it, else pnputil /delete-driver <new oem> /uninstall /force when no
+    # recorded NIC ran the new package, else the dead-man (pc-profile.md).
     if ($NicDriver) {
         $pkgDir = (Resolve-Path -LiteralPath $NicDriver).ProviderPath.TrimEnd('\')
         $bundleDir = (Resolve-Path -LiteralPath $here).ProviderPath.TrimEnd('\') + '\'
@@ -547,6 +550,10 @@ if (-not $TestClock) {
             throw "the NIC driver step: '$alias' holds $danteIp from DHCP, and it takes a new MAC at each restart of '$nicAlias', so the lease would not come back: give it a static address first (pc-operations.md); nothing changed"
         }
         Format-NicState $nicBefore | ForEach-Object { Write-Output "the NIC driver step, before the install: $_" }
+        # The packages in the driver store before it: the rollback deletes
+        # only one this install staged (PR #315 review).
+        $nicStaged = @(Get-NicStaged)
+        Write-Output "the NIC driver step: $($nicStaged.Count) third-party driver packages in the store before the install"
         # The pinned driver on the Dante NIC, judged after the install and
         # again after the restart below (a dead-man that rolled it back in
         # between is a miss).
@@ -577,7 +584,7 @@ if (-not $TestClock) {
             $nicMiss += "the install or the read after it failed: $($_.Exception.Message)"
         }
         if ($nicMiss.Count) {
-            throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched"
+            throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged); the instance was not touched"
         }
         Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
     } else {
@@ -621,7 +628,7 @@ if (-not $TestClock) {
             $nicMiss += "the restart or the read after it failed: $($_.Exception.Message)"
         }
         if ($nicMiss.Count) {
-            throw "the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched"
+            throw "the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged); the instance was not touched"
         }
         Write-Output "the NIC driver step: '$nicAlias' restarted with the baseline's settings; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
     }
