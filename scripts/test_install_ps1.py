@@ -321,12 +321,21 @@ class NicDriverGuard(unittest.TestCase):
         self.assertLess(b.index("$forced = Invoke-NicForce"), unstage)
         self.assertLess(b.index("$deleted += $inf"), unstage)
         self.assertIn("& pnputil.exe /delete-driver $oem | ForEach-Object { Write-Host $_ }", b[unstage:])
-        self.assertIn('$done += "pnputil /delete-driver $oem (staged by this install) exit 0"', b[unstage:])
-        self.assertIn('$notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $LASTEXITCODE"', b[unstage:])
+        # 3010 (deleted, a reboot finishes it) counts as done here too (review of PR #317).
+        self.assertIn("$exit = $LASTEXITCODE", b[unstage:])
+        self.assertIn('if ($exit -eq 0 -or $exit -eq 3010) {', b[unstage:])
+        self.assertIn('$done += "pnputil /delete-driver $oem (staged by this install) exit $exit"', b[unstage:])
+        self.assertIn('$notDone += "$oem (staged by this install) is still in the driver store: pnputil /delete-driver $oem exit $exit"', b[unstage:])
         # PR #316 review: a package this install staged leaves the store also when no NIC moved (pnputil exit
         # 259 or a failure, a lost binding or address): the store is read again after the loop, every package
         # not in $Staged is queued, and that read failing is named, not the whole rollback.
-        restage = b.index("foreach ($oem in @(Get-WindowsDriver -Online | Where-Object { \"$($_.Driver)\" -like \"oem*.inf\" -and $Staged -notcontains \"$($_.Driver)\" -and [IO.Path]::GetFileName(\"$($_.OriginalFileName)\") -eq $PackageInf } | ForEach-Object { \"$($_.Driver)\" })) { $unstage += $oem }")
+        of = guard_body("Get-NicStagedOf")
+        self.assertIn("function Get-NicStagedOf([string[]]$Staged, [string]$PackageInf) {", of)
+        self.assertIn('@(Get-WindowsDriver -Online | Where-Object { "$($_.Driver)" -like "oem*.inf" -and $Staged -notcontains "$($_.Driver)" -and [IO.Path]::GetFileName("$($_.OriginalFileName)") -eq $PackageInf } | ForEach-Object { "$($_.Driver)" })', of)
+        restage = b.index("$mine = @(Get-NicStagedOf $Staged $PackageInf)")
+        # What the sweep matched goes to the log, so a silent zero shows (review of PR #317).
+        self.assertIn('Write-Host "the rollback: packages of $PackageInf staged by this install: $(if ($mine.Count) { $mine -join \', \' } else { \'none\' })"', b[restage:unstage])
+        self.assertIn("foreach ($oem in $mine) { $unstage += $oem }", b[restage:unstage])
         self.assertLess(b.index("$deleted += $inf"), restage)
         self.assertLess(restage, unstage)
         self.assertIn("if ($null -ne $Staged -and $PackageInf) {", b[b.index("$deleted += $inf"):restage])
@@ -339,6 +348,10 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn('if ($exit -eq 0 -or $exit -eq 3010) { $done += "\'$($was.Name)\': $block; pnputil /delete-driver $inf /uninstall /force exit $exit" } else { $notDone += "\'$($was.Name)\': $block; pnputil /delete-driver $inf /uninstall /force exit ${exit}: $inf is still in the driver store" }', b)
         # The runner's rollback names a package no store holds, so its sweep deletes nothing.
         self.assertIn('$undo = Undo-NicDriver $nicState $iface $ip $storeNames "dasio-no-package.inf"', CI_TEST)
+        # The sweep's match runs on the runner's real third-party packages, read only (review of PR #317).
+        self.assertIn('if (@(Get-NicStagedOf @() $name) -notcontains "$($pkg.Driver)") {', CI_TEST)
+        self.assertIn("if (@(Get-NicStagedOf $storeNames $name).Count) {", CI_TEST)
+        self.assertIn('if (-not $third.Count) { throw "the runner\'s driver store has no third-party package to check the rollback\'s sweep on" }', CI_TEST)
 
     def test_the_force_installs_from_the_driver_store_copy(self):
         """PR #315 review: the published INF in the Windows INF folder (oemNN.inf) has none of the package's files."""
@@ -369,6 +382,7 @@ class NicDriverGuard(unittest.TestCase):
                 "Get-NicMoved",
                 "Get-NicOrigin",
                 "Get-NicStaged",
+                "Get-NicStagedOf",
                 "Get-NicState",
                 "Initialize-NicRollback",
                 "Invoke-NicForce",
