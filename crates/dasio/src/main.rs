@@ -504,7 +504,10 @@ fn pc_profile(_path: &str, _apply: bool, _plan_only: bool, _reuse: bool) -> Exit
 /// <name>=<sha256>... --signature <status> --signer <subject>` (dasio#128,
 /// install.ps1's `-NicDriver`): whether the package install.ps1 read is the
 /// one the baseline (with the PC's own profile) pins for the Dante NIC's
-/// family; exit 0 with `INF`/`VERSION` lines, 2 refused.
+/// family; exit 0 with `INF`/`VERSION` lines, 2 refused. With
+/// `--hardware-id <id>... --service <driver>` instead (dasio#298): whether
+/// the driver the NIC runs may stay (the pinned one, or the site profile's
+/// stated deviation); exit 0, or 2 refused.
 fn pc_nic_driver(path: &str, args: &[String]) -> ExitCode {
     let p = match dasio::pc_profile::load_merged(std::path::Path::new(path)) {
         Ok(p) => p,
@@ -523,7 +526,8 @@ fn pc_nic_driver(path: &str, args: &[String]) -> ExitCode {
             rest.push(a.clone());
         }
     }
-    let (lines, code) = dasio::pc_profile::nic_driver::command(&p.nic_driver, &rest);
+    let (lines, code) =
+        dasio::pc_profile::nic_driver::command(&p.nic_driver, &p.nic_driver_deviation, &rest);
     for l in &lines {
         println!("{l}");
     }

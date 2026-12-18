@@ -174,7 +174,20 @@ pub fn merge(base: &Profile, site: &Profile) -> Profile {
         })
         .cloned()
         .collect();
-    nic_driver.extend(site.nic_driver.iter().cloned());
+    // A site entry of a family the baseline pins keeps the baseline's
+    // driver unless it names its own (dasio#298: dsg's 10.80 entry).
+    nic_driver.extend(site.nic_driver.iter().map(|s| {
+        let service = s.service.clone().or_else(|| {
+            base.nic_driver
+                .iter()
+                .find(|b| b.family.eq_ignore_ascii_case(&s.family))
+                .and_then(|b| b.service.clone())
+        });
+        NicDriverEntry {
+            service,
+            ..s.clone()
+        }
+    }));
     out.nic_driver = nic_driver;
     let mut device: Vec<DeviceEntry> = base
         .device
@@ -212,6 +225,7 @@ pub fn baseline_only(base: &Profile) -> Profile {
         task: Vec::new(),
         absent: Vec::new(),
         nic_driver: Vec::new(),
+        nic_driver_deviation: Vec::new(),
         device: Vec::new(),
         no_ini: Vec::new(),
         others_affinity: None,

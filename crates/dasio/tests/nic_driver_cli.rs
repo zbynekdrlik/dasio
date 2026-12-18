@@ -114,9 +114,16 @@ fn nic_driver_refuses_another_running_driver_unless_the_site_profile_says_why() 
     .unwrap();
     let rtl8168 = r"PCI\VEN_10EC&DEV_8168&SUBSYS_189B1025&REV_15";
     let args = |service: &str| -> Vec<String> {
-        ["pc-profile", "nic-driver", "--hardware-id", rtl8168, "--service", service]
-            .map(String::from)
-            .to_vec()
+        [
+            "pc-profile",
+            "nic-driver",
+            "--hardware-id",
+            rtl8168,
+            "--service",
+            service,
+        ]
+        .map(String::from)
+        .to_vec()
     };
     let pinned = run(&args("rt640x64"), &none);
     let other = run(&args("rt68cx21x64"), &none);

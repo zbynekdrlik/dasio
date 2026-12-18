@@ -39,7 +39,11 @@
 //!   and its updater, dasio#128); `apply` removes it ([`absent`]).
 //! - `[[nic_driver]]`: the driver package a family of Dante NICs must run
 //!   (by hardware ID, dasio#128); checked only, `install.ps1 -NicDriver`
-//!   installs it ([`nic_driver`]).
+//!   installs it ([`nic_driver`]). Its driver is must-have, its version a
+//!   WARN (dasio#298).
+//! - `[[nic_driver_deviation]]`: a driver this PC runs on purpose instead
+//!   of a family's pinned one, with the reason (site data, dasio#298); a
+//!   WARN quoting it then, never must-have ([`nic_driver::Deviation`]).
 //! - `[[device]]`: a device the PC does not need, held off (by its device
 //!   instance path, site data, dasio#181); `apply` disables it now and for
 //!   every boot, never one that can cut a network path ([`device`]).
@@ -172,6 +176,11 @@ pub struct Profile {
     /// dasio#128).
     #[serde(default)]
     pub nic_driver: Vec<NicDriverEntry>,
+    /// The drivers this PC runs on purpose instead of a family's pinned one
+    /// ([`nic_driver::Deviation`], dasio#298). Site data: the baseline's
+    /// are never taken ([`merge`]).
+    #[serde(default)]
+    pub nic_driver_deviation: Vec<nic_driver::Deviation>,
     /// The devices that must be off ([`device`], dasio#181).
     #[serde(default)]
     pub device: Vec<DeviceEntry>,
@@ -215,6 +224,7 @@ impl Profile {
             + self.task.len()
             + self.absent.len()
             + self.nic_driver.len()
+            + self.nic_driver_deviation.len()
             + self.device.len()
             + usize::from(self.others_affinity.is_some())
             + usize::from(self.single_nic)
@@ -659,6 +669,7 @@ fn parse_with(text: &str, need_nic_guid: bool) -> Result<Profile, String> {
     for e in &p.nic_driver {
         nic_driver::validate(e)?;
     }
+    nic_driver::validate_deviations(&p.nic_driver_deviation)?;
     for (i, e) in p.device.iter().enumerate() {
         device::validate(e)?;
         if p.device[..i]
@@ -948,7 +959,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(reserved::check(p, r));
     out.extend(single_nic::check(p, r));
     out.extend(networks::check(p, r));
-    out.extend(nic_driver::check(&p.nic_driver, r));
+    out.extend(nic_driver::check(&p.nic_driver, &p.nic_driver_deviation, r));
     out.extend(device::check(&p.device, r.devices()));
     out
 }

@@ -153,7 +153,25 @@ paths:
   traced). On every other key, `{nic_device}` too, the type counts.
 - **The Dante NIC's driver is a `[[nic_driver]]` entry** (dasio#128,
   17.11.2026), by the NIC's hardware (`hardware_ids` prefixes of its PnP
-  hardware IDs, matched up to `&`/`\`), never by the driver bound now:
+  hardware IDs, matched up to `&`/`\`), never by the driver bound now.
+  Its `service` (the driver itself, the NIC's Enum `Service`; baseline
+  `rt640x64`) is MUST-HAVE since dasio#298 (owner 18.12.2026: songs-snv's
+  RTL8168 ran Realtek's NetAdapterCx `rt68cx21x64` as one silent WARN, its
+  packet thread at priority 8 starved by app threads): any other driver,
+  or one not read, refuses the start and `install.ps1` (before anything
+  changes, `pc-profile nic-driver --hardware-id .. --service ..`). A PC that
+  must deviate says so in its site profile: `[[nic_driver_deviation]]`
+  `family`, `service` (exactly the driver it runs), `why` = a WARN quoting
+  the why; one that does nothing (back on the pinned driver, another
+  family) is a WARN "remove it". A site `[[nic_driver]]` of the same family
+  without `service` keeps the baseline's. Another version of the pinned
+  driver stays a WARN (FOH 10.79.50, dsg 10.80: newer Realtek wanted).
+  USB NICs match no entry. Realtek's PCIe NDIS driver unbinds TCP/IP from
+  the base NIC at the first Realtek VLAN, so a layout-A PC (LAN untagged on
+  the NIC, Dante on a VLAN adapter) cannot take it without moving to
+  layout B: `install.ps1 -NicDriver` refuses Dante tagged over the NIC. On
+  a one-NIC PC run `-NicDriver` inside a dead-man (rollback `pnputil
+  /delete-driver <new oem> /uninstall /force`, `pc-operations.md`).
   `version`, `provider` (checked, WARN + tray count), `inf`, `signer` (the
   catalog's CN) and every `files` name + SHA256 (checked only by
   `install.ps1 -NicDriver <folder>` through `dasio pc-profile nic-driver`,
