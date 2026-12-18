@@ -651,7 +651,7 @@ fn install_ps1_installs_the_nic_driver_only_when_asked_and_only_a_checked_packag
     let verify = at("& (Join-Path $here \"dasio.exe\") @verifyArgs");
     let refused = at("if ($verified -ne 0) {");
     let pnputil = at("& pnputil.exe /add-driver");
-    let back = at("if ($nowVersion -ne $wantVersion) {");
+    let back = at("if ($danteNic -and $nowVersion -ne $wantVersion) {");
     let apply = at("& (Join-Path $here \"dasio.exe\") pc-profile apply");
     assert!(param < guid);
     assert!(
@@ -680,12 +680,15 @@ fn install_ps1_installs_the_nic_driver_only_when_asked_and_only_a_checked_packag
 /// and a refusal throws before anything changes, naming `-NicDriver` and
 /// the site profile's why, never another network layout. With
 /// `-NicDriver`, Dante tagged over the NIC (layout A, the standard
-/// everywhere, owner 18.12.2026) takes the driver: no refusal before
-/// pnputil; after the read-back the base NIC must still have TCP/IP bound
-/// (songs-snv 18.12.2026 kept it under its Realtek VLAN adapter), else the
-/// install fails loudly and the operator's dead-man rolls the driver back.
+/// everywhere, owner 18.12.2026) takes the driver, guarded by
+/// nic-driver-guard.ps1 (PR #314 review): every physical NIC's driver INF,
+/// link and enabled bindings and the Dante address are read and the
+/// rollback compiled before pnputil; after it the step waits for all of
+/// them before judging; after the baseline step's apply the Dante NIC
+/// restarts and is judged the same way; every miss puts the recorded
+/// drivers back before the install throws.
 #[test]
-fn install_ps1_refuses_another_nic_driver_and_checks_tcp_ip_after_the_ndis_driver() {
+fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_miss() {
     let s = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.ps1"),
     )
@@ -698,6 +701,7 @@ fn install_ps1_refuses_another_nic_driver_and_checks_tcp_ip_after_the_ndis_drive
     // Layout A is the only layout (owner 18.12.2026): install.ps1 never
     // advises another one.
     assert!(!s.to_lowercase().contains("layout b"));
+    let guard = at(". (Join-Path $here \"nic-driver-guard.ps1\")");
     let cpu = at("throw \"the CPU step:");
     let hwids = at(
         "$hwids = @((Get-PnpDeviceProperty -InstanceId $nicAdapter.PnPDeviceID -KeyName DEVPKEY_Device_HardwareIds).Data)",
@@ -706,49 +710,78 @@ fn install_ps1_refuses_another_nic_driver_and_checks_tcp_ip_after_the_ndis_drive
     // rollback, stay written down beside the dead-man.
     let force = at("newdev.dll UpdateDriverForPlugAndPlayDevicesW");
     let opt_in = at("if ($NicDriver) {");
+    let before = at("$nicBefore = Get-NicState");
+    let listed = at("if (-not $nicBefore[$adapterGuid]) {");
+    let unread = at("Where-Object { -not $_.Inf -or -not $_.HardwareId }");
+    let held = at("$nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)");
+    let compiled = at("Initialize-NicRollback (Join-Path $root \"tmp\")");
     let pnputil = at("& pnputil.exe /add-driver");
-    let back = at("if ($nowVersion -ne $wantVersion) {");
-    let tcpip = at("-ComponentID ms_tcpip");
-    let lost =
-        at("throw \"the NIC driver step: no enabled TCP/IP (ms_tcpip) binding read on '$nicAlias'");
+    let wait = at("$nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp {");
+    let back = at("if ($danteNic -and $nowVersion -ne $wantVersion) {");
+    let undo = "$(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched\"";
+    let installed = at(&format!(
+        "throw \"the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); {undo}"
+    ));
     let other = at("} else {\n        # The Dante NIC's driver is must-have (dasio#298");
     let service = at("-KeyName DEVPKEY_Device_Service).Data");
     let judged = at("$driver = @(& (Join-Path $here \"dasio.exe\") @driverArgs)");
     let refused = at("if ($driverExit -ne 0) {");
     let apply = at("& (Join-Path $here \"dasio.exe\") pc-profile apply");
+    let restart = at(
+        "Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Restart-NetAdapter -Confirm:$false",
+    );
+    let again = at("$nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $null)");
+    let restarted = at(&format!(
+        "throw \"the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); {undo}"
+    ));
+    let must = at("if ($applied -eq 2) {");
+    let stop = at("Stop-Service -Name $service");
     assert!(
-        cpu < hwids
+        guard < cpu
+            && cpu < hwids
             && hwids < force
             && force < opt_in
-            && opt_in < pnputil
-            && pnputil < back
-            && back < tcpip
-            && tcpip < lost
-            && lost < other
+            && opt_in < before
+            && before < listed
+            && listed < unread
+            && unread < held
+            && held < compiled
+            && compiled < pnputil
+            && pnputil < wait
+            && wait < back
+            && back < installed
+            && installed < other
             && other < service
             && service < judged
             && judged < refused
             && refused < apply
+            && apply < restart
+            && restart < again
+            && again < restarted
+            && restarted < must
+            && must < stop
     );
-    assert!(s[hwids..opt_in].contains("INSTALLFLAG_FORCE"));
-    assert!(s[hwids..opt_in].contains("pnputil /delete-driver <new oem> /uninstall /force"));
-    // Nothing between the opt-in and pnputil looks at the VLAN.
-    assert!(!s[opt_in..pnputil].contains("$vlan"));
-    // The check after the install: only when Dante is tagged, on the
-    // adapter that holds the Dante NIC's GUID, the binding enabled.
-    let check = &s[back..other];
-    let tagged = check
-        .find("if ($vlan -ne \"0\") {")
-        .expect("the TCP/IP check runs when Dante is tagged");
-    let guid = check
-        .find("$_.InterfaceGuid -eq $adapterGuid")
-        .expect("the base NIC by its GUID");
-    let bound = check
-        .find("-not $lan -or -not $lan.Enabled")
-        .expect("missing or disabled TCP/IP refuses");
-    assert!(back + tagged < tcpip && tagged < guid && guid < bound);
-    assert!(back + bound < lost);
-    assert!(s[lost..other].contains("dead-man"));
+    // Before pnputil, a miss refuses with nothing changed.
+    for (from, to) in [(listed, unread), (unread, held), (held, compiled)] {
+        assert!(s[from..to].contains("nothing changed\""), "{}", &s[from..to]);
+    }
+    // Every miss after pnputil (its exit, the version, the NICs, an error
+    // reading them) reaches the one throw that rolls back first.
+    assert!(s[compiled..pnputil].ends_with("try {\n            "));
+    let after = &s[pnputil..installed];
+    assert!(after.contains("$nicMiss += \"pnputil /add-driver $inf /install failed (exit $pnputil)\""));
+    assert!(after.contains("$nicMiss += \"'$nicAlias' runs driver '$nowVersion', not the pinned $wantVersion"));
+    assert!(after.contains("} catch {\n            $nicMiss += \"reading the NICs failed: "));
+    assert!(!after.contains("throw"));
+    assert_eq!(s.matches("Undo-NicDriver $nicBefore $alias $danteIp").count(), 2);
+    // The restart only after the driver step, inside its own guard.
+    let second = s[apply..].find("if ($NicDriver) {").map(|i| apply + i);
+    assert!(second.is_some_and(|i| i < restart));
+    assert!(s[restart..restarted].contains("} catch {\n            $nicMiss += \"the restart or the read after it failed: "));
+    // The whole -NicDriver branch is blind to the VLAN, and the one-binding
+    // read is gone (the guard reads every enabled binding of every NIC).
+    assert!(!s[opt_in..other].contains("$vlan"));
+    assert!(!s.contains("-ComponentID ms_tcpip"));
     assert!(s[other..judged].contains("if (-not $svc) { $svc = \"none\" }"));
     assert!(
         s[other..judged]
@@ -756,10 +789,14 @@ fn install_ps1_refuses_another_nic_driver_and_checks_tcp_ip_after_the_ndis_drive
     );
     assert!(s[other..judged].contains("$driverArgs += @(\"--service\", $svc)"));
     assert!(s[refused..apply].contains(
-        "throw \"the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder> (inside a dead-man on a one-NIC PC), or say in the PC profile why it runs that driver; nothing changed\""
+        "throw \"the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder> (inside a dead-man whenever the PC's remote path runs on a NIC the driver's INF matches), or say in the PC profile why it runs that driver; nothing changed\""
     ));
     assert!(!s[refused..apply].contains("$vlan"));
-    // One read of the NIC's hardware IDs, for both branches.
+    // No dead-man is tied to a one-NIC PC any more: one on the remote path
+    // matched by the INF is (a second Realtek NIC takes the driver too).
+    assert!(!s.contains("one-NIC"));
+    // One read of the Dante NIC's hardware IDs in install.ps1, for both
+    // branches (the guard reads every NIC's itself).
     assert_eq!(s.matches("DEVPKEY_Device_HardwareIds").count(), 1);
 }
 
