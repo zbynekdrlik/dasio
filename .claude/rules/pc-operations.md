@@ -160,6 +160,12 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   (and `$PSCommandPath`) empty there, so trace-run.ps1 under its SYSTEM task failed at `Join-Path` (`Cannot bind
   argument to parameter 'Path' because it is an empty string`), while a plain script's default works. Default to ''
   and set it in the body; `PowerShellHygiene` in scripts/trace/test_trace_tools.py guards every repo .ps1.
+- **install.ps1's real-PC steps never run on CI** (dasio#298 review): CI installs with `-TestClock`, which skips the
+  whole filter/network/baseline/NIC-driver block, so its Rust tests only match the script's text. A new Windows read
+  there (a `Get-PnpDeviceProperty` key, a registry path) also gets a runtime check in `scripts/ci-service-test.ps1` on
+  the runner's own adapter (the NIC driver step's two PnP reads are there), or it is first proven on a PC by running
+  the bundle's lines in the "fetch and check first" step. Text tests: pick needles unique in the whole file
+  (`if ($vlan -ne "0") {` also matches the filter step's `$tagged = ...`).
 - **A script that loops forever is never run in the MCP shell's foreground**: the call times out after its limit
   and leaves the script's side effects (trace-run's `wpr -cancel` cancelled the hand-run ring, 28.11.2026). Start it
   detached with output to a file, or through its task.
