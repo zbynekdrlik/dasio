@@ -34,10 +34,10 @@
 #   address first (nic-driver-guard.ps1; a Dante leg on another adapter
 #   than the NIC holding its address from DHCP is refused, nothing
 #   changed), restarts the Dante NIC after the baseline step (the driver
-#   change reset its settings), and when after the install the adapter does
-#   not run the pinned version, or after the install or that restart any of
-#   those is gone, puts the recorded drivers back by itself and fails naming
-#   what was missing and whether the PC is back as before;
+#   change reset its settings), and when after the install or that restart
+#   the adapter does not run the pinned version or any of those is gone,
+#   puts the recorded drivers back by itself and fails naming what was
+#   missing and whether the PC is back as before;
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
@@ -541,10 +541,16 @@ if (-not $TestClock) {
         # A Dante leg on a VLAN adapter gets a new MAC at each restart of its
         # NIC: a DHCP lease there would come back as another address and
         # roll the driver back (dsg 18.11.2026, pc-operations.md).
-        if ($alias -cne $nicAlias -and (Get-NicOrigin $alias $danteIp) -eq "Dhcp") {
+        $origin = Get-NicOrigin $alias $danteIp
+        Write-Output "the NIC driver step: '$alias' holds $danteIp from $origin"
+        if ($alias -cne $nicAlias -and $origin -eq "Dhcp") {
             throw "the NIC driver step: '$alias' holds $danteIp from DHCP, and it takes a new MAC at each restart of '$nicAlias', so the lease would not come back: give it a static address first (pc-operations.md); nothing changed"
         }
         Format-NicState $nicBefore | ForEach-Object { Write-Output "the NIC driver step, before the install: $_" }
+        # The pinned driver on the Dante NIC, judged after the install and
+        # again after the restart below (a dead-man that rolled it back in
+        # between is a miss).
+        $pinned = { (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion -eq $wantVersion }
         Initialize-NicRollback (Join-Path $root "tmp")
         Write-Output "installing $inf ($wantVersion) for '$nicAlias': the adapter restarts, with every other device the INF matches"
         $nicMiss = @()
@@ -559,7 +565,7 @@ if (-not $TestClock) {
             } else {
                 # The adapters come back with the new driver, their bindings a
                 # moment later: judged once all are back or after 60 s.
-                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp { (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion -eq $wantVersion })
+                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)
                 $danteNic = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
                 $nowVersion = $danteNic.DriverVersion
                 if ($danteNic -and $nowVersion -ne $wantVersion) {
@@ -607,7 +613,10 @@ if (-not $TestClock) {
         $nicMiss = @()
         try {
             Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Restart-NetAdapter -Confirm:$false
-            $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $null)
+            $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)
+            if (-not (& $pinned)) {
+                $nicMiss += "'$nicAlias' no longer runs the pinned $wantVersion"
+            }
         } catch {
             $nicMiss += "the restart or the read after it failed: $($_.Exception.Message)"
         }

@@ -209,7 +209,9 @@ class NicDriverGuard(unittest.TestCase):
         origin = guard_body("Get-NicOrigin")
         self.assertIn("$_.InterfaceAlias -ceq $Alias -and $_.IPAddress -eq $Address", origin)
         self.assertIn('if ($held.Count) { "$($held[0].PrefixOrigin)" } else { "" }', origin)
-        refused = CODE.index('if ($alias -cne $nicAlias -and (Get-NicOrigin $alias $danteIp) -eq "Dhcp") {')
+        origin_read = CODE.index("$origin = Get-NicOrigin $alias $danteIp\n        Write-Output \"the NIC driver step: '$alias' holds $danteIp from $origin\"")
+        refused = CODE.index('if ($alias -cne $nicAlias -and $origin -eq "Dhcp") {')
+        self.assertLess(origin_read, refused)
         self.assertLess(CODE.index("$nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)"), refused)
         self.assertLess(refused, CODE.index('Initialize-NicRollback (Join-Path $root "tmp")'))
         self.assertIn("give it a static address first (pc-operations.md); nothing changed", CODE[refused : refused + 400])
@@ -288,6 +290,7 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("$forced -ne -536870389", CI_TEST)
         # The wait goes on past a failing read on the runner, and the rollback finds nothing there.
         self.assertIn('Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3', CI_TEST)
+        self.assertIn('$script:polls -eq 1) { throw "a read failed" }; $true } 10', CI_TEST)
         self.assertIn('"nothing to roll back (no NIC\'s driver changed), back as before"', CI_TEST)
         # The runner reads the INF against its class key, and refuses a bundle whose SHA256SUMS does not list it.
         self.assertIn("-Name InfPath).InfPath", CI_TEST)

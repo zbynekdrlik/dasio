@@ -715,9 +715,13 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let listed = at("if (-not $nicBefore[$adapterGuid]) {");
     let unread = at("Where-Object { -not $_.Inf -or -not $_.HardwareId }");
     let held = at("$nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)");
+    let pinned = at(
+        "$pinned = { (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion -eq $wantVersion }",
+    );
     let compiled = at("Initialize-NicRollback (Join-Path $root \"tmp\")");
     let pnputil = at("& pnputil.exe /add-driver");
-    let wait = at("$nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp {");
+    let wait =
+        at("\n                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)");
     let back = at("if ($danteNic -and $nowVersion -ne $wantVersion) {");
     let undo = "$(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched\"";
     let installed = at(&format!(
@@ -731,7 +735,7 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let restart = at(
         "Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Restart-NetAdapter -Confirm:$false",
     );
-    let again = at("$nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $null)");
+    let again = at("\n            $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)");
     let restarted = at(&format!(
         "throw \"the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); {undo}"
     ));
@@ -747,7 +751,8 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
             && before < listed
             && listed < unread
             && unread < held
-            && held < compiled
+            && held < pinned
+            && pinned < compiled
             && compiled < pnputil
             && pnputil < wait
             && wait < back
@@ -790,6 +795,16 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
             .count(),
         2
     );
+    // Both waits judge the pinned version: after the restart, one a
+    // dead-man rolled back in between is a miss too.
+    assert_eq!(
+        s.matches("Wait-NicKept $nicBefore $alias $danteIp $pinned)")
+            .count(),
+        2
+    );
+    assert!(s[again..restarted].contains(
+        "if (-not (& $pinned)) {\n                $nicMiss += \"'$nicAlias' no longer runs the pinned $wantVersion\""
+    ));
     // The restart only after the driver step, inside its own guard.
     let second = s[apply..]
         .find("if ($NicDriver) {\n        Write-Output \"the NIC driver step: restarting")

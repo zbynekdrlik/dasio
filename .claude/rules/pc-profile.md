@@ -246,7 +246,9 @@ paths:
     - After the baseline step's `apply` the Dante NIC restarts
       (`Restart-NetAdapter` on `nic_guid`'s adapter: the driver change
       reset its settings, the apply's values take effect only after a
-      restart, songs-snv 18.12.2026), then the same wait and judgement.
+      restart, songs-snv 18.12.2026), then the same wait and judgement,
+      the pinned version included (a dead-man that rolled the driver back
+      meanwhile is a miss).
     - Any miss (pnputil's exit, another version, a NIC gone or down, a
       lost binding, the address, an error reading them) rolls back by
       itself: each NIC on another INF is forced back onto its recorded
@@ -263,10 +265,11 @@ paths:
       nothing changed). `Restart-NetAdapter` is not run there.
     Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
     on a NIC the driver's INF matches (`pc-operations.md`): the guard does
-    not cover install.ps1 itself dying midway. The dead-man's window must
-    outlast the step's worst case, or it rolls back while the guard still
-    waits: pnputil, 60 s, the apply, the restart, 60 s, and another 60 s per
-    rollback, about 5 min.
+    not cover install.ps1 itself dying midway. The dead-man covers the
+    whole install, not a fixed sum of the step's waits (the apply can run
+    `[[absent]]` uninstallers, up to 10 min each): write `keep` only after
+    `install.done` and a read through the LAN, with a window of at least
+    15 min, so it never rolls back while the guard still waits.
   - **The swap recipe** (songs-snv 18.12.2026, dasio#296): Windows keeps a
     driver it ranks higher than the pinned one (there `rt68cx21x64`
     1168.21), so `pnputil /add-driver /install` leaves the NIC on it and

@@ -123,6 +123,10 @@ if ($kept.Count) { throw "the NIC guard's wait on an unchanged runner: $($kept -
 # A read that fails in every poll is a miss at the deadline, never a throw.
 $failed = @(Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3)
 if (($failed -join "|") -cne "reading the NICs failed: a read failed") { throw "the NIC guard's wait with a failing read: '$($failed -join '|')'" }
+# Only the first read fails: the wait goes on and ends with nothing missing.
+$script:polls = 0
+$recovered = @(Wait-NicKept $nicState $iface $ip { $script:polls++; if ($script:polls -eq 1) { throw "a read failed" }; $true } 10)
+if ($recovered.Count -or $script:polls -lt 2) { throw "the NIC guard's wait stopped at a failing read: '$($recovered -join '|')' after $script:polls polls" }
 if (@(Get-NicMoved $nicState).Count) { throw "the NIC guard sees a driver INF moved on an unchanged runner" }
 $undo = Undo-NicDriver $nicState $iface $ip
 if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
