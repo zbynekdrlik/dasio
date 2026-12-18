@@ -9,12 +9,12 @@ use super::super::nic_driver::{
 use super::super::*;
 use super::Pc;
 
-const INF: &str = "BA0F860540FAE983DFDB803EC306C26128F43D4E1C5555B97521561A5840A9EC";
+pub(super) const INF: &str = "BA0F860540FAE983DFDB803EC306C26128F43D4E1C5555B97521561A5840A9EC";
 const CAT: &str = "EA8CC8DED3C8CAAA3AECFB96B49FC4E819A8B0499450470A6A231C4E2437BBC5";
 const SYS: &str = "DBFD463C760F47862EC5682695BD96E3D3F71EFD7C21109FC5D3EA0927137117";
 const SIGNER: &str = "CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
-const FOH_ID: &str = r"PCI\VEN_10EC&DEV_8125&SUBSYS_E0001458&REV_05";
-const DSG_ID: &str = r"PCI\VEN_10EC&DEV_8168&SUBSYS_189B1025&REV_15";
+pub(super) const FOH_ID: &str = r"PCI\VEN_10EC&DEV_8125&SUBSYS_E0001458&REV_05";
+pub(super) const DSG_ID: &str = r"PCI\VEN_10EC&DEV_8168&SUBSYS_189B1025&REV_15";
 
 fn file(name: &str, sha256: &str) -> PackageFile {
     PackageFile {
@@ -24,7 +24,7 @@ fn file(name: &str, sha256: &str) -> PackageFile {
 }
 
 /// The shipped Realtek entry's shape.
-fn entry() -> NicDriverEntry {
+pub(super) fn entry() -> NicDriverEntry {
     NicDriverEntry {
         family: "Realtek PCIe (rt640x64)".into(),
         hardware_ids: vec![
@@ -42,6 +42,7 @@ fn entry() -> NicDriverEntry {
         ],
         source: "FOH's driver store".into(),
         why: "measured best".into(),
+        service: Some("rt640x64".into()),
     }
 }
 
@@ -58,10 +59,12 @@ fn package() -> Package {
     }
 }
 
-/// A PC whose Dante NIC has `ids` and the class key's version/provider.
-fn pc(ids: &[&str], version: Option<&str>, provider: Option<&str>) -> Pc {
+/// A PC whose Dante NIC has `ids` and the class key's version/provider,
+/// on the pinned family's driver `rt640x64` (FOH's and dsg's).
+pub(super) fn pc(ids: &[&str], version: Option<&str>, provider: Option<&str>) -> Pc {
     let mut p = Pc {
         hardware_ids: ids.iter().map(|s| s.to_string()).collect(),
+        nic_service: Some("rt640x64".into()),
         ..Pc::default()
     };
     for (name, v) in [("DriverVersion", version), ("ProviderName", provider)] {
@@ -73,7 +76,7 @@ fn pc(ids: &[&str], version: Option<&str>, provider: Option<&str>) -> Pc {
     p
 }
 
-fn args(a: &[&str]) -> Vec<String> {
+pub(super) fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
@@ -92,6 +95,8 @@ fn the_shipped_baseline_pins_foh_s_realtek_10_79_package() {
         "Microsoft Windows Hardware Compatibility Publisher"
     );
     assert_eq!(e.files, entry().files);
+    // The driver itself (dasio#298): any other one is must-have.
+    assert_eq!(e.service.as_deref(), Some("rt640x64"));
     // FOH's own NIC and dsg's both fall under it.
     assert!(pick(&b.nic_driver, &[FOH_ID.to_string()]).is_some());
     assert!(pick(&b.nic_driver, &[DSG_ID.to_string()]).is_some());
@@ -268,14 +273,14 @@ fn pick_takes_the_first_entry_any_of_whose_prefixes_takes_any_id() {
 }
 
 #[test]
-fn the_check_warns_when_the_nic_runs_another_driver_than_its_family_s() {
+fn the_check_warns_when_the_nic_runs_another_version_of_its_family_s_driver() {
     let e = [entry()];
     let fine = pc(&[FOH_ID], Some("10.79.20.1003"), Some("Realtek"));
-    assert_eq!(check(&e, &fine), Vec::new());
+    assert_eq!(check(&e, &[], &fine), Vec::new());
     let want = "10.79.20.1003 from Realtek (rt640x64sta.inf)";
     let why = "measured best; install it with install.ps1 -NicDriver <folder> (someone on site): FOH's driver store";
     let one = |r: &Pc, found: &str| {
-        let got = check(&e, r);
+        let got = check(&e, &[], r);
         assert_eq!(
             got,
             vec![Problem {
@@ -298,10 +303,11 @@ fn the_check_warns_when_the_nic_runs_another_driver_than_its_family_s() {
         &pc(&[DSG_ID], Some("10.80.20.407"), Some("Realtek")),
         "10.80.20.407 from Realtek",
     );
-    // dsg before 15.11: Microsoft's inbox driver (rtcx21).
+    // FOH: Realtek's newer 10.79.50 on the same driver (owner: newer
+    // Realtek versions are wanted, dasio#298): a WARN, never must-have.
     one(
-        &pc(&[DSG_ID], Some("1.0.0.14"), Some("Microsoft")),
-        "1.0.0.14 from Microsoft",
+        &pc(&[FOH_ID], Some("10.79.50.1003"), Some("Realtek")),
+        "10.79.50.1003 from Realtek",
     );
     // The right version from another provider.
     one(
@@ -325,33 +331,32 @@ fn the_check_warns_when_the_nic_runs_another_driver_than_its_family_s() {
     assert_eq!(
         check(
             &e,
+            &[],
             &pc(&[r"PCI\VEN_8086&DEV_15F3"], Some("1"), Some("Intel"))
         ),
         Vec::new()
     );
-    assert_eq!(check(&e, &pc(&[], Some("1"), Some("x"))), Vec::new());
+    assert_eq!(check(&e, &[], &pc(&[], Some("1"), Some("x"))), Vec::new());
 }
 
 #[test]
-fn the_shipped_baseline_reports_a_rtl8168_on_the_inbox_driver() {
-    // dsg 15.11.2026 before Realtek's installer: rtcx21 1.0.0.14.
+fn the_shipped_baseline_refuses_a_rtl8168_on_the_inbox_driver() {
+    // dsg 15.11.2026 before Realtek's installer: rtcx21 1.0.0.14. Another
+    // driver than the family's pinned one is must-have since dasio#298
+    // (owner 18.12.2026); it was a WARN before.
     let mut p = baseline_only(&baseline().unwrap());
     p.registry.clear();
-    let problems = super::super::check(&p, &pc(&[DSG_ID], Some("1.0.0.14"), Some("Microsoft")));
+    let mut inbox = pc(&[DSG_ID], Some("1.0.0.14"), Some("Microsoft"));
+    inbox.nic_service = Some("rtcx21".into());
+    let problems = super::super::check(&p, &inbox);
     let texts: Vec<String> = problems.iter().map(ToString::to_string).collect();
     assert!(
         texts
             .iter()
-            .any(|t| t.starts_with("the Dante NIC's driver (Realtek PCIe (rt640x64)): 1.0.0.14 from Microsoft (the profile wants 10.79.20.1003 from Realtek (rt640x64sta.inf))")),
+            .any(|t| t.starts_with("must-have: the Dante NIC's driver (Realtek PCIe (rt640x64)): rtcx21 (1.0.0.14 from Microsoft) (the profile wants rt640x64 10.79.20.1003 from Realtek (rt640x64sta.inf))")),
         "{texts:#?}"
     );
-    // A WARN, never must-have.
-    assert!(
-        problems
-            .iter()
-            .filter(|p| p.what.starts_with("the Dante NIC's driver"))
-            .all(|p| !p.must)
-    );
+    assert!(must_have_failure(&texts).is_some(), "{texts:#?}");
 }
 
 #[test]
@@ -416,7 +421,7 @@ fn full() -> Vec<String> {
 #[test]
 fn nic_driver_command_names_the_inf_to_install_for_the_pinned_package() {
     assert_eq!(
-        command(&[entry()], &full()),
+        command(&[entry()], &[], &full()),
         (
             vec![
                 "the package is Realtek PCIe (rt640x64)'s pinned driver (rt640x64sta.inf 10.79.20.1003, signed by Microsoft Windows Hardware Compatibility Publisher)".to_string(),
@@ -434,7 +439,7 @@ fn nic_driver_command_refuses_another_package_or_nic() {
     let at = a.iter().position(|x| x == "Valid").unwrap();
     a[at] = "NotSigned".into();
     assert_eq!(
-        command(&[entry()], &a),
+        command(&[entry()], &[], &a),
         (
             vec!["REFUSED this is not Realtek PCIe (rt640x64)'s pinned package (rt640x64sta.inf 10.79.20.1003 from FOH's driver store): the catalog's signature is \"NotSigned\", not Valid".to_string()],
             2
@@ -453,7 +458,7 @@ fn nic_driver_command_refuses_another_package_or_nic() {
         SIGNER,
     ]);
     assert_eq!(
-        command(&[entry()], &a),
+        command(&[entry()], &[], &a),
         (
             vec![r"REFUSED the Dante NIC (PCI\VEN_8086&DEV_15F3, USB\VID_0BDA) is of no family the baseline pins a driver for".to_string()],
             2
@@ -465,7 +470,7 @@ fn nic_driver_command_refuses_another_package_or_nic() {
 fn nic_driver_command_refuses_arguments_it_cannot_read() {
     let e = [entry()];
     let bad = |a: &[&str], why: &str| {
-        assert_eq!(command(&e, &args(a)), (vec![why.to_string()], 64));
+        assert_eq!(command(&e, &[], &args(a)), (vec![why.to_string()], 64));
     };
     bad(&["--hardware-id"], "--hardware-id: needs a value");
     bad(

@@ -97,3 +97,52 @@ fn nic_driver_accepts_the_pinned_package_and_refuses_any_other() {
         bad.1
     );
 }
+
+/// install.ps1's step without `-NicDriver` (dasio#298): the Dante NIC's
+/// running driver against the baseline's pin and the site profile's
+/// stated deviation, by the built exe.
+#[test]
+fn nic_driver_refuses_another_running_driver_unless_the_site_profile_says_why() {
+    let dir = std::env::temp_dir().join(format!("dasio-nicdrv-run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let none = dir.join("none.toml");
+    let site = dir.join("pc-profile.toml");
+    std::fs::write(
+        &site,
+        "name = \"x\"\n[[nic_driver_deviation]]\nfamily = \"Realtek PCIe (rt640x64)\"\nservice = \"rt68cx21x64\"\nwhy = \"layout A\"\n",
+    )
+    .unwrap();
+    let rtl8168 = r"PCI\VEN_10EC&DEV_8168&SUBSYS_189B1025&REV_15";
+    let args = |service: &str| -> Vec<String> {
+        ["pc-profile", "nic-driver", "--hardware-id", rtl8168, "--service", service]
+            .map(String::from)
+            .to_vec()
+    };
+    let pinned = run(&args("rt640x64"), &none);
+    let other = run(&args("rt68cx21x64"), &none);
+    let stated = run(&args("rt68cx21x64"), &site);
+    let third = run(&args("rtcx21"), &site);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(
+        pinned,
+        (
+            Some(0),
+            "the Dante NIC runs rt640x64, Realtek PCIe (rt640x64)'s driver\n".to_string()
+        )
+    );
+    assert_eq!(other.0, Some(2), "{}", other.1);
+    assert!(
+        other.1.starts_with("REFUSED the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64 (rt640x64sta.inf 10.79.20.1003), a must-have item (dasio#298): put the pinned one with install.ps1 -NicDriver <folder> ("),
+        "{}",
+        other.1
+    );
+    assert_eq!(
+        stated,
+        (
+            Some(0),
+            "the Dante NIC runs rt68cx21x64, not Realtek PCIe (rt640x64)'s pinned rt640x64: on purpose, this PC's site profile says: layout A\n".to_string()
+        )
+    );
+    assert_eq!(third.0, Some(2), "{}", third.1);
+}
