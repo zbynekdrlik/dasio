@@ -49,6 +49,26 @@ function Get-NicMiss($Before, $After, [string]$Alias, [string]$Address) {
     if (-not $held.Count) { "'$Alias' does not hold $Address" }
 }
 
+# How the Dante interface ($Alias, its exact name) got its IPv4 address
+# $Address (PrefixOrigin: Dhcp, Manual, ...), "" when it does not hold it. A
+# Realtek VLAN adapter takes a new MAC at each restart of its NIC
+# (pc-operations.md), so a lease there would not come back.
+function Get-NicOrigin([string]$Alias, [string]$Address) {
+    $held = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+            $_.InterfaceAlias -ceq $Alias -and $_.IPAddress -eq $Address
+        })
+    if ($held.Count) { "$($held[0].PrefixOrigin)" } else { "" }
+}
+
+# One line per NIC of a Get-NicState, for the install's log: what the
+# rollback would put back, readable even when install.ps1 dies midway.
+function Format-NicState($State) {
+    foreach ($guid in @($State.Keys | Sort-Object)) {
+        $nic = $State[$guid]
+        "'$($nic.Name)' ($guid): up $($nic.Up), INF $($nic.Inf), hardware ID $($nic.HardwareId), bindings $($nic.Bindings -join ', ')"
+    }
+}
+
 # The NICs of $Before that run another driver INF now, read through PnP (so
 # a NIC whose adapter is gone counts too): each as its record and its INF now.
 function Get-NicMoved($Before) {
@@ -61,20 +81,28 @@ function Get-NicMoved($Before) {
 
 # Polls every 2 s, up to $Seconds, until nothing of $Before is missing and
 # $Ready, when given, holds: a restarted adapter's bindings come back a
-# moment after its driver. Returns what is still missing.
+# moment after its driver. A read that fails while an adapter restarts is
+# that poll's miss, and the wait goes on. Returns what is still missing.
 function Wait-NicKept($Before, [string]$Alias, [string]$Address, [scriptblock]$Ready, [int]$Seconds = 60) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     do {
         Start-Sleep -Seconds 2
-        $miss = @(Get-NicMiss $Before (Get-NicState) $Alias $Address)
-        $kept = $miss.Count -eq 0 -and (-not $Ready -or (& $Ready))
+        try {
+            $miss = @(Get-NicMiss $Before (Get-NicState) $Alias $Address)
+            $kept = $miss.Count -eq 0 -and (-not $Ready -or (& $Ready))
+        } catch {
+            $miss = @("reading the NICs failed: $($_.Exception.Message)")
+            $kept = $false
+        }
     } while (-not $kept -and (Get-Date) -lt $deadline)
     $miss
 }
 
 # The rollback's forced install, compiled before anything changes: newdev.dll
 # UpdateDriverForPlugAndPlayDevicesW with INSTALLFLAG_FORCE (the swap recipe,
-# pc-profile.md). Add-Type compiles into TEMP and loads the DLL from there,
+# pc-profile.md) and INSTALLFLAG_NONINTERACTIVE: run as SYSTEM, a dialog
+# nobody sees would hold the rollback, so it fails instead (and the package
+# is deleted). Add-Type compiles into TEMP and loads the DLL from there,
 # so TEMP and TMP point at $Temp meanwhile, a folder only administrators may
 # change (pc-operations.md).
 function Initialize-NicRollback([string]$Temp) {
@@ -92,12 +120,18 @@ function Initialize-NicRollback([string]$Temp) {
         [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwndParent, string hardwareId, string fullInfPath, uint installFlags, [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
+        // Whether the last Force that worked needs a reboot to finish.
+        public static bool RebootRequired;
         // The INF's driver on every present device with the hardware ID, also
-        // one Windows ranks lower (INSTALLFLAG_FORCE = 1): 0, else the Win32
-        // error (ERROR_NO_SUCH_DEVINST 0xE000020B: no device has the ID).
+        // one Windows ranks lower, with no dialog (INSTALLFLAG_FORCE 1 |
+        // INSTALLFLAG_NONINTERACTIVE 4): 0, else the Win32 error
+        // (ERROR_NO_SUCH_DEVINST 0xE000020B: no device has the ID).
         public static int Force(string hardwareId, string fullInfPath) {
             bool reboot;
-            if (UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, fullInfPath, 1, out reboot)) { return 0; }
+            if (UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, fullInfPath, 5, out reboot)) {
+                RebootRequired = reboot;
+                return 0;
+            }
             return Marshal.GetLastWin32Error();
         }
     }
@@ -126,7 +160,8 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address) {
             if ($inf -eq $was.Inf) { continue }
             $err = [DasioNewDev]::Force($was.HardwareId, (Join-Path $env:windir "INF\$($was.Inf)"))
             if ($err -eq 0) {
-                $done += "'$($was.Name)' forced from $inf back to $($was.Inf)"
+                $reboot = if ([DasioNewDev]::RebootRequired) { " (Windows wants a reboot to finish it)" } else { "" }
+                $done += "'$($was.Name)' forced from $inf back to $($was.Inf)$reboot"
                 continue
             }
             $failed = "forcing $($was.Inf) on '$($was.Name)' failed (0x$('{0:X8}' -f $err))"
@@ -137,16 +172,22 @@ function Undo-NicDriver($Before, [string]$Alias, [string]$Address) {
                 $done += "$failed; $inf is no driver store package to delete"
             }
         }
-        if (-not $done.Count) { $done = @("no NIC's driver had changed") }
         $deadline = (Get-Date).AddSeconds(60)
         do {
             Start-Sleep -Seconds 2
-            $left = @(Get-NicMoved $Before | ForEach-Object { "'$($_.Was.Name)' runs $($_.Inf), not $($_.Was.Inf)" })
-            $left += @(Get-NicMiss $Before (Get-NicState) $Alias $Address)
+            # A read that fails while an adapter restarts is that poll's
+            # miss, and the wait goes on.
+            try {
+                $left = @(Get-NicMoved $Before | ForEach-Object { "'$($_.Was.Name)' runs $($_.Inf), not $($_.Was.Inf)" })
+                $left += @(Get-NicMiss $Before (Get-NicState) $Alias $Address)
+            } catch {
+                $left = @("reading the NICs failed: $($_.Exception.Message)")
+            }
         } while ($left.Count -and (Get-Date) -lt $deadline)
     } catch {
         return "the rollback failed: $($_.Exception.Message) (done before it: $($done -join '; '))"
     }
-    if ($left.Count) { return "rolled back by itself ($($done -join '; ')), NOT back as before: $($left -join '; ')" }
-    "rolled back by itself ($($done -join '; ')), back as before"
+    $what = if ($done.Count) { "rolled back by itself ($($done -join '; '))" } else { "nothing to roll back (no NIC's driver changed)" }
+    if ($left.Count) { return "$what, NOT back as before: $($left -join '; ')" }
+    "$what, back as before"
 }

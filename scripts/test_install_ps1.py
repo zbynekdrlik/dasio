@@ -130,8 +130,9 @@ class FilterUnderAVlanAdapter(unittest.TestCase):
         self.assertIn("$adapterGuid = (Get-NetAdapter | Where-Object { $_.Name -ceq $nicAlias }", CODE)
         after = CODE[CODE.index("$adapterGuid = (Get-NetAdapter") :]
         # The Dante interface is named after it only for its address, which the NIC driver step's guard holds
-        # (dasio#298); every NIC check is on the NIC with the filter.
-        self.assertNotRegex(after.replace("$alias $danteIp", "").replace("'$alias' holds $danteIp", ""), r"\$alias\b")
+        # and refuses from DHCP on a VLAN adapter (dasio#298); every NIC check is on the NIC with the filter.
+        dante = after.replace("$alias $danteIp", "").replace("'$alias' holds $danteIp", "").replace("$alias -cne $nicAlias", "")
+        self.assertNotRegex(dante, r"\$alias\b")
 
 
 class DanteOnANetworkOfItsOwn(unittest.TestCase):
@@ -204,12 +205,35 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("$lost = @($was.Bindings | Where-Object { $now.Bindings -notcontains $_ })", b)
         self.assertIn('$_.InterfaceAlias -ceq $Alias -and $_.IPAddress -eq $Address -and "$($_.AddressState)" -eq "Preferred"', b)
 
+    def test_a_dhcp_dante_leg_on_a_vlan_adapter_is_refused_before_the_install(self):
+        origin = guard_body("Get-NicOrigin")
+        self.assertIn("$_.InterfaceAlias -ceq $Alias -and $_.IPAddress -eq $Address", origin)
+        self.assertIn('if ($held.Count) { "$($held[0].PrefixOrigin)" } else { "" }', origin)
+        refused = CODE.index('if ($alias -cne $nicAlias -and (Get-NicOrigin $alias $danteIp) -eq "Dhcp") {')
+        self.assertLess(CODE.index("$nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)"), refused)
+        self.assertLess(refused, CODE.index('Initialize-NicRollback (Join-Path $root "tmp")'))
+        self.assertIn("give it a static address first (pc-operations.md); nothing changed", CODE[refused : refused + 400])
+
+    def test_the_install_logs_what_the_rollback_would_put_back_and_each_step(self):
+        line = guard_body("Format-NicState")
+        self.assertIn("INF $($nic.Inf), hardware ID $($nic.HardwareId), bindings $($nic.Bindings -join ', ')", line)
+        logged = CODE.index("Format-NicState $nicBefore | ForEach-Object { Write-Output")
+        self.assertLess(logged, CODE.index('Initialize-NicRollback (Join-Path $root "tmp")'))
+        pnputil = CODE.index("$pnputil = $LASTEXITCODE\n            Write-Output \"pnputil /add-driver $inf /install: exit $pnputil\"")
+        self.assertLess(CODE.index("& pnputil.exe /add-driver"), pnputil)
+        restarting = CODE.index("Write-Output \"the NIC driver step: restarting '$nicAlias' for the baseline's settings\"")
+        self.assertLess(restarting, CODE.index("| Restart-NetAdapter -Confirm:$false"))
+
     def test_the_wait_is_bounded_and_judges_after_the_last_read(self):
         b = guard_body("Wait-NicKept")
         self.assertIn("$deadline = (Get-Date).AddSeconds($Seconds)", b)
         self.assertIn("[int]$Seconds = 60", b)
         self.assertIn("} while (-not $kept -and (Get-Date) -lt $deadline)", b)
         self.assertRegex(b, r"\n    \$miss\n}\n$")
+        # A read failing mid-restart is that poll's miss; the wait goes on to its deadline.
+        self.assertIn('} catch {\n            $miss = @("reading the NICs failed: $($_.Exception.Message)")\n            $kept = $false', b)
+        undo = guard_body("Undo-NicDriver")
+        self.assertIn('} catch {\n                $left = @("reading the NICs failed: $($_.Exception.Message)")', undo)
 
     def test_the_forced_install_compiles_in_an_admin_only_temp(self):
         b = guard_body("Initialize-NicRollback")
@@ -222,7 +246,9 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("$env:TEMP = $oldTemp", b[fin:])
         self.assertIn("$env:TMP = $oldTmp", b[fin:])
         self.assertIn('[DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]', b)
-        self.assertIn("UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, fullInfPath, 1, out reboot)", b)
+        # INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE: no dialog nobody sees holds the rollback.
+        self.assertIn("UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, fullInfPath, 5, out reboot)", b)
+        self.assertIn("RebootRequired = reboot;", b)
         self.assertIn("return Marshal.GetLastWin32Error();", b)
         # install.ps1 compiles it in its admin-only data folder, after that folder is protected and before pnputil.
         compiled = CODE.index('Initialize-NicRollback (Join-Path $root "tmp")')
@@ -240,13 +266,18 @@ class NicDriverGuard(unittest.TestCase):
         self.assertIn("$left += @(Get-NicMiss $Before (Get-NicState) $Alias $Address)", b)
         self.assertIn('return "the rollback failed: $($_.Exception.Message)', b)
         self.assertIn("NOT back as before: $($left -join '; ')", b)
-        self.assertIn('"rolled back by itself ($($done -join \'; \')), back as before"', b)
+        self.assertIn('$what = if ($done.Count) { "rolled back by itself ($($done -join \'; \'))" } else { "nothing to roll back (no NIC\'s driver changed)" }', b)
+        self.assertIn('"$what, back as before"', b)
+        self.assertIn('if ([DasioNewDev]::RebootRequired) { " (Windows wants a reboot to finish it)" }', b)
         moved = guard_body("Get-NicMoved")
         self.assertIn("Get-PnpDeviceProperty -InstanceId $was.PnpId -KeyName DEVPKEY_Device_DriverInfPath", moved)
 
     def test_every_function_the_install_runs_is_run_on_the_runner(self):
         defined = re.findall(r"^function ([\w-]+)", guard(), re.M)
-        self.assertEqual(sorted(defined), ["Get-NicMiss", "Get-NicMoved", "Get-NicState", "Initialize-NicRollback", "Undo-NicDriver", "Wait-NicKept"])
+        self.assertEqual(
+            sorted(defined),
+            ["Format-NicState", "Get-NicMiss", "Get-NicMoved", "Get-NicOrigin", "Get-NicState", "Initialize-NicRollback", "Undo-NicDriver", "Wait-NicKept"],
+        )
         source = CI_TEST.index('. (Join-Path $Bundle "nic-driver-guard.ps1")')
         for name in defined:
             self.assertGreater(CI_TEST.find(name, source), source, f"ci-service-test.ps1 does not run {name}")
@@ -255,6 +286,9 @@ class NicDriverGuard(unittest.TestCase):
             self.assertRegex(CODE, re.escape(name) + r"(?![\w-])", f"install.ps1 does not run {name}")
         # The forced install reaches newdev.dll on the runner and changes nothing.
         self.assertIn("$forced -ne -536870389", CI_TEST)
+        # The wait goes on past a failing read on the runner, and the rollback finds nothing there.
+        self.assertIn('Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3', CI_TEST)
+        self.assertIn('"nothing to roll back (no NIC\'s driver changed), back as before"', CI_TEST)
         # The runner reads the INF against its class key, and refuses a bundle whose SHA256SUMS does not list it.
         self.assertIn("-Name InfPath).InfPath", CI_TEST)
         self.assertIn('"SHA256SUMS does not list nic-driver-guard\\.ps1"', CI_TEST)

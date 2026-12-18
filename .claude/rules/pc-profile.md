@@ -226,14 +226,23 @@ paths:
       `rtk_vlanpt`, `dasio_pacer`), plus the Dante interface's address
       (`iface`, the VLAN adapter, state Preferred). The Dante NIC not
       among them, an unread INF or hardware ID, or the address not held
-      refuses with nothing changed. The rollback is compiled then too
-      (`Add-Type` of newdev.dll `UpdateDriverForPlugAndPlayDevicesW`,
-      `INSTALLFLAG_FORCE`, TEMP/TMP on the admin-only
+      refuses with nothing changed. So does a Dante leg on another adapter
+      than the NIC (the VLAN adapter) holding its address from DHCP
+      (`PrefixOrigin`): it takes a new MAC at each restart of the base
+      (`pc-operations.md`), the lease would not come back and the step
+      would roll back. Each NIC's line (INF, hardware ID, link, bindings)
+      goes to the log, readable even when install.ps1 dies midway. The
+      rollback is compiled then too (`Add-Type` of newdev.dll
+      `UpdateDriverForPlugAndPlayDevicesW`, flags 5 = `INSTALLFLAG_FORCE` |
+      `INSTALLFLAG_NONINTERACTIVE`: as SYSTEM a dialog nobody sees would
+      hold the rollback, so it fails instead; TEMP/TMP on the admin-only
       `C:\ProgramData\dasio\tmp` meanwhile).
     - After pnputil it polls up to 60 s until the pinned version runs and
       every NIC is up again (if it was) with every binding it had, and the
       address is back: the restarted adapter's bindings return a moment
-      after its driver. Then it judges.
+      after its driver. A read that fails while an adapter restarts is that
+      poll's miss, and the wait goes on. Then it judges; pnputil's exit
+      code is logged.
     - After the baseline step's `apply` the Dante NIC restarts
       (`Restart-NetAdapter` on `nic_guid`'s adapter: the driver change
       reset its settings, the apply's values take effect only after a
@@ -245,9 +254,6 @@ paths:
       waits up to 60 s for the PC as it was, and the throw names the
       misses, what was rolled back and whether the PC is `back as before`.
       The instance is never touched then (the step is before its stop).
-    - A Realtek VLAN adapter takes a new MAC at every restart of the base
-      (`pc-operations.md`): a DHCP Dante leg can come back with another
-      lease and roll the driver back. Give it a static address first.
     - CI cannot run it on a real NIC (the runner's NIC carries the job, and
       `-TestClock` skips the step): `ci-service-test.ps1` dot-sources the
       bundle's own guard and runs its reads on the runner's NIC (the INF
@@ -257,7 +263,10 @@ paths:
       nothing changed). `Restart-NetAdapter` is not run there.
     Run `-NicDriver` inside a dead-man whenever the PC's remote path runs
     on a NIC the driver's INF matches (`pc-operations.md`): the guard does
-    not cover install.ps1 itself dying midway.
+    not cover install.ps1 itself dying midway. The dead-man's window must
+    outlast the step's worst case, or it rolls back while the guard still
+    waits: pnputil, 60 s, the apply, the restart, 60 s, and another 60 s per
+    rollback, about 5 min.
   - **The swap recipe** (songs-snv 18.12.2026, dasio#296): Windows keeps a
     driver it ranks higher than the pinned one (there `rt68cx21x64`
     1168.21), so `pnputil /add-driver /install` leaves the NIC on it and

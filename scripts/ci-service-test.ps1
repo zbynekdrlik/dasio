@@ -87,6 +87,15 @@ if (-not $mine.Up -or $mine.Bindings -notcontains "ms_tcpip" -or $mine.HardwareI
     throw "the NIC guard's read of '$iface': up $($mine.Up), bindings '$($mine.Bindings -join ', ')', hardware ID '$($mine.HardwareId)', INF '$($mine.Inf)' (class key: '$classInf')"
 }
 Write-Output "runner NIC: $($nicState.Count) physical; '$iface' up, INF $($mine.Inf), bindings $($mine.Bindings -join ', ')"
+# The install's log line per NIC, and how the Dante address was given (the
+# runner's from Azure's DHCP or set by hand: a PrefixOrigin either way).
+$logged = @(Format-NicState $nicState)
+$mineLine = "'$iface' ($($runnerNic.InterfaceGuid)): up True, INF $($mine.Inf), hardware ID $($mine.HardwareId), bindings $($mine.Bindings -join ', ')"
+if ($logged.Count -ne $nicState.Count -or $logged -cnotcontains $mineLine) { throw "the NIC guard's log lines: $($logged -join ' | ')" }
+$origin = Get-NicOrigin $iface $ip
+if (@("Dhcp", "Manual", "WellKnown", "Other", "RouterAdvertisement") -cnotcontains $origin) { throw "the NIC guard's read of how '$iface' got $ip`: '$origin'" }
+if ((Get-NicOrigin $iface "192.0.2.77") -ne "") { throw "the NIC guard reads an origin for an address '$iface' does not hold" }
+Write-Output "runner NIC: '$iface' holds $ip from $origin"
 # Nothing missing on an unchanged runner; each loss named on its own.
 function Copy-NicState($State) {
     $copy = @{}
@@ -111,9 +120,12 @@ Assert-NicMiss $gone $ip @("'$iface' ($guid) is gone") "the adapter gone"
 Assert-NicMiss $nicState "192.0.2.77" @("'$iface' does not hold 192.0.2.77") "another address"
 $kept = @(Wait-NicKept $nicState $iface $ip { $true } 10)
 if ($kept.Count) { throw "the NIC guard's wait on an unchanged runner: $($kept -join '; ')" }
+# A read that fails in every poll is a miss at the deadline, never a throw.
+$failed = @(Wait-NicKept $nicState $iface $ip { throw "a read failed" } 3)
+if (($failed -join "|") -cne "reading the NICs failed: a read failed") { throw "the NIC guard's wait with a failing read: '$($failed -join '|')'" }
 if (@(Get-NicMoved $nicState).Count) { throw "the NIC guard sees a driver INF moved on an unchanged runner" }
 $undo = Undo-NicDriver $nicState $iface $ip
-if ($undo -cne "rolled back by itself (no NIC's driver had changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
+if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
 # The rollback's forced install compiles in an admin-only TEMP (TEMP and TMP
 # back after it) and reaches newdev.dll: a hardware ID no device has fails
 # with ERROR_NO_SUCH_DEVINST and changes nothing.
@@ -125,7 +137,7 @@ if ("$env:TEMP|$env:TMP" -ne $tempBefore) { throw "Initialize-NicRollback left T
 $forced = [DasioNewDev]::Force("PCI\VEN_FFFF&DEV_FFFF&SUBSYS_FFFFFFFF&REV_FF", (Join-Path $env:windir "INF\$($mine.Inf)"))
 if ($forced -ne -536870389) { throw "the forced install for a hardware ID no device has: $('0x{0:X8}' -f $forced), not ERROR_NO_SUCH_DEVINST 0xE000020B" }
 if (@(Get-NicMoved $nicState).Count) { throw "the forced install for no device moved a driver INF" }
-Write-Output "runner NIC: the NIC guard reads, judges and rolls back as install.ps1 does; the forced install reaches newdev.dll"
+Write-Output "runner NIC: the NIC guard reads and judges as install.ps1 does, its rollback finds nothing to undo here, and the forced install reaches newdev.dll"
 # The bundle ships dstack's Dante-leg script (dasio#298).
 if (-not (Select-String -LiteralPath (Join-Path $Bundle "dante-leg.ps1") -SimpleMatch "dstack Dante leg" -Quiet)) { throw "the bundle's dante-leg.ps1 is not dstack's" }
 

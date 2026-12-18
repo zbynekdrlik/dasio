@@ -590,7 +590,8 @@ fn install_ps1_refuses_before_it_touches_the_instance() {
     let none = at("if (-not $profileGuid) {");
     let guid = at("if ($profileGuid -ne $adapterGuid) {");
     let apply = at("& (Join-Path $here \"dasio.exe\") pc-profile apply");
-    let refuse = at("if ($applied -eq 2) {");
+    let refuse =
+        at("if ($applied -eq 2) {\n        throw \"the baseline step: dasio pc-profile apply left");
     let stop = at("Stop-Service -Name $service");
     let protect = at("Protect-DataFolder $root\n");
     assert!(protect < none, "the profile it reads is admin-only first");
@@ -645,7 +646,7 @@ fn install_ps1_installs_the_nic_driver_only_when_asked_and_only_a_checked_packag
     };
     let param = at("[string]$NicDriver = \"\"");
     let guid = at("if ($profileGuid -ne $adapterGuid) {");
-    let opt_in = at("if ($NicDriver) {");
+    let opt_in = at("if ($NicDriver) {\n        $pkgDir = ");
     let inside = at("StartsWith($bundleDir");
     let admin = at("Assert-AdminOnly $pkgDir");
     let verify = at("& (Join-Path $here \"dasio.exe\") @verifyArgs");
@@ -709,7 +710,7 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     // The forced install for a driver Windows ranks lower, and its
     // rollback, stay written down beside the dead-man.
     let force = at("newdev.dll UpdateDriverForPlugAndPlayDevicesW");
-    let opt_in = at("if ($NicDriver) {");
+    let opt_in = at("if ($NicDriver) {\n        $pkgDir = ");
     let before = at("$nicBefore = Get-NicState");
     let listed = at("if (-not $nicBefore[$adapterGuid]) {");
     let unread = at("Where-Object { -not $_.Inf -or -not $_.HardwareId }");
@@ -734,7 +735,8 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let restarted = at(&format!(
         "throw \"the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); {undo}"
     ));
-    let must = at("if ($applied -eq 2) {");
+    let must =
+        at("if ($applied -eq 2) {\n        throw \"the baseline step: dasio pc-profile apply left");
     let stop = at("Stop-Service -Name $service");
     assert!(
         guard < cpu
@@ -779,7 +781,9 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     assert!(after.contains(
         "$nicMiss += \"'$nicAlias' runs driver '$nowVersion', not the pinned $wantVersion"
     ));
-    assert!(after.contains("} catch {\n            $nicMiss += \"reading the NICs failed: "));
+    assert!(after.contains(
+        "} catch {\n            $nicMiss += \"the install or the read after it failed: "
+    ));
     assert!(!after.contains("throw"));
     assert_eq!(
         s.matches("Undo-NicDriver $nicBefore $alias $danteIp")
@@ -787,7 +791,9 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
         2
     );
     // The restart only after the driver step, inside its own guard.
-    let second = s[apply..].find("if ($NicDriver) {").map(|i| apply + i);
+    let second = s[apply..]
+        .find("if ($NicDriver) {\n        Write-Output \"the NIC driver step: restarting")
+        .map(|i| apply + i);
     assert!(second.is_some_and(|i| i < restart));
     assert!(s[restart..restarted].contains(
         "} catch {\n            $nicMiss += \"the restart or the read after it failed: "

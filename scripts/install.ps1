@@ -31,11 +31,13 @@
 #   catalog's signer checked by `dasio pc-profile nic-driver` (dasio#128);
 #   refuses on any difference with nothing changed; records every physical
 #   NIC's driver INF, link and enabled bindings and the Dante interface's
-#   address first (nic-driver-guard.ps1), restarts the Dante NIC after the
-#   baseline step (the driver change reset its settings), and when after
-#   the install or that restart the adapter does not run the pinned version
-#   or any of those is gone, puts the recorded drivers back by itself and
-#   fails naming what was missing and whether the PC is back as before;
+#   address first (nic-driver-guard.ps1; a Dante leg on another adapter
+#   than the NIC holding its address from DHCP is refused, nothing
+#   changed), restarts the Dante NIC after the baseline step (the driver
+#   change reset its settings), and when after the install the adapter does
+#   not run the pinned version, or after the install or that restart any of
+#   those is gone, puts the recorded drivers back by itself and fails naming
+#   what was missing and whether the PC is back as before;
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
@@ -536,12 +538,20 @@ if (-not $TestClock) {
         if ($nicMiss.Count) {
             throw "the NIC driver step: before the install, $($nicMiss -join '; '); nothing changed"
         }
+        # A Dante leg on a VLAN adapter gets a new MAC at each restart of its
+        # NIC: a DHCP lease there would come back as another address and
+        # roll the driver back (dsg 18.11.2026, pc-operations.md).
+        if ($alias -cne $nicAlias -and (Get-NicOrigin $alias $danteIp) -eq "Dhcp") {
+            throw "the NIC driver step: '$alias' holds $danteIp from DHCP, and it takes a new MAC at each restart of '$nicAlias', so the lease would not come back: give it a static address first (pc-operations.md); nothing changed"
+        }
+        Format-NicState $nicBefore | ForEach-Object { Write-Output "the NIC driver step, before the install: $_" }
         Initialize-NicRollback (Join-Path $root "tmp")
         Write-Output "installing $inf ($wantVersion) for '$nicAlias': the adapter restarts, with every other device the INF matches"
         $nicMiss = @()
         try {
             & pnputil.exe /add-driver (Join-Path $pkgDir $inf) /install
             $pnputil = $LASTEXITCODE
+            Write-Output "pnputil /add-driver $inf /install: exit $pnputil"
             # 0 installed, 3010 installed (a reboot finishes it), 259 nothing
             # newer to install (the read-back says what runs).
             if (@(0, 3010, 259) -notcontains $pnputil) {
@@ -558,7 +568,7 @@ if (-not $TestClock) {
                 }
             }
         } catch {
-            $nicMiss += "reading the NICs failed: $($_.Exception.Message)"
+            $nicMiss += "the install or the read after it failed: $($_.Exception.Message)"
         }
         if ($nicMiss.Count) {
             throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched"
@@ -593,6 +603,7 @@ if (-not $TestClock) {
     # start until one). Restarted here, then checked like the driver
     # install, with its rollback on a miss.
     if ($NicDriver) {
+        Write-Output "the NIC driver step: restarting '$nicAlias' for the baseline's settings"
         $nicMiss = @()
         try {
             Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Restart-NetAdapter -Confirm:$false
