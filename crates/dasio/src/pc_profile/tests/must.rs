@@ -726,8 +726,7 @@ fn install_ps1_refuses_another_nic_driver_and_rolls_the_ndis_driver_back_on_a_mi
     let wait =
         at("\n                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $pinned)");
     let back = at("if ($danteNic -and $nowVersion -ne $wantVersion) {");
-    let undo =
-        "$(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged $inf); the instance was not touched\"";
+    let undo = "$(Undo-NicDriver $nicBefore $alias $danteIp $nicStaged $inf); the instance was not touched\"";
     let installed = at(&format!(
         "throw \"the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); {undo}"
     ));

@@ -156,7 +156,7 @@ if (-not $base) {
 } elseif (-not $why1 -or -not $why2) {
     throw "the NIC guard allows a forced install with less recorded than on the runner: '$why1' / '$why2'"
 }
-$undo = Undo-NicDriver $nicState $iface $ip $storeNames
+$undo = Undo-NicDriver $nicState $iface $ip $storeNames "dasio-no-package.inf"
 if ($undo -cne "nothing to roll back (no NIC's driver changed), back as before") { throw "the NIC guard's rollback on an unchanged runner: $undo" }
 # The rollback's forced install compiles in an admin-only TEMP (TEMP and TMP
 # back after it) and reaches newdev.dll: a hardware ID no device has fails

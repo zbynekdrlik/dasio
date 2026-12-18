@@ -262,17 +262,21 @@ paths:
       inbox INF; of several copies the one equal to the published INF):
       `%windir%\INF\oemNN.inf` is the published INF without the package's
       files. That force has not run on a device yet (CI's hardware ID
-      matches none, so newdev never reads the INF): the hand proof on
-      songs-snv (dasio#298) is its first. When it cannot force,
+      matches none, so newdev never reads the INF): proved by hand on
+      songs-snv 18.12.2026, NetAdapterCx and back from the store copies,
+      err=0, bindings and addresses kept (dasio#298). When it cannot force,
       `pnputil /delete-driver <new oem> /uninstall /force` runs only when
       the install staged that package and no recorded NIC ran it before
-      (it strips every device running it). Else no automatic step: the
+      (it strips every device running it); an exit other than 0 or 3010
+      is named as still in the store. Else no automatic step: the
       throw says `not rolled back automatically: <why>; the dead-man rolls
       back`.
-      At the end, after a force or with no NIC moved (pnputil exit 259 or a
-      failure, a lost binding or address), every package the install staged
-      (not among the store's published names read before pnputil, read
-      again after the loop) leaves the store with
+      At the end, a package the install staged (not among the store's
+      published names read before pnputil) leaves the store: the one a
+      force replaced and, also with no NIC moved (pnputil exit 259 or a
+      failure, a lost binding or address), every package of the install's
+      own INF file name (a package of another INF that Windows staged
+      meanwhile stays), with
       `pnputil /delete-driver <new oem>` (no `/uninstall`; pnputil
       refuses while a device runs it, a refusal is named as not rolled
       back): Windows ranks it higher, so a rescan or reboot would bring it
