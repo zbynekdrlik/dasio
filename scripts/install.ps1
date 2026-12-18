@@ -23,14 +23,19 @@
 #   --service`, dasio#298) unless the PC's profile says why
 #   ([[nic_driver_deviation]]); -NicDriver puts the pinned one,
 # - with -NicDriver <folder> only (never by default: a NIC driver change
-#   restarts the adapter, so on a one-NIC PC it runs inside a dead-man),
-#   installs the Dante NIC family's pinned driver package before that
-#   step, Dante tagged over the NIC (layout A) or not: the folder
-#   (inside this bundle folder) must be exactly the baseline's package,
-#   every file's SHA256 and the catalog's signer checked by `dasio pc-profile
-#   nic-driver` (dasio#128); refuses on any difference with nothing changed,
-#   and refuses when the adapter does not run the pinned version afterwards,
-#   or, with Dante tagged, when TCP/IP is no longer bound to the NIC;
+#   restarts the adapter, so it runs inside a dead-man whenever the PC's
+#   remote path runs on a NIC the driver's INF matches), installs the Dante
+#   NIC family's pinned driver package before that step, Dante tagged over
+#   the NIC (layout A) or not: the folder (inside this bundle folder) must
+#   be exactly the baseline's package, every file's SHA256 and the
+#   catalog's signer checked by `dasio pc-profile nic-driver` (dasio#128);
+#   refuses on any difference with nothing changed; records every physical
+#   NIC's driver INF, link and enabled bindings and the Dante interface's
+#   address first (nic-driver-guard.ps1), restarts the Dante NIC after the
+#   baseline step (the driver change reset its settings), and when after
+#   the install or that restart the adapter does not run the pinned version
+#   or any of those is gone, puts the recorded drivers back by itself and
+#   fails naming what was missing and whether the PC is back as before;
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
@@ -207,6 +212,7 @@ Assert-AdminOnly $Config "the config $Config"
 $sumsFile = Join-Path $here "SHA256SUMS"
 $writers = @(Get-OtherWriters $sumsFile $ChangeRights)
 if ($writers.Count) { throw "SHA256SUMS in the bundle can be changed by $($writers -join ', '); nothing changed" }
+$summed = @()
 Get-Content $sumsFile | ForEach-Object {
     # Not $name: PowerShell names are case-blind, so it would overwrite -Name.
     $hash, $file = $_ -split "  ", 2
@@ -215,7 +221,12 @@ Get-Content $sumsFile | ForEach-Object {
     if ($writers.Count) { throw "$file in the bundle can be changed by $($writers -join ', '); nothing changed" }
     $got = (Get-FileHash $bundled -Algorithm SHA256).Hash.ToLower()
     if ($got -ne $hash) { throw "$file does not match SHA256SUMS" }
+    $summed += $file
 }
+# The NIC driver step's guard and rollback (dasio#298), run from the bundle:
+# only a file SHA256SUMS lists, its hash and writers checked just above.
+if ($summed -notcontains "nic-driver-guard.ps1") { throw "SHA256SUMS does not list nic-driver-guard.ps1, which this install runs; nothing changed" }
+. (Join-Path $here "nic-driver-guard.ps1")
 
 # The address is the PC's own: no extra address any more. An interface by
 # name must have exactly one IPv4 address now (the device's rule at start).
@@ -461,11 +472,14 @@ if (-not $TestClock) {
     # dasio decides whether the folder is exactly the baseline's package
     # (every file's SHA256, the catalog's signer) before pnputil touches
     # anything; the NIC's settings, which a driver change resets, are set
-    # again by the baseline step right after. On a PC with one NIC, run the
-    # install inside a dead-man that rolls the driver back (pnputil
-    # /delete-driver <new oem> /uninstall /force) unless a keep file comes.
-    # Dante tagged over the NIC (layout A) takes the driver (songs-snv
-    # 18.12.2026, dasio#298); TCP/IP on the base NIC is checked after it.
+    # again by the baseline step right after, and the NIC restarts with
+    # them. Run the install inside a dead-man whenever the PC's remote path
+    # runs on a NIC the driver's INF matches. Dante tagged over the NIC
+    # (layout A) takes the driver (songs-snv 18.12.2026, dasio#298). The
+    # step rolls back by itself (nic-driver-guard.ps1): what every physical
+    # NIC has (driver INF, link, enabled bindings) and the Dante address are
+    # read first, and a miss after the install or after the NIC's restart
+    # puts the recorded drivers back before the install fails.
     # A driver Windows ranks higher stays: force the pinned one in the
     # dead-man as SYSTEM, newdev.dll UpdateDriverForPlugAndPlayDevicesW(<hw
     # id>, <inf>, INSTALLFLAG_FORCE); rollback: force the old oem inf, else
@@ -506,38 +520,50 @@ if (-not $TestClock) {
         }
         $inf = ($verdict | Where-Object { $_ -like "INF *" } | Select-Object -First 1).Substring(4)
         $wantVersion = ($verdict | Where-Object { $_ -like "VERSION *" } | Select-Object -First 1).Substring(8)
+        # What the step must leave as it is, and the rollback, ready before
+        # anything changes: every physical NIC's driver INF (the one to go
+        # back to), link and enabled bindings (TCP/IP on the base NIC carries
+        # the untagged LAN, often the only remote path), and the Dante address.
+        $nicBefore = Get-NicState
+        if (-not $nicBefore[$adapterGuid]) {
+            throw "the NIC driver step: '$nicAlias' ($adapterGuid) is not among the physical NICs Get-NetAdapter -Physical lists, so what it keeps would go unchecked; nothing changed"
+        }
+        $unread = @($nicBefore.Values | Where-Object { -not $_.Inf -or -not $_.HardwareId } | ForEach-Object { "'$($_.Name)'" })
+        if ($unread.Count) {
+            throw "the NIC driver step: no driver INF or hardware ID read for $($unread -join ', '), so its driver could not be put back; nothing changed"
+        }
+        $nicMiss = @(Get-NicMiss $nicBefore $nicBefore $alias $danteIp)
+        if ($nicMiss.Count) {
+            throw "the NIC driver step: before the install, $($nicMiss -join '; '); nothing changed"
+        }
+        Initialize-NicRollback (Join-Path $root "tmp")
         Write-Output "installing $inf ($wantVersion) for '$nicAlias': the adapter restarts, with every other device the INF matches"
-        & pnputil.exe /add-driver (Join-Path $pkgDir $inf) /install
-        $pnputil = $LASTEXITCODE
-        # 0 installed, 3010 installed (a reboot finishes it), 259 nothing
-        # newer to install (the read-back says what runs).
-        if (@(0, 3010, 259) -notcontains $pnputil) {
-            throw "the NIC driver step: pnputil /add-driver $inf /install failed (exit $pnputil); '$nicAlias' may have restarted; the instance was not touched"
-        }
-        # The adapter comes back with the new driver; one Windows ranks higher
-        # stays (the read-back refuses: force the pinned one, above).
-        $deadline = (Get-Date).AddSeconds(60)
-        do {
-            Start-Sleep -Seconds 2
-            $nowVersion = (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion
-        } while ($nowVersion -ne $wantVersion -and (Get-Date) -lt $deadline)
-        if (-not (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid })) {
-            throw "the NIC driver step: no adapter has the Dante NIC's GUID $adapterGuid after pnputil /add-driver $inf /install (exit $pnputil): read the new one with Get-NetAdapter and set nic_guid in the PC profile; the instance was not touched"
-        }
-        if ($nowVersion -ne $wantVersion) {
-            throw "the NIC driver step: '$nicAlias' runs driver '$nowVersion' after pnputil /add-driver $inf /install (exit $pnputil), not the pinned $wantVersion (Windows ranks the driver it runs higher: force the pinned one inside a dead-man with INSTALLFLAG_FORCE, as the comment above this step says, then run the install again); the instance was not touched"
-        }
-        # Dante tagged: the untagged LAN (often the only remote path) needs
-        # TCP/IP still on the base NIC, else the dead-man rolls back.
-        if ($vlan -ne "0") {
-            $base = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
-            $lan = Get-NetAdapterBinding -ComponentID ms_tcpip -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $base.Name } | Select-Object -First 1
-            if (-not $lan -or -not $lan.Enabled) {
-                throw "the NIC driver step: no enabled TCP/IP (ms_tcpip) binding read on '$nicAlias' after pnputil /add-driver $inf /install (exit $pnputil), Dante tagged (VLAN $vlan) over it: its untagged LAN is cut; let the dead-man roll the driver back (no keep file); the instance was not touched"
+        $nicMiss = @()
+        try {
+            & pnputil.exe /add-driver (Join-Path $pkgDir $inf) /install
+            $pnputil = $LASTEXITCODE
+            # 0 installed, 3010 installed (a reboot finishes it), 259 nothing
+            # newer to install (the read-back says what runs).
+            if (@(0, 3010, 259) -notcontains $pnputil) {
+                $nicMiss += "pnputil /add-driver $inf /install failed (exit $pnputil)"
+            } else {
+                # The adapters come back with the new driver, their bindings a
+                # moment later: judged once all are back or after 60 s.
+                $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp { (Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1).DriverVersion -eq $wantVersion })
+                $danteNic = Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Select-Object -First 1
+                $nowVersion = $danteNic.DriverVersion
+                if ($danteNic -and $nowVersion -ne $wantVersion) {
+                    # One Windows ranks higher stays: force the pinned one (above).
+                    $nicMiss += "'$nicAlias' runs driver '$nowVersion', not the pinned $wantVersion (Windows ranks the driver it runs higher: force the pinned one inside a dead-man with INSTALLFLAG_FORCE, as the comment above this step says, then run the install again)"
+                }
             }
-            Write-Output "the NIC driver step: '$($base.Name)' keeps TCP/IP under Dante's VLAN $vlan"
+        } catch {
+            $nicMiss += "reading the NICs failed: $($_.Exception.Message)"
         }
-        Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion"
+        if ($nicMiss.Count) {
+            throw "the NIC driver step: after pnputil /add-driver $inf /install, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched"
+        }
+        Write-Output "the NIC driver step: '$nicAlias' runs $inf $wantVersion; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
     } else {
         # The Dante NIC's driver is must-have (dasio#298, owner 18.12.2026):
         # a NIC of a pinned family on another driver (a RTL8168 on Realtek's
@@ -556,11 +582,29 @@ if (-not $TestClock) {
         $driverExit = $LASTEXITCODE
         $driver | ForEach-Object { Write-Output $_ }
         if ($driverExit -ne 0) {
-            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder> (inside a dead-man on a one-NIC PC), or say in the PC profile why it runs that driver; nothing changed"
+            throw "the NIC driver step: dasio refused the Dante NIC's driver (exit $driverExit, the line above): install with -NicDriver <folder> (inside a dead-man whenever the PC's remote path runs on a NIC the driver's INF matches), or say in the PC profile why it runs that driver; nothing changed"
         }
     }
     & (Join-Path $here "dasio.exe") pc-profile apply
     $applied = $LASTEXITCODE
+    # After the NIC driver step: the driver change reset the Dante NIC's
+    # settings and the apply above wrote them again, which take effect only
+    # after a restart of the NIC (songs-snv 18.12.2026: dasio refused to
+    # start until one). Restarted here, then checked like the driver
+    # install, with its rollback on a miss.
+    if ($NicDriver) {
+        $nicMiss = @()
+        try {
+            Get-NetAdapter | Where-Object { $_.InterfaceGuid -eq $adapterGuid } | Restart-NetAdapter -Confirm:$false
+            $nicMiss = @(Wait-NicKept $nicBefore $alias $danteIp $null)
+        } catch {
+            $nicMiss += "the restart or the read after it failed: $($_.Exception.Message)"
+        }
+        if ($nicMiss.Count) {
+            throw "the NIC driver step: after the restart of '$nicAlias' that follows the baseline step, $($nicMiss -join '; '); $(Undo-NicDriver $nicBefore $alias $danteIp); the instance was not touched"
+        }
+        Write-Output "the NIC driver step: '$nicAlias' restarted with the baseline's settings; every physical NIC kept its link and bindings, '$alias' holds $danteIp"
+    }
     if ($applied -eq 2) {
         throw "the baseline step: dasio pc-profile apply left must-have items unchecked or unset (the MUST-HAVE line above); dasio does not run without them; the instance was not touched"
     }
