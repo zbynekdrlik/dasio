@@ -186,12 +186,13 @@ paths:
   app's next start.
 - dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
   9 min, lost 0.
-- The ring is OFF on mbc since 19.12.2026 09:44Z. Keep it off until
-  dstack#464 explains the TX oversleep and a trial with the ring on shows
-  no more RX gap lines than without it (both below, dasio#24). The trial ran
-  dasio 0.1.222 (build 2659679) with dstack v0.6.304, copy mode, 6 RX
-  flows, from 08:12Z.
-  The reader lost nothing (172 M packets by 09:05Z, lost 0, full_reads 0).
+- The ring is OFF on mbc since 19.12.2026 09:44Z (dasio#24). No new trial
+  before dstack#464 explains the TX oversleep below. After that it stays
+  on only if the before/after check below shows no more RX gap lines and
+  TX restarts than without it.
+  - The trial ran dasio 0.1.222 (build 2659679) with dstack v0.6.304, copy
+    mode, 6 RX flows, from 08:12Z. The reader lost nothing (172 M packets
+    by 09:05Z, lost 0, full_reads 0).
   - Single TX restarts: `the TX schedule starts again` on the flow to the
     stream box (TX slot 1), 7 lines in 1.5 h. Each had about one 15.6 ms
     tick of oversleep. The 10 h before (from 18.12 22:27Z) had none.
@@ -204,7 +205,7 @@ paths:
     or the switch (not one sender: every flow at once).
   - This says where the frames were lost, not why, so it does not clear
     our filter. `RX packets missing from a flow` lines: 24-98 per 10 min
-    with the ring on, 0 in the 82 min after that stop (to 11:07Z,
+    with the ring on, 0 in the 82 min after it went off (to 11:07Z,
     camera-box's release E2E running and green). One suspect: the copy
     work in the receive path holds the USB NIC's receive long enough to
     overflow it.
