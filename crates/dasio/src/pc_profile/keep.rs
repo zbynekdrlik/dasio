@@ -12,7 +12,8 @@
 //! its USB NIC's work on CPUs 0-1 only).
 //!
 //! An app that plays through an instance and has no entry goes on the DAW's
-//! CPUs by itself ([`app_wanted`], dasio#296).
+//! CPUs by itself ([`app_wanted`], dasio#296), and its sound thread before
+//! its other threads ([`sound_held`]).
 //!
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
@@ -276,6 +277,62 @@ pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64
     let daw = p.layout.as_ref()?.daw_mask().ok()?;
     let fits = daw & !system == 0 && daw.count_ones() * 2 >= system.count_ones();
     (fits && found != daw).then_some(daw)
+}
+
+/// The name the ASIO driver gives its sound thread in the app's process.
+pub const SOUND_THREAD: &str = "dasio";
+
+/// The base priority the keeper gives an app's sound thread: in MMCSS's own
+/// range for a "Pro Audio" thread, above every thread of an app outside the
+/// realtime class (1-15).
+pub const SOUND_PRIORITY: i32 = 24;
+
+/// What `THREAD_PRIORITY_TIME_CRITICAL` gives a thread in every class but
+/// the realtime one.
+const TIME_CRITICAL_BASE: i32 = 15;
+
+/// Whether the keeper raises the sound thread of `exe`, an app that plays
+/// through an instance (dasio#296).
+///
+/// The driver asks for a time-critical thread, as the ASIO SDK wants. That
+/// is 15 outside the realtime class, and a HIGH app's own busy threads are
+/// boosted to 15 too: at a song change the songs PC's Resolume kept every
+/// CPU of the DAW busy with clip decoding, and its sound thread waited up to
+/// 4.5 ms for one. With the priority changed every minute it missed 118 and
+/// 131 blocks a minute at 15 and none at [`SOUND_PRIORITY`]. MMCSS would
+/// lift it, but it is off on dasio's PCs (dasio#1), and an app cannot lift
+/// it itself: above 15 needs a privilege a medium process lacks.
+///
+/// Never one whose entry names a `priority` (it says how the app runs, its
+/// threads included), a dasio exe or the [`NEVER`] list.
+pub fn sound_held(p: &Profile, exe: &str) -> bool {
+    let named = p
+        .process
+        .iter()
+        .any(|e| e.priority.is_some() && e.exe.eq_ignore_ascii_case(exe));
+    let never = NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe));
+    !named && !never && !dasio_exe(exe)
+}
+
+/// Whether a thread at `base`, its base priority, may be the app's sound
+/// thread not raised yet: time critical outside the realtime class.
+pub fn sound_low(base: i32) -> bool {
+    base == TIME_CRITICAL_BASE
+}
+
+/// The log line of an app's sound thread `tid` raised from `from`.
+pub fn sound_line(exe: &str, pid: u32, instance: u32, tid: u32, from: i32) -> String {
+    format!(
+        "kept {exe} (pid {pid}): sound thread {tid} priority {from} -> {SOUND_PRIORITY} (it plays through instance {instance})"
+    )
+}
+
+/// The log line of an app's sound thread given up.
+pub fn sound_gave_up_line(exe: &str, pid: u32, tid: u32) -> String {
+    format!(
+        "gave up the sound thread {tid} of {exe} (pid {pid}): something else set its priority back {FIGHT_LIMIT} times in {} min; it stays as it is until the app starts its sound again",
+        FIGHT_WINDOW_MS / 60_000
+    )
 }
 
 /// The app each of the PC's instances serves now, as instance and process

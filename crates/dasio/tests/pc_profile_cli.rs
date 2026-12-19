@@ -1055,6 +1055,80 @@ fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
 }
 
 #[test]
+fn the_keeper_raises_the_sound_thread_of_the_app_on_an_instance() {
+    // dasio#296: Resolume's sound thread waited behind its own decode
+    // threads of the same priority. This process is the app: its thread
+    // named as the driver names it goes to 24, another one at the same
+    // priority stays, and the next pass reads it raised: no line.
+    use dasio::pc_profile::{
+        keep::Fights,
+        parse,
+        windows::{keep::pass_over, sound::threads as listed},
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    };
+    let (tid, tids) = std::sync::mpsc::channel();
+    let mut ends = Vec::new();
+    let threads: Vec<_> = ["dasio", "other"]
+        .into_iter()
+        .map(|name| {
+            let (end, wait) = std::sync::mpsc::channel::<()>();
+            ends.push(end);
+            let tid = tid.clone();
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    // SAFETY: the calling thread's pseudo handle.
+                    let ok = unsafe {
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)
+                    };
+                    assert_ne!(ok, 0);
+                    // SAFETY: no arguments.
+                    tid.send((name, unsafe { GetCurrentThreadId() })).unwrap();
+                    // Ends when its sender is dropped.
+                    let _ = wait.recv();
+                })
+                .unwrap()
+        })
+        .collect();
+    // A thread that failed sends nothing: the wait then ends.
+    drop(tid);
+    let mut ids: Vec<_> = (0..2).map(|_| tids.recv().unwrap()).collect();
+    ids.sort();
+    let own = std::process::id();
+    let exe = std::env::current_exe().unwrap();
+    let exe = exe.file_name().unwrap().to_str().unwrap().to_string();
+    let procs = [(own, exe.clone())];
+    let p = parse("name = \"ci\"\n").unwrap();
+    let mut fights = Fights::default();
+    let mut failed = std::collections::HashSet::new();
+    let nobody = pass_over(&p, &procs, &[], &mut fights, &mut failed, 0);
+    let lines = pass_over(&p, &procs, &[(1, own)], &mut fights, &mut failed, 2_000);
+    let again = pass_over(&p, &procs, &[(1, own)], &mut fights, &mut failed, 4_000);
+    let now = listed(&[own]).unwrap();
+    let base = |tid| now.iter().find(|t| t.tid == tid).map(|t| t.base);
+    let bases = ids.iter().map(|(name, tid)| (*name, base(*tid)));
+    assert_eq!(
+        bases.collect::<Vec<_>>(),
+        [("dasio", Some(24)), ("other", Some(15))]
+    );
+    drop(ends);
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(nobody, Vec::<String>::new());
+    assert_eq!(
+        lines,
+        [format!(
+            "kept {exe} (pid {own}): sound thread {} priority 15 -> 24 (it plays through instance 1)",
+            ids[0].1
+        )]
+    );
+    assert_eq!(again, Vec::<String>::new());
+}
+
+#[test]
 fn the_keeper_gives_every_other_process_the_catch_all_unless_it_set_its_own() {
     // dasio#185: Process Lasso's `*` rule. Two processes of the runner,
     // started here: one on every CPU gets `others_affinity` in one pass,
