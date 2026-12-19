@@ -302,21 +302,23 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
 - **A PC with an AMD chip and a second graphics card (a gaming laptop: AMD + NVIDIA) needs AMD's driver
   32.0.32031.5009 or newer before any remote shell work on it.** 32.0.21028.21 copies every new process's command line
   into a 0x480-byte kernel buffer with no bound: 318 characters fit, and every remote shell call is longer. The songs
-  PC stopped with a blue screen five times, 16.-18.12.2026 (0x3B, the pool manager `RtlpHpVsChunkSplit` /
+  PC stopped with a blue screen six times, 16.-18.12.2026 (0x3B, the pool manager `RtlpHpVsChunkSplit` /
   `RtlpHpVsChunkFree`, the crash seconds or hours after the write). `dasio pc-profile check` names such a driver
   (`[[gpu_driver]]`, `pc-profile.md`); before dasio is there, read `DriverDesc` and `DriverVersion` of
   `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000`, `0001`, ... with RegRead,
   which starts no process. A key there can belong to a card that is gone.
 - With one graphics card the code does not run: mbc has the same copy in its driver (31.0.21923.11000), takes remote
   calls all day and has no crash dump. FOH has one AMD card, dsg an Intel one. Nothing to change there.
-- **Installing it** (19.12.2026, 41 s plus a reboot):
+- **Installing it** (19.12.2026, 41 s plus two reboots). The install itself is the one remote shell work the old driver
+  has to bear: nothing else before it, few calls, files through the agent's upload, the reboot right after.
   1. AMD's download answers only with the header `Referer: https://www.amd.com/`. Compare the file with the MD5 on
      AMD's page and read its signature.
   2. Unpack only `Packages/Drivers/Display/WT6A_INF` with Windows' own `tar.exe`; AMD's setup would add its programs.
   3. As SYSTEM: `pnputil /add-driver <folder>\u0206916.inf /install`. It stages the package's other INFs itself.
-     `Win32_PnPSignedDriver` shows the old version until the reboot.
-  4. `dasio pc-profile apply` as SYSTEM: the driver turns `AMD External Events Utility` and `AMD Crash Defender Service`
-     on again and drops the card's interrupt policy. Then one reboot for both, and `dasio pc-profile check`.
+     `Win32_PnPSignedDriver` shows the old version until the reboot. Reboot.
+  4. With dasio on the PC: `dasio pc-profile apply` as SYSTEM and a second reboot, then `dasio pc-profile check`. The
+     driver turns `AMD External Events Utility` and `AMD Crash Defender Service` on again and drops the card's
+     interrupt policy. One reboot for both steps was not tried.
   5. Delete the old packages with `pnputil /delete-driver <oem inf>` (no `/force`; it refuses one a device still uses).
 - **A kernel dump is read first, not last.** The first dump held the answer: the overwritten pool block carried the
   remote shell's own command line as UTF-16 text. On a pool corruption (0x3B, 0x139, 0x13A, 0x19) look at the

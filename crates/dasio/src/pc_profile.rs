@@ -6,7 +6,7 @@
 //! process off the media CPUs ([`ChildCheck`]), and reports what differs;
 //! `dasio pc-profile apply` sets what differs.
 //!
-//! Nine kinds of entries:
+//! The kinds of entries:
 //! - `[[registry]]`: one value under `HKLM\...` (a DWORD, a string, a
 //!   list of strings (REG_MULTI_SZ, e.g. a NIC's `SubnetMask`), or binary
 //!   as hex). `{nic_class}` and `{nic_device}` in a key stand for
@@ -819,6 +819,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     // Each `{device:...}` entry as one entry per matching device
     // (dasio#26); an unreadable device list is one problem.
     let (registry, unread) = device_keys::expand(&p.registry, r);
+    let devices_unread = unread.is_some();
     out.extend(unread);
     for e in &registry {
         let Some(want) = want_reg(e) else { continue };
@@ -974,7 +975,10 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(networks::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, &p.nic_driver_deviation, r));
     out.extend(device::check(&p.device, r.devices()));
-    out.extend(gpu_driver::check(&p.gpu_driver, r));
+    // A device list named as unreadable above is not named twice.
+    if !devices_unread {
+        out.extend(gpu_driver::check(&p.gpu_driver, r));
+    }
     out
 }
 

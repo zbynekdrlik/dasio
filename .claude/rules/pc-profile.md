@@ -476,7 +476,8 @@ paths:
 - **The oldest graphics driver: `[[gpu_driver]]`** (dasio#296, 0.1.232+; an older dasio refuses a site profile naming
   it): `vendor` (PCI vendor ID, `1002` = AMD), `min_version`, `why`. Read only on a PC with two or more present PCI
   devices of class Display (a virtual display is no PCI device); each one of that vendor must run `min_version` or
-  newer, read through its own `Driver` value. A WARN, never must-have; `apply` installs no driver. A site entry of the
+  newer, read through its own `Driver` value; one with a problem code (disabled) or on Microsoft Basic Display is
+  counted but not judged. A WARN, never must-have; `apply` installs no driver. A site entry of the
   same vendor replaces the baseline's. Why and how to install: `pc-operations.md`, "The graphics driver".
 - **The PC's networks** (dasio#298, 0.1.211+, `pc_profile::networks`): every
   check reads the Dante adapter of each enabled `dasio-N` service (its

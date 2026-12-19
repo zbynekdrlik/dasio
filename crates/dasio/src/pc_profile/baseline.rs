@@ -21,7 +21,7 @@ pub const BASELINE: &str = include_str!("../../../../config/baseline-pc-profile.
 /// What a PC is held to: the baseline and its own `site` profile. The
 /// site's entry wins over the baseline's same entry (registry key and name,
 /// ini file and key, process, drive, bcd element, task, absent target,
-/// device, `others_affinity`); the rest is added.
+/// device, graphics card maker, `others_affinity`); the rest is added.
 /// Without the site's `nic_guid`, the baseline's Dante NIC entries are
 /// left out (no NIC to read).
 pub fn merge(base: &Profile, site: &Profile) -> Profile {

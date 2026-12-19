@@ -6,22 +6,27 @@
 //! process's command line into a 0x480-byte pool block with the text's own
 //! length and no bound: 318 characters fit, a longer one writes over the
 //! kernel's pool, and the PC stops with a blue screen later, in any driver.
-//! Every call of the remote shell is longer than that (five blue screens in
-//! two days, 16.-18.12.2026). 32.0.32031.5009 checks the length first.
+//! Every call of the remote shell is longer than that (six blue screens,
+//! 16.-18.12.2026). 32.0.32031.5009 checks the length first.
 //!
 //! The check counts the present PCI devices of class Display (a virtual
 //! display is no PCI device, a removed card is not present). With one the
 //! faulty code does not run, so nothing is checked. With more, each one of
-//! the entry's maker must run `min_version` or newer. A WARN, never
+//! the entry's maker must run `min_version` or newer; a card its maker's
+//! driver does not run now (it has a problem code, e.g. disabled, or runs
+//! on Microsoft Basic Display) is not judged. A WARN, never
 //! must-have: the sound does not depend on it, and refusing to start would
 //! not stop the crash. `apply` installs no driver.
 
 use serde::Deserialize;
 
-use super::{Problem, Reader, Value};
+use super::{PciDevice, Problem, Reader, Value};
 
 /// The setup class of a graphics card.
 const DISPLAY: &str = "Display";
+
+/// Windows' own driver service for a card without its maker's driver.
+const BASIC_DISPLAY: &str = "BasicDisplay";
 
 /// A device's Enum key, whose `Driver` value names its class key.
 const ENUM: &str = r"HKLM\SYSTEM\CurrentControlSet\Enum\";
@@ -73,6 +78,21 @@ fn is_from(instance: &str, vendor: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(&start))
 }
 
+/// Whether `card`'s own driver runs: not Windows' basic one, and no problem
+/// code (disabled, failed to start). A state not read counts as running, so
+/// the card is judged.
+fn runs(card: &PciDevice, r: &dyn Reader) -> bool {
+    let basic = card
+        .service
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case(BASIC_DISPLAY));
+    let stopped = matches!(
+        r.devices().device(&card.instance),
+        Ok(Some(state)) if state.problem.is_some()
+    );
+    !basic && !stopped
+}
+
 /// The version of the driver the device at `instance` runs; an error says
 /// what was not read.
 fn running(instance: &str, r: &dyn Reader) -> Result<String, String> {
@@ -113,7 +133,10 @@ pub fn check(entries: &[GpuDriverEntry], r: &dyn Reader) -> Vec<Problem> {
     }
     let mut out = Vec::new();
     for e in entries {
-        for card in cards.iter().filter(|c| is_from(&c.instance, &e.vendor)) {
+        for card in cards
+            .iter()
+            .filter(|c| is_from(&c.instance, &e.vendor) && runs(c, r))
+        {
             let found = match running(&card.instance, r) {
                 Ok(v) if version(&v).is_some_and(|v| Some(v) >= version(&e.min_version)) => {
                     continue;

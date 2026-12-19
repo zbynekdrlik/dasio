@@ -1620,4 +1620,4 @@ sha256 = "058A4AF21BD04C27C07E6AA4E0B2285C9573C3052BE487271A7A60C67CCDD4BE"
 [[gpu_driver]]
 vendor = "1002"
 min_version = "32.0.32031.5009"
-why = "AMD's driver 32.0.21028.21 writes a command line over 318 characters past its kernel buffer on a PC with two graphics cards, and every remote shell call is longer: five blue screens on the songs PC 16.-18.12.2026. 32.0.32031.5009 (Adrenalin 26.12.1) checks the length; a version between the two was not read (dasio#296)"
+why = "AMD's driver 32.0.21028.21 writes a command line over 318 characters past its kernel buffer on a PC with two graphics cards, and every remote shell call is longer: six blue screens on the songs PC 16.-18.12.2026. 32.0.32031.5009 (Adrenalin 26.12.1) checks the length; a version between the two was not read (dasio#296)"

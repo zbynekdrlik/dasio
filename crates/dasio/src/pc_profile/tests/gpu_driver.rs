@@ -163,6 +163,85 @@ fn what_was_not_read_is_named() {
 }
 
 #[test]
+fn a_value_not_read_is_named_and_never_must_have() {
+    let p = profile();
+    let mut locked = pc(both(), "32.0.21028.21");
+    locked
+        .unreadable
+        .push(format!(r"HKLM\SYSTEM\CurrentControlSet\Enum\{AMD}"));
+    let mut no_version = pc(both(), "32.0.21028.21");
+    no_version.reg.retain(|(k, _), _| !k.ends_with(r"\0001"));
+    let no_list = Pc {
+        pci_err: Some("CONFIGRET 1".into()),
+        ..Pc::default()
+    };
+    for (pc, says) in [
+        (locked, "unreadable (access denied)"),
+        (no_version, "unreadable (no DriverVersion in "),
+        (no_list, "unreadable (CONFIGRET 1)"),
+    ] {
+        let found = check(&p, &pc);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].found.starts_with(says), "{found:?}");
+        assert!(!found[0].must, "{found:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_device_list_is_named_once() {
+    // With a {device:...} entry its own problem already says so.
+    let p = parse(
+        "name = \"pc\"\n[[registry]]\nkey = '{device:class=Display}\\X'\nname = \"Y\"\ndword = 1\nwhy = \"z\"\n[[gpu_driver]]\nvendor = \"1002\"\nmin_version = \"1.0.0.0\"\nwhy = \"x\"\n",
+    )
+    .unwrap();
+    let found = check(
+        &p,
+        &Pc {
+            pci_err: Some("CONFIGRET 1".into()),
+            ..Pc::default()
+        },
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_card_its_makers_driver_does_not_run_is_not_judged() {
+    let p = profile();
+    let basic = vec![
+        PciDevice {
+            service: Some("basicdisplay".into()),
+            ..card(AMD, "Display")
+        },
+        card(NVIDIA, "Display"),
+    ];
+    assert!(check(&p, &pc(basic, "10.0.26100.1")).is_empty());
+    let state = |problem| DevState {
+        present: true,
+        problem,
+        config_disabled: false,
+    };
+    for (problem, want) in [(Some(22), 0), (Some(43), 0), (None, 1)] {
+        let mut pc = pc(both(), "32.0.21028.21");
+        pc.dev
+            .devices
+            .insert(AMD.to_ascii_uppercase(), state(problem));
+        assert_eq!(check(&p, &pc).len(), want, "{problem:?}");
+    }
+    // NVIDIA's card off: two cards are there all the same.
+    let mut off = pc(both(), "32.0.21028.21");
+    off.dev
+        .devices
+        .insert(NVIDIA.to_ascii_uppercase(), state(Some(22)));
+    assert_eq!(check(&p, &off).len(), 1);
+}
+
+#[test]
+fn the_bridges_in_process_check_keeps_the_entry() {
+    let p = profile();
+    assert_eq!(in_process(&p).gpu_driver, p.gpu_driver);
+}
+
+#[test]
 fn a_profile_without_the_entry_reads_no_devices() {
     let pc = pc(both(), "32.0.21028.21");
     assert!(check(&parse("name = \"pc\"\n").unwrap(), &pc).is_empty());
@@ -210,6 +289,19 @@ fn the_baseline_holds_amds_and_a_site_entry_replaces_it() {
         "name = \"pc\"\n[[gpu_driver]]\nvendor = \"1002\"\nmin_version = \"33.0.0.1\"\nwhy = \"newer here\"\n[[gpu_driver]]\nvendor = \"10DE\"\nmin_version = \"1.0.0.0\"\nwhy = \"y\"\n",
     )
     .unwrap();
-    let merged = merge(&base, &site);
-    assert_eq!(merged.gpu_driver, site.gpu_driver);
+    assert_eq!(merge(&base, &site).gpu_driver, site.gpu_driver);
+    // Another maker's entry leaves AMD's alone, and the ID's case is one.
+    let entry = |vendor: &str| GpuDriverEntry {
+        vendor: vendor.into(),
+        min_version: "1.0.0.0".into(),
+        why: "x".into(),
+    };
+    let with = |entries: Vec<GpuDriverEntry>| Profile {
+        gpu_driver: entries,
+        ..parse("name = \"pc\"\n").unwrap()
+    };
+    let merged = merge(&base, &with(vec![entry("10DE")]));
+    assert_eq!(merged.gpu_driver, vec![amd[0].clone(), entry("10DE")]);
+    let merged = merge(&with(vec![entry("10de")]), &with(vec![entry("10DE")]));
+    assert_eq!(merged.gpu_driver, vec![entry("10DE")]);
 }
