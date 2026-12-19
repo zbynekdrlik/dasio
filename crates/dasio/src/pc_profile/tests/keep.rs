@@ -148,7 +148,7 @@ fn the_count_starts_over_with_each_window() {
 fn a_given_up_process_names_why() {
     assert_eq!(
         gave_up_line("AbletonLiveMaster.exe", 12),
-        "gave up keeping AbletonLiveMaster.exe (pid 12): something else set it back 5 times in 10 min; the PC profile check shows what differs"
+        "gave up keeping AbletonLiveMaster.exe (pid 12): something else set it back 5 times in 10 min; it stays as it is until it starts again (what differs from an entry shows in the PC profile check)"
     );
 }
 

@@ -11,6 +11,9 @@
 //! with 2 system CPUs: it confines the kernel's threads too (mbc 19.11.2026,
 //! its USB NIC's work on CPUs 0-1 only).
 //!
+//! An app that plays through an instance and has no entry goes on the DAW's
+//! CPUs by itself ([`app_wanted`], dasio#296).
+//!
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
 
@@ -172,7 +175,7 @@ impl Fights {
 /// The log line of a process given up.
 pub fn gave_up_line(exe: &str, pid: u32) -> String {
     format!(
-        "gave up keeping {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times in {} min; the PC profile check shows what differs",
+        "gave up keeping {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times in {} min; it stays as it is until it starts again (what differs from an entry shows in the PC profile check)",
         FIGHT_WINDOW_MS / 60_000
     )
 }
@@ -230,14 +233,66 @@ pub fn dasio_exe(exe: &str) -> bool {
 /// `Registry`, `Memory Compression`, `Secure System`, `vmmem`) have no
 /// image file. A child inherits its parent's mask, though: a DAW started
 /// from a pinned explorer begins on the catch-all's CPUs, and only an
-/// entry's `affinity` moves it (within one pass; what it started before
-/// stays there, a mask of its own).
+/// entry's `affinity` or playing through an instance ([`app_wanted`]) moves
+/// it (within one pass; what it started before stays there, a mask of its
+/// own).
 pub fn catch_all_takes(p: &Profile, exe: &str, pid: u32, own: u32) -> bool {
     pid != own
         && exe.to_ascii_lowercase().ends_with(".exe")
         && !dasio_exe(exe)
         && !NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe))
         && !p.process.iter().any(|e| e.exe.eq_ignore_ascii_case(exe))
+}
+
+/// The DAW's CPUs for an app that plays through an instance (dasio#296),
+/// when the keeper moves it there by itself: `exe` at `found` on a PC whose
+/// CPUs are `system`.
+///
+/// The songs PC's Resolume had no `[[process]]` entry, so its audio thread
+/// ran on the system CPUs under the NIC's interrupts and on dasio's own:
+/// its longest callback was 2.9 to 4.1 ms a minute against 1.6 ms on the
+/// DAW's CPUs.
+///
+/// Only from EVERY CPU or from `others_affinity`'s CPUs: the catch-all pins
+/// an app before it attaches, and one started from a pinned desktop is born
+/// there. Any other mask was put there on purpose (by the app itself or an
+/// entry). Never one whose entry names an affinity, a dasio exe or the
+/// [`NEVER`] list.
+///
+/// A crashed app's id stays in the directory until the next app attaches:
+/// a process that got the same id meanwhile runs on the DAW's CPUs until it
+/// ends. On a PC whose DAW part is under half of its CPUs (4 CPUs: one) the
+/// app is not moved here; the catch-all still takes it.
+pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64> {
+    let named = p
+        .process
+        .iter()
+        .any(|e| e.affinity.is_some() && e.exe.eq_ignore_ascii_case(exe));
+    let never = NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe));
+    let free = found == system || others(p, system).ok().flatten() == Some(found);
+    if !free || named || never || dasio_exe(exe) {
+        return None;
+    }
+    let daw = p.layout.as_ref()?.daw_mask().ok()?;
+    let fits = daw & !system == 0 && daw.count_ones() * 2 >= system.count_ones();
+    (fits && found != daw).then_some(daw)
+}
+
+/// The app each of the PC's instances serves now, as instance and process
+/// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
+/// directory cannot be read, has none.
+pub fn apps(p: &Profile, host_pid: impl Fn(u32) -> std::io::Result<u32>) -> Vec<(u32, u32)> {
+    let instances = p.layout.as_ref().map_or(0, |l| l.instances as u32);
+    (1..=instances)
+        .filter_map(|n| Some((n, host_pid(n).ok().filter(|pid| *pid != 0)?)))
+        .collect()
+}
+
+/// The log line of an app moved to the DAW's CPUs ([`app_wanted`]).
+pub fn app_line(exe: &str, pid: u32, instance: u32, from: u64, to: u64) -> String {
+    format!(
+        "kept {exe} (pid {pid}): affinity 0x{from:X} -> 0x{to:X} (it plays through instance {instance})"
+    )
 }
 
 /// The mask `others_affinity` asks for on this PC, whose CPUs are

@@ -91,20 +91,26 @@ impl Layout {
     /// The CPUs the Dante NIC's receive-side scaling may use, first and
     /// last (dasio#128): the system CPUs, never dasio's or the DAW's, so
     /// the per-packet receive DPCs stay off dasio's pump (dsg 16.11:
-    /// to_asio underruns ~10/10 min -> 0, dasio#120). Without CPU 0 when
-    /// there are two or more system CPUs: every timer DPC lands there
-    /// (mbc 17.11, dasio#24). FOH 32 = 1-3, mbc 12 = 1, dsg 4 = 0. It
-    /// holds the deferred receive's CPU (the last system CPU) on purpose:
-    /// both are the NIC's receive work, kept together off dasio's CPUs.
+    /// to_asio underruns ~10/10 min -> 0, dasio#120).
+    ///
+    /// Both ends are a core's first thread: Windows runs RSS on no other
+    /// and moves a range that holds none up to the next one. With two
+    /// threads a core, as on every dasio PC but the 4-CPU one, that is an
+    /// even CPU; without them an even CPU is a core as any other.
+    /// The songs PC's range 1-1 (12 CPUs) ran on CPU 2, dasio's pump:
+    /// 17,400 receive DPCs a second, 32 % of it (dasio#296, 19.12.2026).
+    /// Without CPU 0 when another system core is there: every timer DPC
+    /// lands on it (mbc 17.11, dasio#24). 32 CPUs = 2, 12 = 0, 4 = 0.
     pub fn rss_span(&self) -> (u32, u32) {
-        let last = (self.system - 1) as u32;
-        (u32::from(self.system >= 2), last)
+        let last = (self.system - 1) as u32 / 2 * 2;
+        (last.min(2), last)
     }
 
-    /// How many CPUs [`Layout::rss_span`] holds (`*MaxRssProcessors`).
+    /// How many first threads [`Layout::rss_span`] holds
+    /// (`*MaxRssProcessors`).
     pub fn rss_cpus(&self) -> u32 {
         let (first, last) = self.rss_span();
-        last - first + 1
+        (last - first) / 2 + 1
     }
 
     /// Instance `n`'s first CPU and the CPU after its last.

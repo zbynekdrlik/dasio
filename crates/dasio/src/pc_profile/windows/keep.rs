@@ -2,7 +2,8 @@
 //! process list, setting what [`keep::wanted`](super::super::keep::wanted)
 //! says for each `[[process]]` entry and what
 //! [`keep::others_wanted`](super::super::keep::others_wanted) says for the
-//! rest (`others_affinity`). Toolhelp and process handles only: no child
+//! rest (`others_affinity`), and an app that plays through an instance onto
+//! the DAW's CPUs ([`keep::app_wanted`](super::super::keep::app_wanted)). Toolhelp and process handles only: no child
 //! process. I/O, memory and GPU priority and the boost are
 //! [`extras`](super::extras).
 
@@ -21,8 +22,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::super::keep::{
-    Fights, Note, Processes, Seen, Set, age_ms, catch_all_takes, gave_up_line, held, line,
-    mask_outside, others, others_line, others_wanted, wanted,
+    Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
+    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide};
@@ -292,7 +293,7 @@ pub fn pass(
     now_ms: u64,
 ) -> Vec<String> {
     match super::snapshot() {
-        Ok(procs) => pass_over(p, &procs, fights, failed, now_ms),
+        Ok(procs) => pass_over(p, &procs, &apps(p, shm::host_pid), fights, failed, now_ms),
         // Process id 0 is never a held one: the list error's key.
         Err(e) => {
             if failed.insert((0, e.clone())) {
@@ -305,8 +306,9 @@ pub fn pass(
 }
 
 /// One pass at `now_ms` over `procs` (id and exe file name, as the process
-/// list gives them): every held entry's processes get what differs; then,
-/// with `others_affinity`, every process the catch-all takes that still
+/// list gives them): every held entry's processes get what differs; then
+/// each of `apps` (instance and process id) goes on the DAW's CPUs
+/// ([`app_wanted`]); then, with `others_affinity`, every process the catch-all takes that still
 /// runs on every CPU gets that affinity, read back. Returns the log lines:
 /// each change (also a partial one beside a failure), each process given
 /// up ([`Fights`]) and each new failure (once per process and error in
@@ -314,6 +316,7 @@ pub fn pass(
 pub fn pass_over(
     p: &Profile,
     procs: &[(u32, String)],
+    apps: &[(u32, u32)],
     fights: &mut Fights,
     failed: &mut HashSet<(u32, String)>,
     now_ms: u64,
@@ -340,9 +343,35 @@ pub fn pass_over(
             k.record(&e.exe, *pid, changed, err);
         }
     }
+    // Before the catch-all, which takes a process on every CPU too. Not on
+    // a PC of more than one processor group: a mask names one group's CPUs.
+    let one_group = system_mask();
+    for (instance, app) in apps.iter().filter(|_| one_group.is_some()) {
+        let Some((pid, exe)) = procs.iter().find(|(pid, _)| pid == app) else {
+            continue;
+        };
+        let Some(h) = k.open(*pid, exe, true) else {
+            continue;
+        };
+        let Some((found, system)) = h.affinity() else {
+            continue;
+        };
+        let Some(m) = app_wanted(p, exe, found, system) else {
+            continue;
+        };
+        let only = Set {
+            affinity: Some(m),
+            ..Set::default()
+        };
+        let (done, err) = h.set(None, &only, system);
+        let changed = done
+            .affinity
+            .map(|to| app_line(exe, *pid, *instance, found, to));
+        k.record(exe, *pid, changed, err);
+    }
     // A mask naming a CPU the PC lacks is said once, at the profile load
     // (`keep::others_loaded`), never once per process.
-    if let Some(want) = system_mask().and_then(|s| others(p, s).ok().flatten()) {
+    if let Some(want) = one_group.and_then(|s| others(p, s).ok().flatten()) {
         let own = std::process::id();
         for (pid, exe) in procs
             .iter()

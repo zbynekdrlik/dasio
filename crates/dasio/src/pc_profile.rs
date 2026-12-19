@@ -24,7 +24,9 @@
 //!   dasio#185, what Process Lasso did), and its integrity level (a DAW at
 //!   medium, not elevated: dasio#128, checked only); skipped while the
 //!   process does not run. `others_affinity` is Lasso's `*` rule: the
-//!   affinity of every process no entry names, held by the keeper too.
+//!   affinity of every process no entry names, held by the keeper too. An
+//!   app that plays through an instance needs no entry for its CPUs
+//!   ([`keep::app_wanted`], dasio#296).
 //! - `[[disk]]`: a floor of free space on a drive, so a filling disk shows
 //!   as a problem before it hurts (FOH's C: had 26.5 GB left, owner
 //!   9.11.2026, dasio#1); checked only, never applied.
