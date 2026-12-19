@@ -198,7 +198,7 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile('C:\...\x.ps1', [ref]$null, [ref]$e); $e`
   (empty = it parses). Check `$PSVersionTable.PSVersion.Major` is 5
   first, or put the line in a `.ps1` and run it with `powershell.exe
-  -NoProfile -File`.
+  -NoProfile -ExecutionPolicy Bypass -File <ps1>`.
 - **A dasio PC on two networks: layout A, everywhere** (owner 16.12.2026
   and 18.12.2026, dasio#296: "vsade kde ma byt dante vlan tak musi byt ako
   70 a obsluzna siet bez taggov"): the service LAN untagged on the physical

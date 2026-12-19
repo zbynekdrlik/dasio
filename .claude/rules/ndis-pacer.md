@@ -62,17 +62,18 @@ paths:
     --locked --release -p dstack --bin dstack-dev`. The binary is
     `<scratch>/release/dstack-dev`.
   - Run it, no root needed: `dstack-dev peer --iface enp38s0.70 --name
-    <test name> --rx-from <device>:<TX label> --rate 96000 --latency-ms 40
-    --status <file>`. The rate must be the device's rate. It asks the PC
+    <test name> --rx-from <device>:<TX label> --rate <the device's rate>
+    --latency-ms 40 --status <file>` (songs-snv: 96000). It asks the PC
     for one flow.
   - Read `/sys/class/net/enp38s0.70/statistics/rx_packets` during the flow
     and after SIGTERM. One flow at 96 kHz, fpp 32, is 3000 packets/s; the
     background is about 20/s.
-  - Keep the flow over 60 s. The PC's `kernel TX: the filter took every
+  - Keep the flow over 70 s. The PC's `kernel TX: the filter took every
     frame ... vlan=70 frames=` line comes once a minute and counts the
-    last 10 s of all the device's TX frames. Compare the line during the
-    flow with the one before it: songs-snv had `frames=0` before and
-    `frames=29798` during, about 3000/s.
+    last 10 s of all media TX frames the filter sent on that adapter (a
+    window with `no_slot` or `failed` logs a warning at once instead).
+    Compare the line during the flow with the one before it: songs-snv
+    had `frames=0` before and `frames=29798` during, about 3000/s.
   - The peer's late/hole counts mean nothing: it runs on the system clock.
   - Afterwards dcontroller keeps the gone device under `absent` for days.
     Stop the peer first, then ask the dcontroller peer to drop it

@@ -36,12 +36,13 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   (`TOP_THREADS`), e.g. `dstack-engine`, `dstack-rx`, `dstack-tx`,
   `dstack-tx-relay`, `mDNS_daemon` and `cpu-snap`. A thread missing from
   it may have run, just less.
-  - Their sum is a lower bound on the instance's CPU use. Compare it with
-    the CPUs the instance is pinned to (mbc: 2).
+  - Their sum is a lower bound on the instance's CPU use, within the tick
+    error below. Compare it with the CPUs the instance is pinned to
+    (mbc: 2).
   - Windows counts thread time in 15.6 ms ticks, so each value is
     ±15.6 ms. The mbc example below, with `mDNS_daemon` 15.6 ms, sums to
-    312.5 ms against the 304 ms
-    that 2 CPUs give in 152 ms: that means full, not over.
+    312.4 ms as printed (20 ticks = 312.5 ms) against the 304 ms that 2
+    CPUs give in 152 ms: that means full, not over.
   - mbc 18.12.2026: in the span 22:26:37.664-37.816Z, `dstack-engine` and
     `dstack-rx` each ran 140.6 ms of 152 ms. Both CPUs were full and
     `dstack-tx` got 15.6 ms.
@@ -49,8 +50,8 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
     38.320Z. From 22:26:37.709Z, inside that span, the device logged `the
     TX schedule starts again` every ~34 ms (oversleep 15-26 ms).
   - The logs cannot tell which came first: the threads spinning because
-    packets came late, or the packets coming late because the threads
-    held the CPUs (dasio#24).
+    packets came late, or the packets coming late because something held
+    CPUs 2-3 (System 109 ms in the span) (dasio#24).
   - The stream box lost 18816 frames of the device's flow. Its resend
     asked 1140, lost 350 and recovered 0 (camera-box#1553).
 - **The 10-min cost line** carries `io_refused` (processes whose counters
