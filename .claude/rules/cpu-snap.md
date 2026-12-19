@@ -51,7 +51,8 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
     TX schedule starts again` every ~34 ms (oversleep 15-26 ms).
   - The logs cannot tell which came first: the threads spinning because
     packets came late, or the packets coming late because something held
-    CPUs 2-3 (System 109 ms in the span) (dasio#24).
+    CPUs 2-3 (dasio#24). System ran 109 ms in the span, but the snapshot
+    does not say on which CPUs, and dasio's own threads filled 2-3.
   - The stream box lost 18816 frames of the device's flow. Its resend
     asked 1140, lost 350 and recovered 0 (camera-box#1553).
 - **The 10-min cost line** carries `io_refused` (processes whose counters
