@@ -281,6 +281,18 @@ pub fn requested_rate(instance: u32) -> io::Result<u32> {
     }
 }
 
+/// The process id of the app that has instance `instance`'s buffers now;
+/// 0 while none has or no directory exists yet. Read by the process keeper
+/// (dasio#296), which holds no section. An app that crashed leaves its id
+/// until the next one attaches or the directory goes.
+pub fn host_pid(instance: u32) -> io::Result<u32> {
+    match Directory::open(instance) {
+        Ok(d) => Ok(d.dir().host_pid.load(Ordering::Acquire)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
 /// The driver side without a device's section: the DAW asks for `rate`
 /// Hz through the instance's directory, kept for the device's next
 /// session. `NotFound` while no directory exists.

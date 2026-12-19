@@ -989,6 +989,63 @@ fn sleeper() -> std::process::Child {
 }
 
 #[test]
+fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
+    // dasio#296: the songs PC's Resolume had no entry and ran on every CPU.
+    // Two processes of the runner: the one an instance serves moves, also
+    // past the catch-all, which takes the other; a second pass sets and
+    // logs nothing.
+    use dasio::pc_profile::{
+        keep::Fights,
+        parse, resolve,
+        windows::{cpu_count, keep::pass_over},
+    };
+    let cpus = cpu_count().unwrap();
+    assert!((4..=64).contains(&cpus), "the runner has {cpus} CPUs");
+    let mut p = parse("name = \"ci\"\nothers_affinity = \"{system}\"\n").unwrap();
+    resolve(&mut p, cpus).unwrap();
+    // The runner's 4 CPUs leave the DAW one, too few for the rule: one CPU
+    // for the system and one for dasio here.
+    p.layout = Some(Layout {
+        cpus,
+        system: 1,
+        per_instance: 1,
+        instances: 1,
+    });
+    let every = u64::MAX >> (64 - cpus);
+    let (daw, system) = (every & !0b11, Layout::of(cpus, 1).system_mask());
+    let mut app = sleeper();
+    let mut other = sleeper();
+    let procs = [
+        (app.id(), "powershell.exe".to_string()),
+        (other.id(), "powershell.exe".to_string()),
+    ];
+    // Instance 2 serves a process that is gone.
+    let apps = [(1, app.id()), (2, 4_000_000_000)];
+    let mut fights = Fights::default();
+    let mut failed = std::collections::HashSet::new();
+    let lines = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 0);
+    let again = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 2_000);
+    for c in [&mut app, &mut other] {
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "kept powershell.exe (pid {}): affinity 0x{every:X} -> 0x{daw:X} (it plays through instance 1)",
+                app.id()
+            ),
+            format!(
+                "kept powershell.exe (pid {}): affinity 0x{every:X} -> 0x{system:X} (others_affinity)",
+                other.id()
+            ),
+        ]
+    );
+    assert_eq!(again, Vec::<String>::new());
+}
+
+#[test]
 fn the_keeper_gives_every_other_process_the_catch_all_unless_it_set_its_own() {
     // dasio#185: Process Lasso's `*` rule. Two processes of the runner,
     // started here: one on every CPU gets `others_affinity` in one pass,
@@ -1046,8 +1103,8 @@ fn the_keeper_gives_every_other_process_the_catch_all_unless_it_set_its_own() {
     ];
     let mut fights = Fights::default();
     let mut failed = std::collections::HashSet::new();
-    let lines = pass_over(&p, &procs, &mut fights, &mut failed, 0);
-    let again = pass_over(&p, &procs, &mut fights, &mut failed, 2_000);
+    let lines = pass_over(&p, &procs, &[], &mut fights, &mut failed, 0);
+    let again = pass_over(&p, &procs, &[], &mut fights, &mut failed, 2_000);
     let (free_after, _) = read(free.id());
     let (own_after, _) = read(own.id());
     for c in [&mut free, &mut own] {

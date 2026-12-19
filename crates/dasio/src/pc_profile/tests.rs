@@ -12,6 +12,7 @@ mod fold;
 mod gpu_driver;
 mod hold;
 mod keep;
+mod keep_apps;
 mod keep_extras;
 mod keep_others;
 mod layout;

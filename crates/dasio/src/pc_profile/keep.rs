@@ -11,6 +11,9 @@
 //! with 2 system CPUs: it confines the kernel's threads too (mbc 19.11.2026,
 //! its USB NIC's work on CPUs 0-1 only).
 //!
+//! An app that plays through an instance and has no entry goes on the DAW's
+//! CPUs by itself ([`app_wanted`], dasio#296).
+//!
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
 
@@ -238,6 +241,51 @@ pub fn catch_all_takes(p: &Profile, exe: &str, pid: u32, own: u32) -> bool {
         && !dasio_exe(exe)
         && !NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe))
         && !p.process.iter().any(|e| e.exe.eq_ignore_ascii_case(exe))
+}
+
+/// The DAW's CPUs for an app that plays through an instance (dasio#296),
+/// when the keeper moves it there by itself: `exe` at `found` on a PC whose
+/// CPUs are `system`.
+///
+/// The songs PC's Resolume had no `[[process]]` entry, so its audio thread
+/// ran on the system CPUs under the NIC's interrupts and on dasio's own:
+/// its longest callback was 3.3 ms against 1.4 ms on the DAW's CPUs.
+///
+/// Only while the app runs on EVERY CPU: one on another mask was put there
+/// (by itself, an entry, `others_affinity` or its parent). Never one whose
+/// entry names an affinity, a dasio exe or the [`NEVER`] list: a crashed
+/// app's id stays until the next app attaches, so it may be another
+/// process's by now (that one loses the other CPUs, nothing more). On a PC
+/// whose DAW part is under half of its CPUs (4 CPUs: one) the app keeps
+/// them all.
+pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64> {
+    let named = p
+        .process
+        .iter()
+        .any(|e| e.affinity.is_some() && e.exe.eq_ignore_ascii_case(exe));
+    let never = NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe));
+    if found != system || named || never || dasio_exe(exe) {
+        return None;
+    }
+    let daw = p.layout.as_ref()?.daw_mask().ok()?;
+    (daw & !system == 0 && daw.count_ones() * 2 >= system.count_ones()).then_some(daw)
+}
+
+/// The app each of the PC's instances serves now, as instance and process
+/// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
+/// directory cannot be read, has none.
+pub fn apps(p: &Profile, host_pid: impl Fn(u32) -> std::io::Result<u32>) -> Vec<(u32, u32)> {
+    let instances = p.layout.as_ref().map_or(0, |l| l.instances as u32);
+    (1..=instances)
+        .filter_map(|n| Some((n, host_pid(n).ok().filter(|pid| *pid != 0)?)))
+        .collect()
+}
+
+/// The log line of an app moved to the DAW's CPUs ([`app_wanted`]).
+pub fn app_line(exe: &str, pid: u32, instance: u32, from: u64, to: u64) -> String {
+    format!(
+        "kept {exe} (pid {pid}): affinity 0x{from:X} -> 0x{to:X} (it plays through instance {instance})"
+    )
 }
 
 /// The mask `others_affinity` asks for on this PC, whose CPUs are

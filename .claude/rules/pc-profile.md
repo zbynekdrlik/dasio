@@ -121,10 +121,19 @@ paths:
 - **The Dante NIC's RSS range is computed too** (dasio#128, 17.11.2026):
   `computed = "rss_base_cpu"` / `"rss_max_cpu"` / `"rss_cpus"` give
   `*RssBaseProcNumber` / `*RssMaxProcNumber` / `*MaxRssProcessors` as
-  strings (`Layout::rss_span`): the system CPUs without CPU 0 (every timer
-  DPC, dasio#24) when there are 2 or more, else CPU 0 alone; never
+  strings (`Layout::rss_span`): the first threads (even CPUs) of the system
+  cores, without CPU 0 (every timer DPC, dasio#24) when another system core
+  is there (17 CPUs or more), else CPU 0 alone; never
   dasio's or the DAW's (dsg's receive DPCs on its pump CPU: to_asio
-  underruns, dasio#120). FOH 1-3, mbc 1, dsg 0. Baseline entries are
+  underruns, dasio#120). 32 CPUs = 2, 12 = 0, 4 = 0 (0.1.233; before it
+  1-3, 1 and 0).
+  **Windows runs RSS on a core's first thread only and moves a range that
+  holds none up to the next one** (dasio#296, 19.12.2026, read back on the
+  songs PC): 0-3 with 2 processors ran on 0 and 2, 1-3 with 3 on 2 alone,
+  1-1 on CPU 2, dasio's pump: 17,400 receive DPCs a second, 32 % of that
+  CPU, and 14-20 seconds a minute with an overrun against 2 after the move
+  to CPU 0. The registry says what was asked; what runs is
+  `(Get-NetAdapterRss <name>).RssProcessorArray`. Baseline entries are
   `nic_service = "rt640x64"` only: mbc's USB Realtek (`rtu56cx22x64`) has
   no RSS (`Get-NetAdapterRss` finds nothing), its receive DPCs are the
   USB controller's. Not must-have. `apply` writes the values but never
@@ -140,10 +149,8 @@ paths:
   (except right after its NIC driver step, below) and refuses only on exit
   2. Key-level time: it cannot name the value. FOH's (0-3,
   base 0) and dsg's hand entries in their site profiles win until the
-  rollout removes them; a site overrides all three or none (a lone base
-  0 with the computed 3/3 reads 0-3 with 3 processors). The range holds
-  rxd's CPU on purpose (both are the NIC's receive work). After FOH's
-  rollout (3 RSS CPUs, `*NumRssQueues` 4) read `Get-NetAdapterRss` back.
+  rollout removes them; a site overrides all three or none. After FOH's
+  rollout read `Get-NetAdapterRss` back.
   A site profile naming these needs 0.1.120+.
 - **A DWORD on the NIC's class key holds a wanted decimal string** (0.1.222,
   dasio#286, `pc_profile::holds`, shared by `check`, `plan` and
@@ -583,6 +590,16 @@ paths:
   `ThreadPriorityBoosts=<exe>;0`). Each is set only when read and
   different, then read back; an unreadable one is the check's problem, not
   a set. Lasso's numbers: IO 0-3 = the names in order, memory 1-5, GPU 0-5.
+- **An app that plays through an instance goes on the DAW's CPUs by itself**
+  (dasio#296, 0.1.233+, `keep::app_wanted`): the keeper asks each
+  instance's directory for the app's process id (`shm::host_pid`) and gives
+  it `{daw}` while it runs on EVERY CPU. No entry needed; one that names an
+  affinity wins, an app on any other mask is left alone, and so is one on a
+  PC whose DAW part is under half of its CPUs (4 CPUs). It runs before the
+  catch-all. Found on the songs PC: Resolume without an entry ran its audio
+  thread on the system CPUs under the NIC's interrupts and on dasio's own:
+  its longest callback was 3.3 ms against 1.4 ms on 4-11 (block 64 at
+  96 kHz), and 98 late blocks in 3 min against 3 in 2 min.
 - **The keeper's catch-all** (dasio#185, Lasso's `*,0,0-1` on mbc; needs
   dasio 0.1.141+, an older dasio refuses the whole profile): the site
   profile's top-level `others_affinity = "{system}"` (a hex mask or a
