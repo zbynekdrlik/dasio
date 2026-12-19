@@ -204,16 +204,20 @@ paths:
   - Not read in that trial: the filter's Tagged, BadChecksum and TooBig
     (`rxring.ps1 status`). Such frames skip the ring and go up, so read
     them next time.
-    - BadChecksum > 0: frames with a good Ethernet CRC but a bad IP/UDP
-      checksum, so damaged after the NIC's CRC check (NIC buffer, USB
-      transfer, driver) or by the sender.
+    - BadChecksum > 0: a good Ethernet CRC, but the NIC's own IP/UDP
+      checksum check failed. The frame was damaged inside the NIC before
+      that check, or before the last CRC was written (the sender, a
+      switch that rewrote it). Damage after the NIC's check (USB
+      transfer, driver) is never flagged.
     - Tagged or TooBig > 0: frames the ring left out.
-    - All 0: the frames never reached the filter: NIC, USB, switch, or a
-      CRC failure (the NIC drops those; read its receive errors).
+    - All 0: the frames never reached the filter (NIC, USB, switch, or a
+      CRC failure: the NIC drops those, so read its receive errors). Or
+      they reached it with headers damaged after the NIC's check, which
+      no count sees.
   - `Get-NetAdapterStatistics` showed 0 discards and 0 receive errors in
     one 45 s window with one gap. The chip's own RX-missed count
-    (`rx_missed` in Linux's r8152, dstack#408) is not in those
-    statistics, so that does not clear the NIC.
+    (`rx_missed` in Linux's r8152, dstack#408) is not known to be in
+    those statistics, so that does not clear the NIC.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
