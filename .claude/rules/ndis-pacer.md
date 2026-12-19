@@ -200,20 +200,21 @@ paths:
     ~2.3 ms, `socket_drops=0`) were missing in the ring too. So, unless
     Tagged or TooBig (not read, below) counted them, they were lost or
     damaged below the filter: the USB NIC, its USB controller, the cable
-    or the switch.
+    or the switch (not one sender: every flow at once).
   - Not read in that trial: the filter's Tagged, BadChecksum and TooBig
     (`rxring.ps1 status`). Such frames skip the ring and go up, so read
     them next time.
-    - BadChecksum > 0: a good Ethernet CRC, but the NIC's own IP/UDP
-      checksum check failed. The frame was damaged inside the NIC before
+    - BadChecksum > 0 (only frames whose headers still match a table): a
+      good Ethernet CRC, but the NIC's own IP/UDP checksum check failed. The frame was damaged inside the NIC before
       that check, or before the last CRC was written (the sender, a
       switch that rewrote it). Damage after the NIC's check (USB
       transfer, driver) is never flagged.
     - Tagged or TooBig > 0: frames the ring left out.
     - All 0: the frames never reached the filter (NIC, USB, switch, or a
       CRC failure: the NIC drops those, so read its receive errors). Or
-      they reached it with headers damaged after the NIC's check, which
-      no count sees.
+      they reached it with headers the filter can no longer parse or
+      match (damaged anywhere, flagged by the NIC or not), which no count
+      sees.
   - `Get-NetAdapterStatistics` showed 0 discards and 0 receive errors in
     one 45 s window with one gap. The chip's own RX-missed count
     (`rx_missed` in Linux's r8152, dstack#408) is not known to be in
