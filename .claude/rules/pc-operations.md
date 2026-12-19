@@ -189,9 +189,14 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `Wait` calls in one message run at the same time: send them one by one.
   A SYSTEM task whose script cannot parse ends with LastTaskResult 1 and
   writes nothing, not even its first log line (songs-snv 18.12.2026:
-  `"not on $ndVer: forcing"` reads `$ndVer:` as a scope-qualified name;
-  write `${ndVer}:`). Parse-check a new script on the PC before its task:
-  `[System.Management.Automation.Language.Parser]::ParseFile(<ps1>, [ref]$null, [ref]$e)`, then `$e`.
+  `"not on $ndVer: forcing"` reads `$ndVer:` as a drive-qualified name,
+  `InvalidVariableReferenceWithDrive`; write `${ndVer}:`). CI parses the
+  repo's own scripts (`kernel-trace.md`, job `ps-parse`). Parse-check a
+  script that is not in the repo on the PC before its task,
+  in the engine the task runs (`powershell.exe`, 5.1: pwsh 7 accepts `??`,
+  `?:` and `&&`, which 5.1 refuses), with the script's absolute path:
+  `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile('C:\...\x.ps1', [ref]$null, [ref]$e); $e`
+  (empty = it parses).
 - **A dasio PC on two networks: layout A, everywhere** (owner 16.12.2026
   and 18.12.2026, dasio#296: "vsade kde ma byt dante vlan tak musi byt ako
   70 a obsluzna siet bez taggov"): the service LAN untagged on the physical

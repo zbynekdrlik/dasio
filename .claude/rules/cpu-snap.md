@@ -32,17 +32,20 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
 - **`daw_threads=`** names band Live's threads: `AudioCalc` are its audio
   workers, and `dasio` is its ASIO callback thread (named by our driver).
   `MainThread` is its GUI/main thread.
-- **`dasio_threads=`** names the device's own threads: `dstack-engine`,
-  `dstack-rx`, `dstack-tx`, `dstack-tx-relay`, `mDNS_daemon` and
-  `cpu-snap`.
-  - Compare their sum with the CPUs the instance is pinned to (mbc: 2,
-    affinity 0xC).
-  - mbc 18.12.2026 22:26:37Z: `dstack-engine` and `dstack-rx` each ran
-    140.6 ms of a 152 ms span. Both CPUs were full and `dstack-tx` got
-    15.6 ms. Its `the TX schedule starts again` lines followed, with
-    oversleep 15-26 ms every ~34 ms for 624 ms.
-  - Its receivers lost those frames: stream-snv lost 18816 frames, and its
-    resend recovered 0 of 350 asked (camera-box#1553).
+- **`dasio_threads=`** lists the device's 4 busiest threads in the span
+  (`TOP_THREADS`), e.g. `dstack-engine`, `dstack-rx`, `dstack-tx`,
+  `dstack-tx-relay`, `mDNS_daemon` and `cpu-snap`. A thread missing from
+  it may have run, just less.
+  - Their sum is a lower bound on the instance's CPU use. Compare it with
+    the CPUs the instance is pinned to (mbc: 2).
+  - mbc 18.12.2026: in the span 22:26:37.664-37.816Z, `dstack-engine` and
+    `dstack-rx` each ran 140.6 ms of 152 ms. Both CPUs were full and
+    `dstack-tx` got 15.6 ms.
+  - From 22:26:37.709Z, inside that span, the device logged `the TX
+    schedule starts again` every ~34 ms (oversleep 15-26 ms). Its RX lost
+    packets from every source over the same time, to 22:26:38.320Z.
+  - The stream box lost 18816 frames of the device's flow. Its resend
+    asked 1140, lost 350 and recovered 0 (camera-box#1553).
 - **The 10-min cost line** carries `io_refused` (processes whose counters
   Windows refused) and `disks` (disks read). The sampler costs ~3.3 ms mean
   and ~26 ms max, where the max is the refresh.
@@ -60,12 +63,16 @@ this order (mbc, 19.12.2026, dasio#24):
 2. `dasio.log` / `dasio.log.<n>` (UTC; 10 MB rotation): the burst line
    above, `RX packets missing`, `the TX schedule starts again`, and
    `kernel TX: the filter took every frame`.
-3. Windows' event logs. They are often empty: the Task Scheduler
-   Operational log is off, so a task shows only its `LastRunTime`.
-4. The fleet backup: `C:\ProgramData\fleetbackup\logs\fbagent.log`. Each
-   JSON line has a local time with its offset and the run's `outcome`.
-   Never open `fleetbackup\secrets`.
-5. The closed-lid watch: `C:\Program Files\dasio\closed-lid\closed-lid.log`.
+3. Windows' event logs: usually nothing in that second.
+4. Scheduled tasks: the Task Scheduler Operational log is off (Windows'
+   default), so past runs are not logged and `LastRunTime` holds only the
+   latest run. Judge a task by its triggers.
+5. The fleet backup: `C:\ProgramData\fleetbackup\logs\fbagent.log`. Each
+   JSON line carries a local time with its offset and, at the run's end,
+   its `outcome` (read on mbc 19.12.2026: 22:09:03+01:00 `noop`,
+   done-for-today). Never open `fleetbackup\secrets`.
+6. The closed-lid watch (UTC):
+   `C:\Program Files\dasio\closed-lid\closed-lid.log`.
 
 Never run anything on FOH during a measured span. Every MCP shell call
 starts a process, and a process start on FOH stalls band Live: 61-83 blocks
