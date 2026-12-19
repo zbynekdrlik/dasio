@@ -186,6 +186,20 @@ paths:
   app's next start.
 - dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
   9 min, lost 0.
+- The ring is OFF on mbc since 19.12.2026 09:44Z; keep it off until
+  dstack#464 explains why (dasio#24). On from 08:12Z with copy mode and
+  6 pairs, it lost nothing (172 M packets).
+  - But mbc's TX schedule to stream-snv restarted 7 times in 1.5 h,
+    about one 15.6 ms tick of oversleep each. The 10 h before had none.
+  - stream-snv got holes at those seconds and camera-box's release E2E
+    failed.
+  - Before switching the ring on anywhere, count `the TX schedule starts
+    again` over the hours before. Then count it again for an hour with
+    the ring on, and ask camera-box for stream-snv's holes from the PC.
+  - What the ring did prove: mbc's whole-PC RX gaps (all flows at once,
+    ~2.3 ms, `socket_drops=0`) are missing in the ring too. So they are
+    lost below the filter: the USB NIC, its USB controller or the switch.
+    `Get-NetAdapterStatistics` showed 0 discards meanwhile.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
