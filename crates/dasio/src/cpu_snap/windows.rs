@@ -103,6 +103,8 @@ pub struct Gatherer {
     refreshed: Option<std::time::Instant>,
     /// The last refresh's cost, µs.
     pub refresh_us: u64,
+    /// The NTSTATUS of the last sample's CPU times, 0 when they were read.
+    pub cpu_status: i32,
 }
 
 impl Gatherer {
@@ -117,6 +119,7 @@ impl Gatherer {
             host_pid: Box::new(host_pid),
             refreshed: None,
             refresh_us: 0,
+            cpu_status: 0,
         }
     }
 
@@ -180,7 +183,16 @@ impl Gatherer {
             threads: thread_times(&self.threads),
             daw: thread_times(&self.daw),
             disks: self.disks.iter().filter_map(|&n| disk_of(n)).collect(),
-            cpus: cpu_times(),
+            cpus: match cpu_times() {
+                Ok(cpus) => {
+                    self.cpu_status = 0;
+                    cpus
+                }
+                Err(status) => {
+                    self.cpu_status = status;
+                    Vec::new()
+                }
+            },
         }
     }
 }
@@ -188,13 +200,13 @@ impl Gatherer {
 /// The most CPUs one processor group holds, so the most one call returns.
 const MAX_CPUS: usize = 64;
 
-/// Each logical CPU's times so far, for the processor group of this
-/// process (all of a PC with up to 64), numbered from 0; empty when the
-/// call fails. `NtQuerySystemInformation` and the struct are in winternl.h,
-/// where the DPC and interrupt times are the two `Reserved1` fields (DpcTime
-/// and InterruptTime, in this order, in the kernel's own header). A CPU
-/// with a negative count is left out.
-fn cpu_times() -> Vec<Cpu> {
+/// Each logical CPU's times so far, for the calling thread's current
+/// processor group (all CPUs of a PC with one group), numbered from 0; the
+/// NTSTATUS when the call fails. `NtQuerySystemInformation` and the struct
+/// are in winternl.h, where the DPC and interrupt times are the two
+/// `Reserved1` fields (DpcTime and InterruptTime, in this order, in the
+/// kernel's own header). A CPU with a negative count is left out.
+fn cpu_times() -> Result<Vec<Cpu>, i32> {
     let mut buf = [SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); MAX_CPUS];
     let mut got = 0u32;
     // SAFETY: a writable buffer of the length passed, and a writable u32.
@@ -207,11 +219,11 @@ fn cpu_times() -> Vec<Cpu> {
         )
     };
     if status < 0 {
-        return Vec::new();
+        return Err(status);
     }
     let n = (got as usize / std::mem::size_of::<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>())
         .min(MAX_CPUS);
-    buf[..n]
+    Ok(buf[..n]
         .iter()
         .zip(0u32..)
         .filter_map(|(p, i)| {
@@ -225,7 +237,7 @@ fn cpu_times() -> Vec<Cpu> {
                 interrupt: t(p.Reserved1[1])?,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// The most physical disks looked for (`\\.\PhysicalDrive0` up).
@@ -480,6 +492,7 @@ fn run(start: std::time::Instant, gatherer: Gatherer, rx: &std::sync::mpsc::Rece
         threads = prev.threads.len(),
         daw_threads = prev.daw.len(),
         cpus = prev.cpus.len(),
+        cpus_status = format_args!("{:#x}", cost.gatherer.cpu_status),
         sample_us = us,
         refresh_us = cost.gatherer.refresh_us,
         every_ms = EVERY.as_millis() as u64,
@@ -525,6 +538,8 @@ fn run(start: std::time::Instant, gatherer: Gatherer, rx: &std::sync::mpsc::Rece
                 procs = prev.procs.len(),
                 io_refused = prev.procs.iter().filter(|p| p.io.is_none()).count(),
                 disks = prev.disks.len(),
+                cpus = prev.cpus.len(),
+                cpus_status = format_args!("{:#x}", cost.gatherer.cpu_status),
                 threads = prev.threads.len(),
                 daw_threads = prev.daw.len(),
                 "CPU samples' own cost in the last 10 min"

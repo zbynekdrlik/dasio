@@ -582,9 +582,11 @@ fn a_spinning_thread_shows_in_this_process_and_by_its_name() {
     // the DAW's too.
     let mut g = windows::Gatherer::new(std::process::id);
     begun.recv().unwrap();
+    let span = Instant::now();
     let before = g.sample(0);
     wait.recv().unwrap();
     let now = g.sample(300);
+    let span_us = u64::try_from(span.elapsed().as_micros()).unwrap();
     done.send(()).unwrap();
     spinner.join().unwrap();
 
@@ -623,6 +625,12 @@ fn a_spinning_thread_shows_in_this_process_and_by_its_name() {
         cpus.iter()
             .all(|c| c.dpc_us + c.isr_us <= c.busy_us + 15_625),
         "DPC and interrupt time is part of busy, within a tick: {cpus:?}"
+    );
+    // No CPU is busier than the span, within a tick (idle and user time
+    // mixed up would break it on an idle CPU).
+    assert!(
+        cpus.iter().all(|c| c.busy_us <= span_us + 15_625),
+        "{span_us} us span: {cpus:?}"
     );
 }
 

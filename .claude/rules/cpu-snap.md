@@ -59,12 +59,22 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   shows each logical CPU in the span, numbered as in an affinity mask.
   `busy` is all but idle: threads plus DPCs plus interrupt routines.
   `d`/`i` is the part of it in drivers' DPCs and interrupt routines, which
-  no thread's time holds. Windows counts them in the same 15.6 ms ticks.
-  - The instance's CPUs (mbc: 2-3) busy with `d`/`i` near 0 and
-    `dasio_threads` summing to about that busy time: dasio's own threads
-    held them. A large `d`/`i` there: a driver held them.
-  - All CPUs busy at once with large `d`/`i`: a whole-PC DPC/ISR stall
-    (dstack#534's class).
+  no thread's time holds.
+  - All of them are tick samples: each 15.6 ms tick is booked whole to
+    what ran at that moment, so values are multiples of 15.6 ms and the
+    0.1 ms is not precision. A DPC or interrupt shorter than a tick shows
+    only when a tick lands in it (timer DPCs hardly ever).
+  - `d0.0` does not rule out a short driver stall; only the kernel trace
+    (`scripts/trace/`, its DPC and interrupt events) does. Several ticks
+    of `d`/`i` on the instance's CPUs (mbc: 2-3) is a real driver load.
+  - That driver can be our own path: dasio_pacer's timer and receive DPCs
+    (`drivers/ndis-pacer/driver/filter.c`), or the USB controller's DPCs
+    for a USB Dante NIC. Driver work in System threads (threaded DPCs,
+    NDIS workers, work items) shows in `procs=` as System, not in `d`/`i`.
+  - All CPUs busy at once with several ticks of `d`/`i` each: a whole-PC
+    DPC/ISR stall (dstack#534's class).
+  - The start line and the 10-min cost line carry `cpus=` (how many CPUs
+    were read) and `cpus_status` (the call's NTSTATUS, `0x0` when read).
   - Read through `NtQuerySystemInformation`
     (SystemProcessorPerformanceInformation); DPC and interrupt time are the
     struct's two `Reserved1` fields in winternl.h.
@@ -73,7 +83,8 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   and ~26 ms max, where the max is the refresh.
 
 Reading the lines: `C:\dasio-runs\an-window.ps1` cuts lines at 420 chars,
-which drops `disks=`/`io=`. Read them raw with `C:\dasio-runs\burst-read.ps1
+which drops `disks=`/`io=` and always `cpus=`, the last field (FOH's 32
+CPUs make it ~600 chars). Read them raw with `C:\dasio-runs\burst-read.ps1
 -From <ts> -To <ts>`, or with a FileShare `ReadWrite,Delete` reader.
 
 "What ran on that PC at second S" (a peer asks after a loss), read in

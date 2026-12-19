@@ -13,10 +13,12 @@
 //! Live streams to AudioGridder over TCP) land in "other", shown apart.
 //! The disks' count is only the disks'. Each logical CPU's busy, DPC and
 //! interrupt time is in the sample too, so a burst says which CPUs were
-//! held and whether by threads or by drivers' DPCs and interrupt routines,
-//! which no thread's time holds (dasio#24: mbc's dasio filled its two CPUs
-//! on 18.12.2026, and only this tells whether a driver held them too). The
-//! diffs, the rankings and the line are pure, so tested everywhere.
+//! busy and how much of it was drivers' DPCs and interrupt routines, which
+//! no thread's time holds (dasio#24: mbc's dasio filled its two CPUs on
+//! 18.12.2026). Windows samples those by its clock tick: a DPC or interrupt
+//! shorter than a tick shows only when a tick lands in it, so a zero does
+//! not rule out a short driver stall (the kernel trace does). The diffs,
+//! the rankings and the line are pure, so tested everywhere.
 
 /// One process's CPU time and IO so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +78,8 @@ pub struct Sample {
     pub daw: Vec<Thread>,
     /// The physical disks (empty where they cannot be read).
     pub disks: Vec<Disk>,
-    /// The logical CPUs of this process's processor group (empty where
-    /// Windows refused them).
+    /// The logical CPUs of the sampling thread's processor group (empty
+    /// where Windows refused them).
     pub cpus: Vec<Cpu>,
 }
 
@@ -178,7 +180,7 @@ pub fn list(spent: &[Spent]) -> String {
         .iter()
         .map(|s| {
             let name = if s.name.is_empty() { "?" } else { &s.name };
-            format!("{name}({})={}.{}ms", s.id, s.us / 1000, s.us % 1000 / 100)
+            format!("{name}({})={}ms", s.id, ms_tenths(s.us))
         })
         .collect::<Vec<_>>()
         .join(", ")
