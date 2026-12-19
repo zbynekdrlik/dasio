@@ -619,8 +619,13 @@ paths:
     boosted to 15 as well. At a song change Resolume's ten clip-decoding
     threads filled CPUs 4-11 and its sound thread, made ready on time by the
     engine, waited 0.7-4.5 ms for a CPU, 14 times in 45 ms. Seven song
-    changes a minute on the songs PC: 88 and 133 missed blocks; 0 with the
-    process above normal, 0 with only the sound thread at 24.
+    changes a minute with BlinderKitten running, the thread's priority
+    changed every minute: at 15 118 and 131 missed blocks a minute, at 24 no
+    burst started in three minutes (the process above normal: 0 as well).
+  - Alternate the settings minute by minute in such a comparison: one minute
+    each gave 133 once and 5 another time for the same setting. A burst that
+    began just before the change is counted in the next minute, so read the
+    `a burst starts` lines, not only the counters.
   - Seen in a kernel trace as: the thread is readied at once (R row) but
     switched in much later (C row), and every CPU it may use runs a thread
     of the same priority. BlinderKitten's CPUs made no difference.
