@@ -220,11 +220,13 @@ paths:
       Damage after the NIC's check (USB transfer, driver) is never
       flagged.
     - Tagged or TooBig > 0: frames the ring left out.
-    - All 0: the frames never reached the filter (NIC, USB, switch, or a
-      CRC failure: the NIC drops those, so read its receive errors). Or
-      they reached it with headers the filter can no longer parse or
-      match (damaged anywhere, flagged by the NIC or not), which no count
-      sees.
+    - All 0, Full too, and Delivered short of the flows' packets: they never
+      reached the filter (NIC, USB, switch, or a CRC failure: the NIC
+      drops those, so read its receive errors). Or they reached it with
+      headers the filter can no longer parse or match (damaged anywhere,
+      flagged by the NIC or not), which no count sees.
+    - All 0, Full too, and Delivered complete: lost between the ring and dstack's
+      reader.
   - `Get-NetAdapterStatistics` showed 0 discards and 0 receive errors in
     one 45 s window with one gap. The chip's own RX-missed count
     (`rx_missed` in Linux's r8152, dstack#408) is not known to be in
