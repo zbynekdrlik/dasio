@@ -327,6 +327,14 @@ pub fn sound_line(exe: &str, pid: u32, instance: u32, tid: u32, from: i32) -> St
     )
 }
 
+/// The log line of an app's sound thread given up.
+pub fn sound_gave_up_line(exe: &str, pid: u32, tid: u32) -> String {
+    format!(
+        "gave up the sound thread {tid} of {exe} (pid {pid}): something else set its priority back {FIGHT_LIMIT} times in {} min; it stays as it is until the app starts its sound again",
+        FIGHT_WINDOW_MS / 60_000
+    )
+}
+
 /// The app each of the PC's instances serves now, as instance and process
 /// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
 /// directory cannot be read, has none.

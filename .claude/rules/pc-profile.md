@@ -609,7 +609,9 @@ paths:
   threads** (dasio#296, 0.1.234+, `keep::sound_held`, `windows/sound.rs`):
   the thread the driver names `dasio` gets base priority 24 while it runs at
   15 (time critical outside the realtime class). Not for an app whose entry
-  names a `priority` (FOH's Lives: band is realtime, its thread at 31). The
+  names a `priority`: such a Live in the realtime class has its thread at
+  31, but one whose entry says `high` (FOH's master, mbc's) keeps it at 15,
+  as Resolume had it (not measured there yet). The
   keeper finds it by the instance's `host_pid` and the thread's name, so an
   app that starts its sound again is raised within 2 s; a change counts
   toward a fight per thread. Log: `sound thread <tid> priority 15 -> 24`.
@@ -621,7 +623,7 @@ paths:
     process above normal, 0 with only the sound thread at 24.
   - Seen in a kernel trace as: the thread is readied at once (R row) but
     switched in much later (C row), and every CPU it may use runs a thread
-    of the same priority. More CPUs or another app's affinity do not help.
+    of the same priority. BlinderKitten's CPUs made no difference.
 - **The keeper's catch-all** (dasio#185, Lasso's `*,0,0-1` on mbc; needs
   dasio 0.1.141+, an older dasio refuses the whole profile): the site
   profile's top-level `others_affinity = "{system}"` (a hex mask or a

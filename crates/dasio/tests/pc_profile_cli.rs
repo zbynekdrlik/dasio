@@ -1060,7 +1060,11 @@ fn the_keeper_raises_the_sound_thread_of_the_app_on_an_instance() {
     // threads of the same priority. This process is the app: its thread
     // named as the driver names it goes to 24, another one at the same
     // priority stays, and the next pass reads it raised: no line.
-    use dasio::pc_profile::{keep::Fights, parse, windows::keep::pass_over};
+    use dasio::pc_profile::{
+        keep::Fights,
+        parse,
+        windows::{keep::pass_over, sound::threads as listed},
+    };
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
     };
@@ -1088,6 +1092,8 @@ fn the_keeper_raises_the_sound_thread_of_the_app_on_an_instance() {
                 .unwrap()
         })
         .collect();
+    // A thread that failed sends nothing: the wait then ends.
+    drop(tid);
     let mut ids: Vec<_> = (0..2).map(|_| tids.recv().unwrap()).collect();
     ids.sort();
     let own = std::process::id();
@@ -1100,6 +1106,13 @@ fn the_keeper_raises_the_sound_thread_of_the_app_on_an_instance() {
     let nobody = pass_over(&p, &procs, &[], &mut fights, &mut failed, 0);
     let lines = pass_over(&p, &procs, &[(1, own)], &mut fights, &mut failed, 2_000);
     let again = pass_over(&p, &procs, &[(1, own)], &mut fights, &mut failed, 4_000);
+    let now = listed(&[own]).unwrap();
+    let base = |tid| now.iter().find(|t| t.tid == tid).map(|t| t.base);
+    let bases = ids.iter().map(|(name, tid)| (*name, base(*tid)));
+    assert_eq!(
+        bases.collect::<Vec<_>>(),
+        [("dasio", Some(24)), ("other", Some(15))]
+    );
     drop(ends);
     for t in threads {
         t.join().unwrap();

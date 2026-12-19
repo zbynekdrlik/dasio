@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::pc_profile::keep::{
-    NEVER, app_line, app_wanted, apps, sound_held, sound_line, sound_low,
+    NEVER, app_line, app_wanted, apps, sound_gave_up_line, sound_held, sound_line, sound_low,
 };
 
 /// The songs PC: 12 CPUs, 1 instance (system 0-1, dasio 2-3, DAW 4-11).
@@ -151,5 +151,13 @@ fn the_sound_line_names_the_app_the_thread_and_the_instance() {
     assert_eq!(
         sound_line("Arena.exe", 16740, 1, 17220, 15),
         "kept Arena.exe (pid 16740): sound thread 17220 priority 15 -> 24 (it plays through instance 1)"
+    );
+}
+
+#[test]
+fn a_sound_thread_given_up_names_the_thread_and_its_app() {
+    assert_eq!(
+        sound_gave_up_line("Arena.exe", 16740, 17220),
+        "gave up the sound thread 17220 of Arena.exe (pid 16740): something else set its priority back 5 times in 10 min; it stays as it is until the app starts its sound again"
     );
 }

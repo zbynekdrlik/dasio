@@ -24,8 +24,8 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::keep::{
     Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
-    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, sound_held,
-    sound_line, wanted,
+    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, sound_gave_up_line,
+    sound_held, sound_line, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide, sound};
@@ -295,6 +295,9 @@ impl Pass<'_> {
             return;
         }
         let pids: Vec<u32> = apps.iter().map(|(_, pid, _)| *pid).collect();
+        // Also without the app step (more than one processor group): a
+        // failure is said once while its app lives.
+        self.alive.extend(&pids);
         let threads = match sound::threads(&pids) {
             Ok(t) => t,
             Err(e) => {
@@ -315,8 +318,11 @@ impl Pass<'_> {
             };
             match thread.raise() {
                 Ok(()) => {
-                    let l = sound_line(exe, *pid, *instance, t.tid, t.base);
-                    self.record(&format!("{exe}'s sound thread"), t.tid, Some(l), None);
+                    self.lines
+                        .push(sound_line(exe, *pid, *instance, t.tid, t.base));
+                    if self.fights.note(t.tid, self.now_ms) == Note::GiveUp {
+                        self.lines.push(sound_gave_up_line(exe, *pid, t.tid));
+                    }
                 }
                 Err(e) => self.record(exe, *pid, None, Some(e)),
             }

@@ -159,10 +159,11 @@ fn enable() -> std::io::Result<()> {
         }],
     };
     // SAFETY: the token opened above and one privilege; no old state asked.
-    // It succeeds also when the token lacks the privilege: the last error
-    // says so, read before the close can change it.
+    // The last error tells success, a failure and a token that lacks the
+    // privilege apart (the call succeeds then too), read before the close
+    // can change it.
     let error = unsafe {
-        let ok = AdjustTokenPrivileges(
+        AdjustTokenPrivileges(
             token,
             0,
             &want,
@@ -172,7 +173,7 @@ fn enable() -> std::io::Result<()> {
         );
         let error = GetLastError();
         CloseHandle(token);
-        if ok != 0 && error == 0 { 0 } else { error }
+        error
     };
     if error == 0 {
         Ok(())
