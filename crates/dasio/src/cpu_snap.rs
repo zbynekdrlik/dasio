@@ -11,8 +11,14 @@
 //! "bursty disk work", dasio#22, 24.11.2026). A process's read/write bytes
 //! are its file and device IO (cached reads included); its sockets (band
 //! Live streams to AudioGridder over TCP) land in "other", shown apart.
-//! The disks' count is only the disks'. The diffs, the rankings and the
-//! line are pure, so tested everywhere.
+//! The disks' count is only the disks'. Each logical CPU's busy, DPC and
+//! interrupt time is in the sample too, so a burst says which CPUs were
+//! busy and how much of it was drivers' DPCs and interrupt routines, which
+//! no thread's time holds (dasio#24: mbc's dasio filled its two CPUs on
+//! 18.12.2026). Windows samples those by its clock tick: a DPC or interrupt
+//! shorter than a tick shows only when a tick lands in it, so a zero does
+//! not rule out a short driver stall (the kernel trace does). The diffs,
+//! the rankings and the line are pure, so tested everywhere.
 
 /// One process's CPU time and IO so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +78,23 @@ pub struct Sample {
     pub daw: Vec<Thread>,
     /// The physical disks (empty where they cannot be read).
     pub disks: Vec<Disk>,
+    /// The logical CPUs of the sampling thread's processor group (empty
+    /// where Windows refused them).
+    pub cpus: Vec<Cpu>,
+}
+
+/// One logical CPU's times so far, in 100 ns units, as Windows counts
+/// them: `kernel` includes `idle`, and the time in DPCs and interrupt
+/// routines (`dpc`, `interrupt`) is in `kernel` too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cpu {
+    /// Its number in the group: CPU 2 is bit 2 of an affinity mask.
+    pub n: u32,
+    pub idle: u64,
+    pub kernel: u64,
+    pub user: u64,
+    pub dpc: u64,
+    pub interrupt: u64,
 }
 
 /// What one process or thread spent between two samples, µs.
@@ -157,7 +180,7 @@ pub fn list(spent: &[Spent]) -> String {
         .iter()
         .map(|s| {
             let name = if s.name.is_empty() { "?" } else { &s.name };
-            format!("{name}({})={}.{}ms", s.id, s.us / 1000, s.us % 1000 / 100)
+            format!("{name}({})={}ms", s.id, ms_tenths(s.us))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -290,6 +313,62 @@ pub fn list_io(moved: &[Moved]) -> String {
                 m.read / 1024,
                 m.write / 1024,
                 m.other / 1024
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What one CPU did between two samples, µs: `busy_us` is all but its idle
+/// time (threads, DPCs and interrupt routines), `dpc_us` and `isr_us` the
+/// part of it in DPCs and in interrupt routines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuSpent {
+    pub n: u32,
+    pub busy_us: u64,
+    pub dpc_us: u64,
+    pub isr_us: u64,
+}
+
+/// What each CPU in both samples did between them, by CPU number. A CPU
+/// only in `now` is left out, and so is one with a counter that went back,
+/// since no delta of it is true.
+pub fn cpu_spent(before: &Sample, now: &Sample) -> Vec<CpuSpent> {
+    now.cpus
+        .iter()
+        .filter_map(|c| {
+            let was = before.cpus.iter().find(|b| b.n == c.n)?;
+            let idle = c.idle.checked_sub(was.idle)?;
+            let all = c
+                .kernel
+                .checked_sub(was.kernel)?
+                .checked_add(c.user.checked_sub(was.user)?)?;
+            Some(CpuSpent {
+                n: c.n,
+                busy_us: all.saturating_sub(idle) / 10,
+                dpc_us: c.dpc.checked_sub(was.dpc)? / 10,
+                isr_us: c.interrupt.checked_sub(was.interrupt)? / 10,
+            })
+        })
+        .collect()
+}
+
+/// µs as ms to a tenth, rounded down.
+fn ms_tenths(us: u64) -> String {
+    format!("{}.{}", us / 1000, us % 1000 / 100)
+}
+
+/// `cpus` as `<n>:<busy ms>/d<DPC ms>/i<interrupt ms>`, comma separated,
+/// ms to a tenth.
+pub fn list_cpus(cpus: &[CpuSpent]) -> String {
+    cpus.iter()
+        .map(|c| {
+            format!(
+                "{}:{}/d{}/i{}",
+                c.n,
+                ms_tenths(c.busy_us),
+                ms_tenths(c.dpc_us),
+                ms_tenths(c.isr_us)
             )
         })
         .collect::<Vec<_>>()

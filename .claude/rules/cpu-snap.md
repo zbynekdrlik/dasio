@@ -55,12 +55,38 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
     does not say on which CPUs, and dasio's own threads filled 2-3.
   - The stream box lost 18816 frames of the device's flow. Its resend
     asked 1140, lost 350 and recovered 0 (camera-box#1553).
+- **`cpus=<n>:<busy ms>/d<DPC ms>/i<interrupt ms>`** (0.1.229, dasio#24)
+  shows each logical CPU in the span, numbered as in an affinity mask.
+  `busy` is all but idle: threads plus DPCs plus interrupt routines.
+  `d`/`i` is the part of it in drivers' DPCs and interrupt routines, which
+  no thread's time holds.
+  - All of them are tick samples: each 15.6 ms tick is booked whole to
+    what ran at that moment, so values are multiples of 15.6 ms and the
+    0.1 ms is not precision. A DPC or interrupt shorter than a tick shows
+    only when a tick lands in it (timer DPCs hardly ever).
+  - `d0.0` does not rule out a short driver stall; only the kernel trace
+    (`scripts/trace/`, its DPC and interrupt events) does. Several ticks
+    of `d`/`i` on the instance's CPUs (mbc: 2-3) is a real driver load.
+  - That driver can be our own path: dasio_pacer's timer and receive DPCs
+    (`drivers/ndis-pacer/driver/filter.c`), or the USB controller's DPCs
+    for a USB Dante NIC. Driver work in System threads (threaded DPCs,
+    NDIS workers, work items) shows in `procs=` as System, not in `d`/`i`.
+  - All CPUs busy at once with several ticks of `d`/`i` each: a whole-PC
+    DPC/ISR stall (dstack#534's class).
+  - The start line and the 10-min cost line carry `cpus=` (how many CPUs
+    were read) and `cpus_status` (the last sample's NTSTATUS, `0x0` when
+    read). A failure between two cost lines shows only as an empty
+    `cpus=` on a burst line.
+  - Read through `NtQuerySystemInformation`
+    (SystemProcessorPerformanceInformation); DPC and interrupt time are the
+    struct's two `Reserved1` fields in winternl.h.
 - **The 10-min cost line** carries `io_refused` (processes whose counters
   Windows refused) and `disks` (disks read). The sampler costs ~3.3 ms mean
   and ~26 ms max, where the max is the refresh.
 
 Reading the lines: `C:\dasio-runs\an-window.ps1` cuts lines at 420 chars,
-which drops `disks=`/`io=`. Read them raw with `C:\dasio-runs\burst-read.ps1
+which drops `disks=`/`io=` and always `cpus=`, which comes after them
+(FOH's 32 CPUs make it ~600 chars). Read them raw with `C:\dasio-runs\burst-read.ps1
 -From <ts> -To <ts>`, or with a FileShare `ReadWrite,Delete` reader.
 
 "What ran on that PC at second S" (a peer asks after a loss), read in
