@@ -32,6 +32,17 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
 - **`daw_threads=`** names band Live's threads: `AudioCalc` are its audio
   workers, and `dasio` is its ASIO callback thread (named by our driver).
   `MainThread` is its GUI/main thread.
+- **`dasio_threads=`** names the device's own threads: `dstack-engine`,
+  `dstack-rx`, `dstack-tx`, `dstack-tx-relay`, `mDNS_daemon` and
+  `cpu-snap`.
+  - Compare their sum with the CPUs the instance is pinned to (mbc: 2,
+    affinity 0xC).
+  - mbc 18.12.2026 22:26:37Z: `dstack-engine` and `dstack-rx` each ran
+    140.6 ms of a 152 ms span. Both CPUs were full and `dstack-tx` got
+    15.6 ms. Its `the TX schedule starts again` lines followed, with
+    oversleep 15-26 ms every ~34 ms for 624 ms.
+  - Its receivers lost those frames: stream-snv lost 18816 frames, and its
+    resend recovered 0 of 350 asked (camera-box#1553).
 - **The 10-min cost line** carries `io_refused` (processes whose counters
   Windows refused) and `disks` (disks read). The sampler costs ~3.3 ms mean
   and ~26 ms max, where the max is the refresh.
@@ -39,6 +50,22 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
 Reading the lines: `C:\dasio-runs\an-window.ps1` cuts lines at 420 chars,
 which drops `disks=`/`io=`. Read them raw with `C:\dasio-runs\burst-read.ps1
 -From <ts> -To <ts>`, or with a FileShare `ReadWrite,Delete` reader.
+
+"What ran on that PC at second S" (a peer asks after a loss), read in
+this order (mbc, 19.12.2026, dasio#24):
+
+1. `C:\ProgramData\dasio\instance-<n>\counters-<date>.csv`: one row a
+   minute, in UTC (late, missed, rebootstraps, max_us, wake_max_us). It
+   says whether the minute stands out over days.
+2. `dasio.log` / `dasio.log.<n>` (UTC; 10 MB rotation): the burst line
+   above, `RX packets missing`, `the TX schedule starts again`, and
+   `kernel TX: the filter took every frame`.
+3. Windows' event logs. They are often empty: the Task Scheduler
+   Operational log is off, so a task shows only its `LastRunTime`.
+4. The fleet backup: `C:\ProgramData\fleetbackup\logs\fbagent.log`. Each
+   JSON line has a local time with its offset and the run's `outcome`.
+   Never open `fleetbackup\secrets`.
+5. The closed-lid watch: `C:\Program Files\dasio\closed-lid\closed-lid.log`.
 
 Never run anything on FOH during a measured span. Every MCP shell call
 starts a process, and a process start on FOH stalls band Live: 61-83 blocks

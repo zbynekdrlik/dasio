@@ -50,6 +50,25 @@ paths:
   14 on a PC at SNV). `kernel_tx::below` follows the whole chain;
   `Get-NetAdapter`'s LowerLayerInterfaceIndices names only the first step and
   does not list the filter interfaces.
+- Proving the tag on the wire without any real receiver (songs-snv,
+  19.12.2026): use the dev box as the receiver.
+  - The dev box has `enp38s0.70` (10.77.7.112) on VLAN 70. Linux counts
+    only frames tagged 70 there.
+  - Build `dstack-dev` from dstack's checkout at the tag dasio pins:
+    `cargo build --release -p dstack --bin dstack-dev`, no root needed.
+  - Run `dstack-dev peer --iface enp38s0.70 --name <test name>
+    --rx-from <device>:<TX label> --rate 96000 --latency-ms 40
+    --status <file>`. The rate must be the device's rate. It asks the PC
+    for one flow.
+  - Read `/sys/class/net/enp38s0.70/statistics/rx_packets` during the
+    flow and after SIGTERM: one 96 kHz channel at fpp 32 is about
+    3000/s, the background about 20/s.
+  - The PC's `kernel TX ... vlan=70 frames=` line shows that the flow went
+    through the filter.
+  - The peer's late/hole counts mean nothing: it runs on the system clock.
+  - Afterwards dcontroller keeps the gone device under `absent` for days.
+    Drop it with `POST /api/forget {"device":"<name>"}` on dcontroller's
+    box: ask dcontroller, since its API is read-only from here.
 
 ## Deferred receive (rxd)
 
