@@ -605,6 +605,23 @@ paths:
   remote shells running in both (block 64 at 96 kHz), and 98 late blocks in
   3 min against 3 in 2 min; with no remote shell 1.1 ms and 0 late. Judge
   such a PC by its `counters-<date>.csv` minutes without a remote command.
+- **The sound thread of an app on an instance goes before the app's other
+  threads** (dasio#296, 0.1.234+, `keep::sound_held`, `windows/sound.rs`):
+  the thread the driver names `dasio` gets base priority 24 while it runs at
+  15 (time critical outside the realtime class). Not for an app whose entry
+  names a `priority` (FOH's Lives: band is realtime, its thread at 31). The
+  keeper finds it by the instance's `host_pid` and the thread's name, so an
+  app that starts its sound again is raised within 2 s; a change counts
+  toward a fight per thread. Log: `sound thread <tid> priority 15 -> 24`.
+  - Why: MMCSS is off here (dasio#1), and a HIGH app's busy threads are
+    boosted to 15 as well. At a song change Resolume's ten clip-decoding
+    threads filled CPUs 4-11 and its sound thread, made ready on time by the
+    engine, waited 0.7-4.5 ms for a CPU, 14 times in 45 ms. Seven song
+    changes a minute on the songs PC: 88 and 133 missed blocks; 0 with the
+    process above normal, 0 with only the sound thread at 24.
+  - Seen in a kernel trace as: the thread is readied at once (R row) but
+    switched in much later (C row), and every CPU it may use runs a thread
+    of the same priority. More CPUs or another app's affinity do not help.
 - **The keeper's catch-all** (dasio#185, Lasso's `*,0,0-1` on mbc; needs
   dasio 0.1.141+, an older dasio refuses the whole profile): the site
   profile's top-level `others_affinity = "{system}"` (a hex mask or a

@@ -12,7 +12,8 @@
 //! its USB NIC's work on CPUs 0-1 only).
 //!
 //! An app that plays through an instance and has no entry goes on the DAW's
-//! CPUs by itself ([`app_wanted`], dasio#296).
+//! CPUs by itself ([`app_wanted`], dasio#296), and its sound thread before
+//! its other threads ([`sound_held`]).
 //!
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
@@ -292,22 +293,38 @@ const TIME_CRITICAL_BASE: i32 = 15;
 
 /// Whether the keeper raises the sound thread of `exe`, an app that plays
 /// through an instance (dasio#296).
+///
+/// The driver asks for a time-critical thread, as the ASIO SDK wants. That
+/// is 15 outside the realtime class, and a HIGH app's own busy threads are
+/// boosted to 15 too: at a song change the songs PC's Resolume kept every
+/// CPU of the DAW busy with clip decoding, its sound thread waited up to
+/// 4.5 ms for one, and 88 to 133 blocks a minute were missed (0 with the
+/// thread at [`SOUND_PRIORITY`]). MMCSS would lift it, but it is off on
+/// dasio's PCs (dasio#1), and an app cannot lift it itself: above 15 needs
+/// a privilege a medium process lacks.
+///
+/// Never one whose entry names a `priority` (it says how the app runs, its
+/// threads included), a dasio exe or the [`NEVER`] list.
 pub fn sound_held(p: &Profile, exe: &str) -> bool {
-    let _ = (p, exe);
-    false
+    let named = p
+        .process
+        .iter()
+        .any(|e| e.priority.is_some() && e.exe.eq_ignore_ascii_case(exe));
+    let never = NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe));
+    !named && !never && !dasio_exe(exe)
 }
 
 /// Whether a thread at `base`, its base priority, may be the app's sound
-/// thread not raised yet.
+/// thread not raised yet: time critical outside the realtime class.
 pub fn sound_low(base: i32) -> bool {
-    let _ = (base, TIME_CRITICAL_BASE);
-    false
+    base == TIME_CRITICAL_BASE
 }
 
 /// The log line of an app's sound thread `tid` raised from `from`.
 pub fn sound_line(exe: &str, pid: u32, instance: u32, tid: u32, from: i32) -> String {
-    let _ = (exe, pid, instance, tid, from);
-    String::new()
+    format!(
+        "kept {exe} (pid {pid}): sound thread {tid} priority {from} -> {SOUND_PRIORITY} (it plays through instance {instance})"
+    )
 }
 
 /// The app each of the PC's instances serves now, as instance and process

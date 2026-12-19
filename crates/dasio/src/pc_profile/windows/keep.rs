@@ -3,9 +3,10 @@
 //! says for each `[[process]]` entry and what
 //! [`keep::others_wanted`](super::super::keep::others_wanted) says for the
 //! rest (`others_affinity`), and an app that plays through an instance onto
-//! the DAW's CPUs ([`keep::app_wanted`](super::super::keep::app_wanted)). Toolhelp and process handles only: no child
-//! process. I/O, memory and GPU priority and the boost are
-//! [`extras`](super::extras).
+//! the DAW's CPUs ([`keep::app_wanted`](super::super::keep::app_wanted)).
+//! Toolhelp and process handles only: no child process. I/O, memory and GPU
+//! priority and the boost are [`extras`](super::extras); an app's sound
+//! thread is [`sound`](super::sound).
 
 use std::collections::HashSet;
 
@@ -23,10 +24,11 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::keep::{
     Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
-    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, wanted,
+    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, sound_held,
+    sound_line, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
-use super::{extras, from_wide};
+use super::{extras, from_wide, sound};
 
 /// A priority name's class.
 fn class(name: &str) -> Result<u32, String> {
@@ -282,6 +284,44 @@ impl Pass<'_> {
                 .push(format!("could not keep {exe} (pid {pid}): {err}"));
         }
     }
+
+    /// Raises the sound thread of each app in `apps` (instance, process id,
+    /// exe) that still runs as low as the app's own threads
+    /// ([`sound_held`]). An app that starts its sound again has a new
+    /// thread: a change counts toward a fight per thread, never toward its
+    /// process (a thread id is never a process id at the same time).
+    fn raise_sound(&mut self, apps: &[(u32, u32, &str)]) {
+        if apps.is_empty() {
+            return;
+        }
+        let pids: Vec<u32> = apps.iter().map(|(_, pid, _)| *pid).collect();
+        let threads = match sound::threads(&pids) {
+            Ok(t) => t,
+            Err(e) => {
+                let (_, pid, exe) = apps[0];
+                return self.record(exe, pid, None, Some(e));
+            }
+        };
+        self.alive.extend(threads.iter().map(|t| t.tid));
+        for t in &threads {
+            let Some((instance, pid, exe)) = apps.iter().find(|(_, pid, _)| *pid == t.pid) else {
+                continue;
+            };
+            if self.fights.gave_up(t.tid) {
+                continue;
+            }
+            let Some(thread) = sound::Sound::open(t) else {
+                continue;
+            };
+            match thread.raise() {
+                Ok(()) => {
+                    let l = sound_line(exe, *pid, *instance, t.tid, t.base);
+                    self.record(&format!("{exe}'s sound thread"), t.tid, Some(l), None);
+                }
+                Err(e) => self.record(exe, *pid, None, Some(e)),
+            }
+        }
+    }
 }
 
 /// One pass at `now_ms` over the running processes ([`pass_over`]).
@@ -308,11 +348,12 @@ pub fn pass(
 /// One pass at `now_ms` over `procs` (id and exe file name, as the process
 /// list gives them): every held entry's processes get what differs; then
 /// each of `apps` (instance and process id) goes on the DAW's CPUs
-/// ([`app_wanted`]); then, with `others_affinity`, every process the catch-all takes that still
-/// runs on every CPU gets that affinity, read back. Returns the log lines:
-/// each change (also a partial one beside a failure), each process given
-/// up ([`Fights`]) and each new failure (once per process and error in
-/// `failed`).
+/// ([`app_wanted`]) and its sound thread before its others
+/// ([`sound_held`]); then, with `others_affinity`, every process the
+/// catch-all takes that still runs on every CPU gets that affinity, read
+/// back. Returns the log lines: each change (also a partial one beside a
+/// failure), each process given up ([`Fights`]) and each new failure (once
+/// per process and error in `failed`).
 pub fn pass_over(
     p: &Profile,
     procs: &[(u32, String)],
@@ -369,6 +410,14 @@ pub fn pass_over(
             .map(|to| app_line(exe, *pid, *instance, found, to));
         k.record(exe, *pid, changed, err);
     }
+    let sounding: Vec<(u32, u32, &str)> = apps
+        .iter()
+        .filter_map(|(instance, app)| {
+            let (pid, exe) = procs.iter().find(|(pid, _)| pid == app)?;
+            sound_held(p, exe).then_some((*instance, *pid, exe.as_str()))
+        })
+        .collect();
+    k.raise_sound(&sounding);
     // A mask naming a CPU the PC lacks is said once, at the profile load
     // (`keep::others_loaded`), never once per process.
     if let Some(want) = one_group.and_then(|s| others(p, s).ok().flatten()) {
