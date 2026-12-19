@@ -187,6 +187,18 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`.
   For a soak, the MCP `Wait` tool caps at 300 s (use 240) and several
   `Wait` calls in one message run at the same time: send them one by one.
+  A SYSTEM task whose script cannot parse ends with LastTaskResult 1 and
+  writes nothing, not even its first log line (songs-snv 18.12.2026:
+  `"not on $ndVer: forcing"` reads `$ndVer:` as a drive-qualified name,
+  `InvalidVariableReferenceWithDrive`; write `${ndVer}:`). CI parses the
+  repo's own scripts (`kernel-trace.md`, job `ps-parse`). Parse-check a
+  script that is not in the repo on the PC before its task,
+  in the engine the task runs (`powershell.exe`, 5.1: pwsh 7 accepts `??`,
+  `?:` and `&&`, which 5.1 refuses), with the script's absolute path:
+  `$e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile('C:\...\x.ps1', [ref]$null, [ref]$e); $e`
+  (empty = it parses). Check `$PSVersionTable.PSVersion.Major` is 5
+  first, or put the line in a `.ps1` and run it with `powershell.exe
+  -NoProfile -ExecutionPolicy Bypass -File <ps1>`.
 - **A dasio PC on two networks: layout A, everywhere** (owner 16.12.2026
   and 18.12.2026, dasio#296: "vsade kde ma byt dante vlan tak musi byt ako
   70 a obsluzna siet bez taggov"): the service LAN untagged on the physical

@@ -50,6 +50,35 @@ paths:
   14 on a PC at SNV). `kernel_tx::below` follows the whole chain;
   `Get-NetAdapter`'s LowerLayerInterfaceIndices names only the first step and
   does not list the filter interfaces.
+- Proving the tag on the wire without any real receiver (songs-snv,
+  19.12.2026, dasio#151): dev1 is the receiver.
+  - dev1's Dante VLAN interface is `enp38s0.70` (`dstack-deps.md`; `ip -br
+    addr` prints it with an `@enp38s0` suffix, which is not part of the
+    name). Linux counts only frames tagged 70 there.
+  - Build `dstack-dev` in dstack's source at the tag dasio pins: cargo's
+    own `~/.cargo/git/checkouts/dstack-*/<rev>/`, where `<rev>` is the
+    first 7 hex digits after `#` in `Cargo.lock`'s dstack `source` line,
+    or a clone at the tag. Run `CARGO_TARGET_DIR=<scratch> cargo build
+    --locked --release -p dstack --bin dstack-dev`. The binary is
+    `<scratch>/release/dstack-dev`.
+  - Run it, no root needed: `dstack-dev peer --iface enp38s0.70 --name
+    <test name> --rx-from <device>:<TX label> --rate <the device's rate>
+    --latency-ms 40 --status <file>` (songs-snv: 96000). It asks the PC
+    for one flow.
+  - Read `/sys/class/net/enp38s0.70/statistics/rx_packets` during the flow
+    and after SIGTERM. One flow at 96 kHz, fpp 32, is 3000 packets/s; the
+    background is about 20/s.
+  - Keep the flow over 70 s. The PC's `kernel TX: the filter took every
+    frame ... vlan=70 frames=` line comes once a minute and counts the
+    last 10 s of all media TX frames the filter sent on that adapter (a
+    window with `no_slot` or `failed` logs a warning at once instead).
+    Compare the line during the flow with the one before it: songs-snv
+    had `frames=0` before and `frames=29798` during, about 3000/s.
+  - The peer's late/hole counts mean nothing: it runs on the system clock.
+  - Afterwards dcontroller keeps the gone device under `absent` for days.
+    Stop the peer first, then ask the dcontroller peer to drop it
+    (`POST /api/forget {"device":"<name>"}`; its API is read-only from
+    here).
 
 ## Deferred receive (rxd)
 
