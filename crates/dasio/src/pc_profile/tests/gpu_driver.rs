@@ -220,13 +220,17 @@ fn a_card_its_makers_driver_does_not_run_is_not_judged() {
         problem,
         config_disabled: false,
     };
-    for (problem, want) in [(Some(22), 0), (Some(43), 0), (None, 1)] {
+    for (problem, want) in [(Some(22), 0), (Some(14), 1), (Some(43), 1), (None, 1)] {
         let mut pc = pc(both(), "32.0.21028.21");
         pc.dev
             .devices
             .insert(AMD.to_ascii_uppercase(), state(problem));
         assert_eq!(check(&p, &pc).len(), want, "{problem:?}");
     }
+    // A state not read: judged.
+    let mut unread = pc(both(), "32.0.21028.21");
+    unread.dev.device_err = Some("CONFIGRET 13".into());
+    assert_eq!(check(&p, &unread).len(), 1);
     // NVIDIA's card off: two cards are there all the same.
     let mut off = pc(both(), "32.0.21028.21");
     off.dev

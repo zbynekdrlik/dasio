@@ -12,14 +12,14 @@
 //! The check counts the present PCI devices of class Display (a virtual
 //! display is no PCI device, a removed card is not present). With one the
 //! faulty code does not run, so nothing is checked. With more, each one of
-//! the entry's maker must run `min_version` or newer; a card its maker's
-//! driver does not run now (it has a problem code, e.g. disabled, or runs
-//! on Microsoft Basic Display) is not judged. A WARN, never
+//! the entry's maker must run `min_version` or newer; a card that is
+//! disabled or runs on Microsoft Basic Display is not judged. A WARN, never
 //! must-have: the sound does not depend on it, and refusing to start would
 //! not stop the crash. `apply` installs no driver.
 
 use serde::Deserialize;
 
+use super::device::PROBLEM_DISABLED;
 use super::{PciDevice, Problem, Reader, Value};
 
 /// The setup class of a graphics card.
@@ -78,9 +78,10 @@ fn is_from(instance: &str, vendor: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(&start))
 }
 
-/// Whether `card`'s own driver runs: not Windows' basic one, and no problem
-/// code (disabled, failed to start). A state not read counts as running, so
-/// the card is judged.
+/// Whether `card`'s own driver may run: not Windows' basic one, and the
+/// card not disabled. Any other problem code can leave the driver loaded
+/// (14: a driver change waits for a restart), and so can a state not read:
+/// the card is judged then.
 fn runs(card: &PciDevice, r: &dyn Reader) -> bool {
     let basic = card
         .service
@@ -88,7 +89,7 @@ fn runs(card: &PciDevice, r: &dyn Reader) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(BASIC_DISPLAY));
     let stopped = matches!(
         r.devices().device(&card.instance),
-        Ok(Some(state)) if state.problem.is_some()
+        Ok(Some(state)) if state.problem == Some(PROBLEM_DISABLED)
     );
     !basic && !stopped
 }

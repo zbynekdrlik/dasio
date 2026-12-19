@@ -421,11 +421,13 @@ pub trait Reader {
     /// `Allocated` flag), for a written `ReservedCpuSets` ([`reserved`],
     /// dasio#237); `Ok(None)` where there is nothing to read.
     fn reserved_cpus(&self) -> Result<Option<u64>, String>;
-    /// The PC's devices, for `[[device]]` ([`device`]).
+    /// The PC's devices, for `[[device]]` ([`device`]) and whether a graphics
+    /// card is off ([`gpu_driver`]).
     fn devices(&self) -> &dyn Devices;
     /// The present PCI devices with their driver service and setup class,
-    /// for `{device:...}` keys ([`device_keys`], dasio#26); read only for a
-    /// profile naming one.
+    /// for `{device:...}` keys ([`device_keys`], dasio#26) and
+    /// `[[gpu_driver]]` ([`gpu_driver`], dasio#296); read only for a profile
+    /// naming one of them.
     fn pci_devices(&self) -> Result<Vec<PciDevice>, String>;
     /// Every running process the keeper could open to set, with the PC's
     /// CPUs, for `others_affinity` ([`keep::others_problem`], dasio#185);
