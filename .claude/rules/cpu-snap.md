@@ -55,6 +55,19 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
     does not say on which CPUs, and dasio's own threads filled 2-3.
   - The stream box lost 18816 frames of the device's flow. Its resend
     asked 1140, lost 350 and recovered 0 (camera-box#1553).
+- **`cpus=<n>:<busy ms>/d<DPC ms>/i<interrupt ms>`** (0.1.229, dasio#24)
+  shows each logical CPU in the span, numbered as in an affinity mask.
+  `busy` is all but idle: threads plus DPCs plus interrupt routines.
+  `d`/`i` is the part of it in drivers' DPCs and interrupt routines, which
+  no thread's time holds. Windows counts them in the same 15.6 ms ticks.
+  - The instance's CPUs (mbc: 2-3) busy with `d`/`i` near 0 and
+    `dasio_threads` summing to about that busy time: dasio's own threads
+    held them. A large `d`/`i` there: a driver held them.
+  - All CPUs busy at once with large `d`/`i`: a whole-PC DPC/ISR stall
+    (dstack#534's class).
+  - Read through `NtQuerySystemInformation`
+    (SystemProcessorPerformanceInformation); DPC and interrupt time are the
+    struct's two `Reserved1` fields in winternl.h.
 - **The 10-min cost line** carries `io_refused` (processes whose counters
   Windows refused) and `disks` (disks read). The sampler costs ~3.3 ms mean
   and ~26 ms max, where the max is the refresh.

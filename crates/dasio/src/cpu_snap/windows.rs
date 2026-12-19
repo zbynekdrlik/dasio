@@ -3,9 +3,13 @@
 //! `GetProcessIoCounters` on a limited-query handle), every physical disk's
 //! bytes and queue (`IOCTL_DISK_PERFORMANCE` on a no-access handle)
 //! and this process's threads' (Toolhelp's thread list, `GetThreadTimes`,
-//! `GetThreadDescription`). Documented calls only; a process or thread
-//! that cannot be opened (protected, or gone meanwhile) is left out.
+//! `GetThreadDescription`). Documented calls only, but for each CPU's DPC
+//! and interrupt time ([`cpu_times`]); a process or thread that cannot be
+//! opened (protected, or gone meanwhile) is left out.
 
+use windows_sys::Wdk::System::SystemInformation::{
+    NtQuerySystemInformation, SystemProcessorPerformanceInformation,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
 };
@@ -23,8 +27,9 @@ use windows_sys::Win32::System::Threading::{
     GetThreadTimes, IO_COUNTERS, OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION,
     THREAD_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION;
 
-use super::{Disk, Io, Proc, Sample, Thread};
+use super::{Cpu, Disk, Io, Proc, Sample, Thread};
 
 /// Kernel plus user time of two FILETIMEs, 100 ns units.
 fn cpu(kernel: &FILETIME, user: &FILETIME) -> u64 {
@@ -175,8 +180,52 @@ impl Gatherer {
             threads: thread_times(&self.threads),
             daw: thread_times(&self.daw),
             disks: self.disks.iter().filter_map(|&n| disk_of(n)).collect(),
+            cpus: cpu_times(),
         }
     }
+}
+
+/// The most CPUs one processor group holds, so the most one call returns.
+const MAX_CPUS: usize = 64;
+
+/// Each logical CPU's times so far, for the processor group of this
+/// process (all of a PC with up to 64), numbered from 0; empty when the
+/// call fails. `NtQuerySystemInformation` and the struct are in winternl.h,
+/// where the DPC and interrupt times are the two `Reserved1` fields (DpcTime
+/// and InterruptTime, in this order, in the kernel's own header). A CPU
+/// with a negative count is left out.
+fn cpu_times() -> Vec<Cpu> {
+    let mut buf = [SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION::default(); MAX_CPUS];
+    let mut got = 0u32;
+    // SAFETY: a writable buffer of the length passed, and a writable u32.
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SystemProcessorPerformanceInformation,
+            buf.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buf) as u32,
+            &mut got,
+        )
+    };
+    if status < 0 {
+        return Vec::new();
+    }
+    let n = (got as usize / std::mem::size_of::<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>())
+        .min(MAX_CPUS);
+    buf[..n]
+        .iter()
+        .zip(0u32..)
+        .filter_map(|(p, i)| {
+            let t = |v: i64| u64::try_from(v).ok();
+            Some(Cpu {
+                n: i,
+                idle: t(p.IdleTime)?,
+                kernel: t(p.KernelTime)?,
+                user: t(p.UserTime)?,
+                dpc: t(p.Reserved1[0])?,
+                interrupt: t(p.Reserved1[1])?,
+            })
+        })
+        .collect()
 }
 
 /// The most physical disks looked for (`\\.\PhysicalDrive0` up).
@@ -430,6 +479,7 @@ fn run(start: std::time::Instant, gatherer: Gatherer, rx: &std::sync::mpsc::Rece
         disks = prev.disks.len(),
         threads = prev.threads.len(),
         daw_threads = prev.daw.len(),
+        cpus = prev.cpus.len(),
         sample_us = us,
         refresh_us = cost.gatherer.refresh_us,
         every_ms = EVERY.as_millis() as u64,
@@ -446,6 +496,7 @@ fn run(start: std::time::Instant, gatherer: Gatherer, rx: &std::sync::mpsc::Rece
                 let daw = super::top_daw_threads(&prev, &now, super::TOP_DAW_THREADS);
                 let io = super::top_io(&prev, &now, super::TOP_IO);
                 let disks = super::disk_moved(&prev, &now);
+                let cpus = super::cpu_spent(&prev, &now);
                 tracing::warn!(
                     span_ms = now.at_ms.saturating_sub(prev.at_ms),
                     procs = %super::list(&procs),
@@ -453,6 +504,7 @@ fn run(start: std::time::Instant, gatherer: Gatherer, rx: &std::sync::mpsc::Rece
                     io = %super::list_io(&io),
                     dasio_threads = %super::list(&threads),
                     daw_threads = %super::list(&daw),
+                    cpus = %super::list_cpus(&cpus),
                     sample_us = us,
                     "who ran since the last CPU sample, at the DAW's burst of missed blocks"
                 );

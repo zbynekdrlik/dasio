@@ -244,6 +244,95 @@ fn each_disk_in_both_samples_shows_its_bytes_and_requests_between_and_its_queue_
     assert!(disk_moved(&sample(0, vec![], vec![]), &now).is_empty());
 }
 
+fn cpu(n: u32, idle: u64, kernel: u64, user: u64, dpc: u64, interrupt: u64) -> Cpu {
+    Cpu {
+        n,
+        idle,
+        kernel,
+        user,
+        dpc,
+        interrupt,
+    }
+}
+
+fn cs(n: u32, busy_us: u64, dpc_us: u64, isr_us: u64) -> CpuSpent {
+    CpuSpent {
+        n,
+        busy_us,
+        dpc_us,
+        isr_us,
+    }
+}
+
+#[test]
+fn each_cpu_in_both_samples_shows_its_busy_dpc_and_interrupt_time_between() {
+    // 100 ns units; kernel holds idle, DPC and interrupt time as Windows
+    // counts it.
+    let mut before = sample(0, vec![], vec![]);
+    before.cpus = vec![
+        cpu(0, 1_000, 2_000, 500, 100, 50),
+        cpu(1, 0, 0, 0, 0, 0),
+        cpu(2, 5_000, 9_000, 1_000, 300, 200),
+        cpu(3, 9_000, 9_000, 0, 0, 0),
+        cpu(4, 1, 1, 1, 9, 1),
+        cpu(6, 0, 0, 0, 0, 0),
+    ];
+    let mut now = sample(152, vec![], vec![]);
+    now.cpus = vec![
+        // 1.5 ms all but idle: 0.9 ms threads, 0.4 ms DPCs, 0.2 ms ISRs.
+        cpu(0, 11_000, 22_000, 5_500, 4_100, 2_050),
+        // A CPU fully busy for 152 ms, all of it in one thread.
+        cpu(1, 0, 0, 1_520_000, 0, 0),
+        // Busy 123.4 ms, 12.3 ms of it in DPCs and 1.2 ms in interrupts.
+        cpu(2, 5_000, 1_232_000, 12_000, 123_300, 12_200),
+        // Idle all along: busy 0.
+        cpu(3, 1_529_000, 1_529_000, 0, 0, 0),
+        // A DPC counter that went back: no delta is true.
+        cpu(4, 2, 2, 2, 1, 2),
+        // New in this sample.
+        cpu(5, 0, 0, 0, 0, 0),
+    ];
+    let spent = cpu_spent(&before, &now);
+    assert_eq!(
+        spent,
+        vec![
+            cs(0, 1_500, 400, 200),
+            cs(1, 152_000, 0, 0),
+            cs(2, 123_400, 12_300, 1_200),
+            cs(3, 0, 0, 0),
+        ],
+        "CPU 4's DPC count went back and CPU 5 is new: both left out"
+    );
+    assert_eq!(
+        list_cpus(&spent),
+        "0:1.5/d0.4/i0.2, 1:152.0/d0.0/i0.0, 2:123.4/d12.3/i1.2, 3:0.0/d0.0/i0.0"
+    );
+    assert_eq!(list_cpus(&[]), "");
+    assert!(cpu_spent(&sample(0, vec![], vec![]), &now).is_empty());
+    assert!(cpu_spent(&before, &sample(1, vec![], vec![])).is_empty());
+}
+
+#[test]
+fn a_cpu_whose_idle_kernel_user_or_interrupt_count_went_back_is_left_out() {
+    let mut before = sample(0, vec![], vec![]);
+    before.cpus = vec![
+        cpu(0, 10, 10, 10, 10, 10),
+        cpu(1, 10, 10, 10, 10, 10),
+        cpu(2, 10, 10, 10, 10, 10),
+        cpu(3, 10, 10, 10, 10, 10),
+        cpu(4, 10, 10, 10, 10, 10),
+    ];
+    let mut now = sample(1, vec![], vec![]);
+    now.cpus = vec![
+        cpu(0, 9, 100, 100, 10, 10),
+        cpu(1, 100, 9, 100, 10, 10),
+        cpu(2, 10, 100, 9, 10, 10),
+        cpu(3, 10, 100, 100, 10, 9),
+        cpu(4, 10, 100, 100, 10, 10),
+    ];
+    assert_eq!(cpu_spent(&before, &now), vec![cs(4, 18, 0, 0)]);
+}
+
 /// The gatherer on the real Windows: bytes this process writes to a file
 /// (and reads back) between two samples show as its IO, a delta of the
 /// counters read in both.
@@ -305,6 +394,7 @@ fn sample(at_ms: u64, procs: Vec<Proc>, threads: Vec<Thread>) -> Sample {
         threads,
         daw: vec![],
         disks: vec![],
+        cpus: vec![],
     }
 }
 
@@ -518,6 +608,21 @@ fn a_spinning_thread_shows_in_this_process_and_by_its_name() {
     assert!(
         daw.iter().any(|s| s.name == "cpu-snap-test"),
         "the DAW's threads by its pid: {daw:?}"
+    );
+    // Every CPU of the group, numbered from 0, and the spinner's 300 ms
+    // busy on them (it spins on one CPU or moves between them).
+    let cpus = cpu_spent(&before, &now);
+    assert!(!cpus.is_empty(), "no CPU times");
+    assert!(
+        cpus.iter().map(|c| c.n).eq(0..cpus.len() as u32),
+        "{cpus:?}"
+    );
+    let busy: u64 = cpus.iter().map(|c| c.busy_us).sum();
+    assert!(busy >= 100_000, "the CPUs were busy {busy} us: {cpus:?}");
+    assert!(
+        cpus.iter()
+            .all(|c| c.dpc_us + c.isr_us <= c.busy_us + 15_625),
+        "DPC and interrupt time is part of busy, within a tick: {cpus:?}"
     );
 }
 
