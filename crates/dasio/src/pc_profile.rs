@@ -47,6 +47,9 @@
 //! - `[[device]]`: a device the PC does not need, held off (by its device
 //!   instance path, site data, dasio#181); `apply` disables it now and for
 //!   every boot, never one that can cut a network path ([`device`]).
+//! - `[[gpu_driver]]`: the oldest driver a maker's graphics card may run
+//!   on a PC with two graphics cards (dasio#296); a WARN, never applied
+//!   ([`gpu_driver`]).
 //!
 //! A site profile's `single_nic = true` makes the check name every
 //! physical adapter up beside the Dante NIC, and the Dante NIC not up
@@ -72,6 +75,7 @@ pub mod absent;
 mod baseline;
 pub mod device;
 pub mod device_keys;
+pub mod gpu_driver;
 pub mod hold;
 pub mod keep;
 pub mod layout;
@@ -93,6 +97,7 @@ pub use baseline::{
 };
 pub use device::{Adapter, DevState, DeviceEntry, Devices};
 pub use device_keys::PciDevice;
+pub use gpu_driver::GpuDriverEntry;
 pub use layout::{Layout, resolve};
 pub use nic_driver::NicDriverEntry;
 pub use os_text::{parse_bcdedit, parse_task_xml};
@@ -184,6 +189,10 @@ pub struct Profile {
     /// The devices that must be off ([`device`], dasio#181).
     #[serde(default)]
     pub device: Vec<DeviceEntry>,
+    /// The oldest graphics driver of a maker on a PC with two graphics
+    /// cards ([`gpu_driver`], dasio#296).
+    #[serde(default)]
+    pub gpu_driver: Vec<GpuDriverEntry>,
     /// Ini files this PC does not have: the baseline's and its own
     /// `[[ini]]` entries for them are left out (dasio#185: a PC whose
     /// Process Lasso dasio's keeper replaced).
@@ -226,6 +235,7 @@ impl Profile {
             + self.nic_driver.len()
             + self.nic_driver_deviation.len()
             + self.device.len()
+            + self.gpu_driver.len()
             + usize::from(self.others_affinity.is_some())
             + usize::from(self.single_nic)
     }
@@ -670,6 +680,9 @@ fn parse_with(text: &str, need_nic_guid: bool) -> Result<Profile, String> {
         nic_driver::validate(e)?;
     }
     nic_driver::validate_deviations(&p.nic_driver_deviation)?;
+    for e in &p.gpu_driver {
+        gpu_driver::validate(e)?;
+    }
     for (i, e) in p.device.iter().enumerate() {
         device::validate(e)?;
         if p.device[..i]
@@ -961,6 +974,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(networks::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, &p.nic_driver_deviation, r));
     out.extend(device::check(&p.device, r.devices()));
+    out.extend(gpu_driver::check(&p.gpu_driver, r));
     out
 }
 

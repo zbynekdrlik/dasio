@@ -16,7 +16,10 @@ paths:
   this came back every few weeks.
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
-  virtual adapter, 0x5). Decide on adapters: the virtual one lists no
+  virtual adapter, 0x5). With AMD's graphics driver 32.0.32031.5009 the songs
+  PC keeps `AMD Radeon 760M Graphics` attached with its lid closed (2560x1440,
+  no monitor under it, 19.12.2026): Windows draws, so the watch rightly
+  plugs nothing in. Decide on adapters: the virtual one lists no
   display under it, so a per-display check would plug it again and again. Out of the virtual
   display only after a real one stayed 30 s. Each plug-in call adds one
   display, and Windows cannot tell a virtual display that is there but

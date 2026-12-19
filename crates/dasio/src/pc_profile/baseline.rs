@@ -204,6 +204,19 @@ pub fn merge(base: &Profile, site: &Profile) -> Profile {
         .collect();
     device.extend(site.device.iter().cloned());
     out.device = device;
+    let mut gpu_driver: Vec<GpuDriverEntry> = base
+        .gpu_driver
+        .iter()
+        .filter(|b| {
+            !site
+                .gpu_driver
+                .iter()
+                .any(|s| s.vendor.eq_ignore_ascii_case(&b.vendor))
+        })
+        .cloned()
+        .collect();
+    gpu_driver.extend(site.gpu_driver.iter().cloned());
+    out.gpu_driver = gpu_driver;
     // The site's catch-all, else the baseline's (dasio#185).
     out.others_affinity = site
         .others_affinity
@@ -229,6 +242,7 @@ pub fn baseline_only(base: &Profile) -> Profile {
         nic_driver: Vec::new(),
         nic_driver_deviation: Vec::new(),
         device: Vec::new(),
+        gpu_driver: Vec::new(),
         no_ini: Vec::new(),
         others_affinity: None,
         single_nic: false,

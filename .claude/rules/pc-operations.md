@@ -131,6 +131,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   in every bundle). It runs `quit-live.ps1` first, which closes each Live window like the X button and never kills.
   Exit 2 = Live shows its save dialog: answer it by the save rule (Don't Save after tests), then run again.
   Never a bare `Restart-Computer` / `shutdown` while a Live runs (owner 6.12.2026: a repeated fail).
+- **Close Resolume Arena before a reboot** (the songs PC, 19.12.2026): with a composition running, `shutdown /r`
+  waited 4 minutes on its "Do you really want to quit?" dialog, and the PC's remote agent was already gone. Arena
+  starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
+  ran before.
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
   `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
   recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline
@@ -292,3 +296,28 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   not only restart the NIC: on alex-nb (26.11.2026) a NIC registry change was
   left in place by a script that only restarted.
 - **A NIC A/B on a USB Dante NIC (alex-nb, dstack#498, 11.12.2026):** a Dante subscription change for it (the RX keepalive flow off/on) goes through dcontroller (peer), never `netaudio` or dcontroller's HTTP API from dev1 (read-only proxy, 405). `Set-NetAdapterPowerManagement -SelectiveSuspend Disabled` leaves an RTL8153 reading Enabled: read the power plan's USB selective suspend (`powercfg /q SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226`) first. Send each change's exact UTC time to the reader before the next step (dsync could not tell a restore from a test change). Without the keepalive flow alex-nb's PTP was clean but its TX reached iem-mixer ~0.9 ms later (61 late in 25 min): the flow stays on.
+
+## The graphics driver (dasio#296)
+
+- **A PC with an AMD chip and a second graphics card (a gaming laptop: AMD + NVIDIA) needs AMD's driver
+  32.0.32031.5009 or newer before any remote shell work on it.** 32.0.21028.21 copies every new process's command line
+  into a 0x480-byte kernel buffer with no bound: 318 characters fit, and every remote shell call is longer. The songs
+  PC stopped with a blue screen five times, 16.-18.12.2026 (0x3B, the pool manager `RtlpHpVsChunkSplit` /
+  `RtlpHpVsChunkFree`, the crash seconds or hours after the write). `dasio pc-profile check` names such a driver
+  (`[[gpu_driver]]`, `pc-profile.md`); before dasio is there, read `DriverDesc` and `DriverVersion` of
+  `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000`, `0001`, ... with RegRead,
+  which starts no process. A key there can belong to a card that is gone.
+- With one graphics card the code does not run: mbc has the same copy in its driver (31.0.21923.11000), takes remote
+  calls all day and has no crash dump. FOH has one AMD card, dsg an Intel one. Nothing to change there.
+- **Installing it** (19.12.2026, 41 s plus a reboot):
+  1. AMD's download answers only with the header `Referer: https://www.amd.com/`. Compare the file with the MD5 on
+     AMD's page and read its signature.
+  2. Unpack only `Packages/Drivers/Display/WT6A_INF` with Windows' own `tar.exe`; AMD's setup would add its programs.
+  3. As SYSTEM: `pnputil /add-driver <folder>\u0206916.inf /install`. It stages the package's other INFs itself.
+     `Win32_PnPSignedDriver` shows the old version until the reboot.
+  4. `dasio pc-profile apply` as SYSTEM: the driver turns `AMD External Events Utility` and `AMD Crash Defender Service`
+     on again and drops the card's interrupt policy. Then one reboot for both, and `dasio pc-profile check`.
+  5. Delete the old packages with `pnputil /delete-driver <oem inf>` (no `/force`; it refuses one a device still uses).
+- **A kernel dump is read first, not last.** The first dump held the answer: the overwritten pool block carried the
+  remote shell's own command line as UTF-16 text. On a pool corruption (0x3B, 0x139, 0x13A, 0x19) look at the
+  neighbouring blocks' text (`!pool`, `db`) and their tag before swapping drivers or testing RAM.
