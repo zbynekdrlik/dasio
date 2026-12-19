@@ -186,37 +186,33 @@ paths:
   app's next start.
 - dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
   9 min, lost 0.
-- The ring is OFF on mbc since 19.12.2026 09:44Z (dasio#24). No new trial
-  before dstack#464 explains the TX oversleep below. After that it stays
-  on only if the before/after check below shows no more RX gap lines and
-  TX restarts than without it.
-  - The trial ran dasio 0.1.222 (build 2659679) with dstack v0.6.304, copy
-    mode, 6 RX flows, from 08:12Z. The reader lost nothing (172 M packets
-    by 09:05Z, lost 0, full_reads 0).
-  - Single TX restarts: `the TX schedule starts again` on the flow to the
-    stream box (TX slot 1), 7 lines in 1.5 h. Each had about one 15.6 ms
-    tick of oversleep. The 10 h before (from 18.12 22:27Z) had none.
-  - The stream box got late frames (holes) at 4 of those 7. camera-box's
-    release E2E failed on its program audio.
-  - What the ring showed: mbc's whole-PC RX gaps (all flows at once,
-    ~2.3 ms, `socket_drops=0`) were missing in the ring too. So, unless
-    Tagged or TooBig (not read, below) counted them, they were lost or
-    damaged below the filter: the USB NIC, its USB controller, the cable
-    or the switch (not one sender: every flow at once).
-  - This says where the frames were lost, not why, so it does not clear
-    our filter. `RX packets missing from a flow` lines: 24-98 per 10 min
-    with the ring on, 0 in the 82 min after it went off (to 11:07Z,
-    camera-box's release E2E running and green). One suspect: the copy
-    work in the receive path holds the USB NIC's receive long enough to
-    overflow it.
-  - It does not prove that the ring caused the gaps either:
-    - they had risen before it went on: 124 lines in the 12 h to 08:00Z,
-      then 32 in 08:00-08:12Z, ring off, an E2E running;
-    - the stop that switched it off also reloaded the filter, restarted
-      dasio and dlisten and brought dasio 0.1.229.
-  - Not read in that trial: the filter's Tagged, BadChecksum and TooBig
-    (`rxring.ps1 status`). Such frames skip the ring and go up, so read
-    them next time.
+- The ring is OFF on mbc. Two trials went wrong with the same versions
+  (dasio 0.1.222, dstack v0.6.304, copy mode); the second only repeated
+  the first. Before touching RxRingEnable read dasio#27 and dstack#464.
+  - 18.12.2026 11:05-11:21Z, 5 RX flows: `RX packets missing from a flow`
+    on all flows at once every ~3 min, 35 lines in 16 min, audible tone
+    breaks, no TX restart. On sockets after it, the same version: 0 lines
+    in 30 min.
+  - 19.12.2026 08:12-09:44Z, 6 RX flows: 24-98 such lines per 10 min, and
+    7 single `the TX schedule starts again` lines on the flow to the
+    stream box, each about one 15.6 ms tick of oversleep. The stream box
+    got late frames (holes) at 4 of those 7 and camera-box's release E2E
+    failed. On sockets after it (dasio 0.1.229): 0 and 0 in 82 min, an E2E
+    running.
+  - So the gaps came with the ring both times. Something else can bring
+    them too: 10 lines at 18.12 10:31Z (files copied to mbc) and 32 in
+    19.12 08:00-08:12Z (an E2E running), both with the ring off.
+  - Where the frames go is open. dstack's reader counted no loss (19.12:
+    172 M packets by 09:05Z, lost 0, full_reads 0). The filter's own probe
+    delivered every frame on 16.12 (15.8 M in 480 s). That points between
+    the ring and the reader's placement, but does not prove it.
+  - No third trial before dstack#464 names the cause and a version that
+    fixes it, except a measuring run dstack asks for. Then one trial by
+    the before/after check below. The ring goes on for good only if that
+    shows no more gap lines and no more TX restarts than without it.
+  - The filter's Tagged, BadChecksum and TooBig were not read in either
+    trial. Such frames skip the ring and go up. Next time read
+    `rxring.ps1 status` every 30 s.
     - BadChecksum > 0 (only frames whose headers still match a table): a
       good Ethernet CRC, but the NIC's own IP/UDP checksum check failed.
       The frame was damaged inside the NIC before that check, or before
@@ -256,7 +252,7 @@ paths:
     Count the last hour before the switch on its own, so a rise that
     began earlier shows.
   - Compare hours with a camera-box E2E only with such hours, and idle
-    hours with idle ones.
+    hours with idle ones. So each span needs a full hour of the same kind.
   - Read every receiver of the PC's TX flows: dcontroller's late history
     (`/api/history/{device}`) and the receiver's own missing-packet
     lines. On mbc, also ask camera-box for the stream box's holes.
