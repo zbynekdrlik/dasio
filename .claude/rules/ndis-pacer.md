@@ -201,14 +201,23 @@ paths:
     Tagged or TooBig (not read, below) counted them, they were lost or
     damaged below the filter: the USB NIC, its USB controller, the cable
     or the switch (not one sender: every flow at once).
+  - That does not clear our filter. `RX packets missing from a flow`
+    lines per 10 min: 24-98 with the ring on, 0 in the 82 min after it
+    went off (09:45-11:07Z, camera-box's release E2E running and green).
+    One suspect: the copy work in the receive path holds the USB NIC's
+    receive long enough to overflow it.
+  - The ring is not shown to be the gaps' only cause. They had risen
+    before it went on (11 lines from 07:50Z, 32 from 08:00Z), and the
+    09:45Z stop also restarted dasio and brought 0.1.229.
   - Not read in that trial: the filter's Tagged, BadChecksum and TooBig
     (`rxring.ps1 status`). Such frames skip the ring and go up, so read
     them next time.
     - BadChecksum > 0 (only frames whose headers still match a table): a
-      good Ethernet CRC, but the NIC's own IP/UDP checksum check failed. The frame was damaged inside the NIC before
-      that check, or before the last CRC was written (the sender, a
-      switch that rewrote it). Damage after the NIC's check (USB
-      transfer, driver) is never flagged.
+      good Ethernet CRC, but the NIC's own IP/UDP checksum check failed.
+      The frame was damaged inside the NIC before that check, or before
+      the last CRC was written (the sender, a switch that rewrote it).
+      Damage after the NIC's check (USB transfer, driver) is never
+      flagged.
     - Tagged or TooBig > 0: frames the ring left out.
     - All 0: the frames never reached the filter (NIC, USB, switch, or a
       CRC failure: the NIC drops those, so read its receive errors). Or
@@ -234,7 +243,8 @@ paths:
   - Over at least 10 h before, count single `the TX schedule starts
     again` lines (one line, about a tick of oversleep) per TX slot. List
     the dstack#534 bursts apart: that line every ~34 ms for ~0.5 s.
-  - Count the same for at least an hour with the ring on, and compare per
+  - Count the `RX packets missing from a flow` lines over the same hours.
+  - Count both for at least an hour with the ring on, and compare per
     hour. Both spans with, or both without, a camera-box E2E.
   - Read every receiver of the PC's TX flows: dcontroller's late history
     (`/api/history/{device}`) and the receiver's own missing-packet
