@@ -40,6 +40,11 @@ fn an_app_the_catch_all_had_first_still_goes_to_the_daw_s() {
     assert_eq!(app_wanted(&p, "Arena.exe", ALL, ALL), Some(0xFF0));
     assert_eq!(app_wanted(&p, "Arena.exe", 0x7, ALL), None);
     assert_eq!(app_wanted(&p, "Arena.exe", 0xFF0, ALL), None);
+    // The catch-all on the DAW's CPUs themselves: there already, so nothing
+    // is set (or it would be set again every pass, then given up).
+    let p = pc("others_affinity = \"{daw}\"\n", 12);
+    assert_eq!(app_wanted(&p, "Arena.exe", 0xFF0, ALL), None);
+    assert_eq!(app_wanted(&p, "Arena.exe", ALL, ALL), Some(0xFF0));
 }
 
 #[test]

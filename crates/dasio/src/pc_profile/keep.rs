@@ -274,7 +274,8 @@ pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64
         return None;
     }
     let daw = p.layout.as_ref()?.daw_mask().ok()?;
-    (daw & !system == 0 && daw.count_ones() * 2 >= system.count_ones()).then_some(daw)
+    let fits = daw & !system == 0 && daw.count_ones() * 2 >= system.count_ones();
+    (fits && found != daw).then_some(daw)
 }
 
 /// The app each of the PC's instances serves now, as instance and process
