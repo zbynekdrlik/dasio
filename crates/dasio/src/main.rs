@@ -626,7 +626,8 @@ fn pc_networks(_ip: std::net::Ipv4Addr) -> ExitCode {
 
 /// `dasio pc-profile keep` (dasio#185, the `dasio-pc-keep` SYSTEM task
 /// install.ps1 registers): every running process of each `[[process]]`
-/// entry gets the entry's affinity and priority class, and every other
+/// entry gets the entry's affinity and priority class, an app that plays
+/// through an instance the DAW's CPUs (dasio#296), and every other
 /// process still on every CPU the profile's `others_affinity`, every
 /// [`keep::EVERY_MS`](dasio::pc_profile::keep::EVERY_MS), what Process
 /// Lasso did. Runs until stopped, on the system CPUs below normal; reloads

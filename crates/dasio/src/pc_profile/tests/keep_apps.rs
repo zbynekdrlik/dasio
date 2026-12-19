@@ -33,6 +33,16 @@ fn an_app_on_every_cpu_goes_to_the_daw_s() {
 }
 
 #[test]
+fn an_app_the_catch_all_had_first_still_goes_to_the_daw_s() {
+    // Pinned before it attached, or started from a pinned desktop.
+    let p = pc("others_affinity = \"{system}\"\n", 12);
+    assert_eq!(app_wanted(&p, "Arena.exe", 0x3, ALL), Some(0xFF0));
+    assert_eq!(app_wanted(&p, "Arena.exe", ALL, ALL), Some(0xFF0));
+    assert_eq!(app_wanted(&p, "Arena.exe", 0x7, ALL), None);
+    assert_eq!(app_wanted(&p, "Arena.exe", 0xFF0, ALL), None);
+}
+
+#[test]
 fn an_entry_s_affinity_wins_and_one_without_it_does_not() {
     let named = pc(
         "[[process]]\nexe = \"arena.EXE\"\naffinity = \"0x30\"\n",

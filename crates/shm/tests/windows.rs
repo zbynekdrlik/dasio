@@ -180,15 +180,15 @@ fn any_signed_in_user_reaches_the_objects() {
 #[test]
 fn the_app_with_the_buffers_is_read_without_a_section() {
     // dasio#296: the process keeper asks by instance number only.
-    assert_eq!(shm::host_pid(96).unwrap(), 0, "no directory yet");
-    let device = Shared::create(96, Shape::new(1, 1, 32).unwrap(), 96_000, (56, 40)).unwrap();
-    assert_eq!(shm::host_pid(96).unwrap(), 0, "no app");
-    let driver = Shared::open(96).unwrap();
+    assert_eq!(shm::host_pid(87).unwrap(), 0, "no directory yet");
+    let device = Shared::create(87, Shape::new(1, 1, 32).unwrap(), 96_000, (56, 40)).unwrap();
+    assert_eq!(shm::host_pid(87).unwrap(), 0, "no app");
+    let driver = Shared::open(87).unwrap();
     driver.set_host_pid(4242);
-    assert_eq!(shm::host_pid(96).unwrap(), 4242);
+    assert_eq!(shm::host_pid(87).unwrap(), 4242);
     assert_eq!(device.host_pid(), 4242);
     driver.set_host_pid(0);
-    assert_eq!(shm::host_pid(96).unwrap(), 0);
+    assert_eq!(shm::host_pid(87).unwrap(), 0);
 }
 
 #[test]

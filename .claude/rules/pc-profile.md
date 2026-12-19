@@ -127,8 +127,8 @@ paths:
   dasio's or the DAW's (dsg's receive DPCs on its pump CPU: to_asio
   underruns, dasio#120). 32 CPUs = 2, 12 = 0, 4 = 0 (0.1.233; before it
   1-3, 1 and 0).
-  **Windows runs RSS on a core's first thread only and moves a range that
-  holds none up to the next one** (dasio#296, 19.12.2026, read back on the
+  **Windows runs RSS on a core's first thread only (an even CPU with two
+  threads a core) and moves a range that holds none up to the next one** (dasio#296, 19.12.2026, read back on the
   songs PC): 0-3 with 2 processors ran on 0 and 2, 1-3 with 3 on 2 alone,
   1-1 on CPU 2, dasio's pump: 17,400 receive DPCs a second, 32 % of that
   CPU, and 14-20 seconds a minute with an overrun against 2 after the move
@@ -593,13 +593,18 @@ paths:
 - **An app that plays through an instance goes on the DAW's CPUs by itself**
   (dasio#296, 0.1.233+, `keep::app_wanted`): the keeper asks each
   instance's directory for the app's process id (`shm::host_pid`) and gives
-  it `{daw}` while it runs on EVERY CPU. No entry needed; one that names an
+  it `{daw}` while it runs on EVERY CPU or on `others_affinity`'s (the
+  catch-all pins an app before it attaches, and one started from a pinned
+  desktop is born there). No entry needed for it; one that names an
   affinity wins, an app on any other mask is left alone, and so is one on a
-  PC whose DAW part is under half of its CPUs (4 CPUs). It runs before the
-  catch-all. Found on the songs PC: Resolume without an entry ran its audio
+  PC whose DAW part is under half of its CPUs (4 CPUs) or with more than one
+  processor group. The check has no line for it: read `pc-keep.log` (`it
+  plays through instance N`). Found on the songs PC: Resolume without an entry ran its audio
   thread on the system CPUs under the NIC's interrupts and on dasio's own:
-  its longest callback was 3.3 ms against 1.4 ms on 4-11 (block 64 at
-  96 kHz), and 98 late blocks in 3 min against 3 in 2 min.
+  its longest callback was 2.9-4.1 ms a minute against 1.6 ms on 4-11 with
+  remote shells running in both (block 64 at 96 kHz), and 98 late blocks in
+  3 min against 3 in 2 min; with no remote shell 1.1 ms and 0 late. Judge
+  such a PC by its `counters-<date>.csv` minutes without a remote command.
 - **The keeper's catch-all** (dasio#185, Lasso's `*,0,0-1` on mbc; needs
   dasio 0.1.141+, an older dasio refuses the whole profile): the site
   profile's top-level `others_affinity = "{system}"` (a hex mask or a
@@ -620,9 +625,10 @@ paths:
   never touched (that is why it is not `ReservedCpuSets`).
   - A child inherits its parent's mask, as under Lasso: a DAW started from
     a pinned explorer or task begins on the catch-all's CPUs. Only an
-    entry's `affinity` moves it (within one pass), so with
-    `others_affinity` every DAW needs an affinity entry (`{daw}`), never
-    only the baseline's integrity one; what it started before the move,
+    entry's `affinity` moves it (within one pass), or, since 0.1.233, its
+    playing through an instance (the rule above); a DAW on another card needs
+    an affinity entry (`{daw}`), never only the baseline's integrity one;
+    what it started before the move,
     and every child of an entry's process (mbc's Ableton Index on Live's
     4-11), keeps that mask: name such a child in an entry to move it
     (FOH: crashpad_handler, max helper).

@@ -175,7 +175,7 @@ impl Fights {
 /// The log line of a process given up.
 pub fn gave_up_line(exe: &str, pid: u32) -> String {
     format!(
-        "gave up keeping {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times in {} min; the PC profile check shows what differs",
+        "gave up keeping {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times in {} min; it stays as it is until it starts again (what differs from an entry shows in the PC profile check)",
         FIGHT_WINDOW_MS / 60_000
     )
 }
@@ -233,8 +233,9 @@ pub fn dasio_exe(exe: &str) -> bool {
 /// `Registry`, `Memory Compression`, `Secure System`, `vmmem`) have no
 /// image file. A child inherits its parent's mask, though: a DAW started
 /// from a pinned explorer begins on the catch-all's CPUs, and only an
-/// entry's `affinity` moves it (within one pass; what it started before
-/// stays there, a mask of its own).
+/// entry's `affinity` or playing through an instance ([`app_wanted`]) moves
+/// it (within one pass; what it started before stays there, a mask of its
+/// own).
 pub fn catch_all_takes(p: &Profile, exe: &str, pid: u32, own: u32) -> bool {
     pid != own
         && exe.to_ascii_lowercase().ends_with(".exe")
@@ -249,22 +250,27 @@ pub fn catch_all_takes(p: &Profile, exe: &str, pid: u32, own: u32) -> bool {
 ///
 /// The songs PC's Resolume had no `[[process]]` entry, so its audio thread
 /// ran on the system CPUs under the NIC's interrupts and on dasio's own:
-/// its longest callback was 3.3 ms against 1.4 ms on the DAW's CPUs.
+/// its longest callback was 2.9 to 4.1 ms a minute against 1.6 ms on the
+/// DAW's CPUs.
 ///
-/// Only while the app runs on EVERY CPU: one on another mask was put there
-/// (by itself, an entry, `others_affinity` or its parent). Never one whose
-/// entry names an affinity, a dasio exe or the [`NEVER`] list: a crashed
-/// app's id stays until the next app attaches, so it may be another
-/// process's by now (that one loses the other CPUs, nothing more). On a PC
-/// whose DAW part is under half of its CPUs (4 CPUs: one) the app keeps
-/// them all.
+/// Only from EVERY CPU or from `others_affinity`'s CPUs: the catch-all pins
+/// an app before it attaches, and one started from a pinned desktop is born
+/// there. Any other mask was put there on purpose (by the app itself or an
+/// entry). Never one whose entry names an affinity, a dasio exe or the
+/// [`NEVER`] list.
+///
+/// A crashed app's id stays in the directory until the next app attaches:
+/// a process that got the same id meanwhile runs on the DAW's CPUs until it
+/// ends. On a PC whose DAW part is under half of its CPUs (4 CPUs: one) the
+/// app is not moved here; the catch-all still takes it.
 pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64> {
     let named = p
         .process
         .iter()
         .any(|e| e.affinity.is_some() && e.exe.eq_ignore_ascii_case(exe));
     let never = NEVER.iter().any(|n| n.eq_ignore_ascii_case(exe));
-    if found != system || named || never || dasio_exe(exe) {
+    let free = found == system || others(p, system).ok().flatten() == Some(found);
+    if !free || named || never || dasio_exe(exe) {
         return None;
     }
     let daw = p.layout.as_ref()?.daw_mask().ok()?;

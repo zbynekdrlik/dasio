@@ -991,9 +991,9 @@ fn sleeper() -> std::process::Child {
 #[test]
 fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
     // dasio#296: the songs PC's Resolume had no entry and ran on every CPU.
-    // Two processes of the runner: the one an instance serves moves, also
-    // past the catch-all, which takes the other; a second pass sets and
-    // logs nothing.
+    // Two processes of the runner. The one an instance serves moves before
+    // the catch-all, which takes the other; a second pass sets and logs
+    // nothing; the other attaches after the catch-all had it and moves too.
     use dasio::pc_profile::{
         keep::Fights,
         parse, resolve,
@@ -1025,6 +1025,8 @@ fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
     let mut failed = std::collections::HashSet::new();
     let lines = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 0);
     let again = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 2_000);
+    let late = [(1, other.id())];
+    let attached = pass_over(&p, &procs, &late, &mut fights, &mut failed, 4_000);
     for c in [&mut app, &mut other] {
         c.kill().unwrap();
         c.wait().unwrap();
@@ -1043,6 +1045,13 @@ fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
         ]
     );
     assert_eq!(again, Vec::<String>::new());
+    assert_eq!(
+        attached,
+        [format!(
+            "kept powershell.exe (pid {}): affinity 0x{system:X} -> 0x{daw:X} (it plays through instance 1)",
+            other.id()
+        )]
+    );
 }
 
 #[test]

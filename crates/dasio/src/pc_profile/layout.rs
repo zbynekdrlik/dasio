@@ -93,8 +93,10 @@ impl Layout {
     /// the per-packet receive DPCs stay off dasio's pump (dsg 16.11:
     /// to_asio underruns ~10/10 min -> 0, dasio#120).
     ///
-    /// Both ends are a core's first thread (an even CPU): Windows runs RSS
-    /// on no other and moves a range that holds none up to the next one.
+    /// Both ends are a core's first thread: Windows runs RSS on no other
+    /// and moves a range that holds none up to the next one. With two
+    /// threads a core, as on every dasio PC but the 4-CPU one, that is an
+    /// even CPU; without them an even CPU is a core as any other.
     /// The songs PC's range 1-1 (12 CPUs) ran on CPU 2, dasio's pump:
     /// 17,400 receive DPCs a second, 32 % of it (dasio#296, 19.12.2026).
     /// Without CPU 0 when another system core is there: every timer DPC

@@ -343,8 +343,10 @@ pub fn pass_over(
             k.record(&e.exe, *pid, changed, err);
         }
     }
-    // Before the catch-all, which takes a process on every CPU too.
-    for (instance, app) in apps {
+    // Before the catch-all, which takes a process on every CPU too. Not on
+    // a PC of more than one processor group: a mask names one group's CPUs.
+    let one_group = system_mask();
+    for (instance, app) in apps.iter().filter(|_| one_group.is_some()) {
         let Some((pid, exe)) = procs.iter().find(|(pid, _)| pid == app) else {
             continue;
         };
@@ -369,7 +371,7 @@ pub fn pass_over(
     }
     // A mask naming a CPU the PC lacks is said once, at the profile load
     // (`keep::others_loaded`), never once per process.
-    if let Some(want) = system_mask().and_then(|s| others(p, s).ok().flatten()) {
+    if let Some(want) = one_group.and_then(|s| others(p, s).ok().flatten()) {
         let own = std::process::id();
         for (pid, exe) in procs
             .iter()
