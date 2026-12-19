@@ -2,7 +2,9 @@
 //! the songs PC's Resolume had no entry and ran on every CPU).
 
 use super::*;
-use crate::pc_profile::keep::{NEVER, app_line, app_wanted, apps};
+use crate::pc_profile::keep::{
+    NEVER, app_line, app_wanted, apps, sound_held, sound_line, sound_low,
+};
 
 /// The songs PC: 12 CPUs, 1 instance (system 0-1, dasio 2-3, DAW 4-11).
 const ALL: u64 = 0xFFF;
@@ -106,5 +108,48 @@ fn the_line_names_the_app_the_move_and_the_instance() {
     assert_eq!(
         app_line("Arena.exe", 16740, 1, ALL, 0xFF0),
         "kept Arena.exe (pid 16740): affinity 0xFFF -> 0xFF0 (it plays through instance 1)"
+    );
+}
+
+#[test]
+fn the_sound_thread_of_an_app_without_a_priority_is_raised() {
+    // dasio#296: Resolume's decode threads ran at 15 beside the sound thread
+    // at 15, which waited up to 4.5 ms for a CPU at every song change.
+    let p = pc(
+        "[[process]]\nexe = \"Live.exe\"\npriority = \"high\"\nwhy = \"x\"\n\
+         [[process]]\nexe = \"Arena.exe\"\naffinity = \"{daw}\"\nwhy = \"x\"\n",
+        12,
+    );
+    for exe in ["Arena.exe", "a.exe"] {
+        assert!(sound_held(&p, exe), "{exe}");
+    }
+    // An entry's priority says how the app runs, its threads included.
+    for exe in NEVER
+        .iter()
+        .chain(&["live.EXE", "dasio.exe", "dasio-x.exe"])
+    {
+        assert!(!sound_held(&p, exe), "{exe}");
+    }
+}
+
+#[test]
+fn only_a_time_critical_thread_outside_the_realtime_class_is_low() {
+    // 24: raised already; 31: an app in the realtime class.
+    for (base, low) in [
+        (15, true),
+        (14, false),
+        (16, false),
+        (24, false),
+        (31, false),
+    ] {
+        assert_eq!(sound_low(base), low, "{base}");
+    }
+}
+
+#[test]
+fn the_sound_line_names_the_app_the_thread_and_the_instance() {
+    assert_eq!(
+        sound_line("Arena.exe", 16740, 1, 17220, 15),
+        "kept Arena.exe (pid 16740): sound thread 17220 priority 15 -> 24 (it plays through instance 1)"
     );
 }

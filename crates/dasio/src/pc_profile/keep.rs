@@ -278,6 +278,38 @@ pub fn app_wanted(p: &Profile, exe: &str, found: u64, system: u64) -> Option<u64
     (fits && found != daw).then_some(daw)
 }
 
+/// The name the ASIO driver gives its sound thread in the app's process.
+pub const SOUND_THREAD: &str = "dasio";
+
+/// The base priority the keeper gives an app's sound thread: in MMCSS's own
+/// range for a "Pro Audio" thread, above every thread of an app outside the
+/// realtime class (1-15).
+pub const SOUND_PRIORITY: i32 = 24;
+
+/// What `THREAD_PRIORITY_TIME_CRITICAL` gives a thread in every class but
+/// the realtime one.
+const TIME_CRITICAL_BASE: i32 = 15;
+
+/// Whether the keeper raises the sound thread of `exe`, an app that plays
+/// through an instance (dasio#296).
+pub fn sound_held(p: &Profile, exe: &str) -> bool {
+    let _ = (p, exe);
+    false
+}
+
+/// Whether a thread at `base`, its base priority, may be the app's sound
+/// thread not raised yet.
+pub fn sound_low(base: i32) -> bool {
+    let _ = (base, TIME_CRITICAL_BASE);
+    false
+}
+
+/// The log line of an app's sound thread `tid` raised from `from`.
+pub fn sound_line(exe: &str, pid: u32, instance: u32, tid: u32, from: i32) -> String {
+    let _ = (exe, pid, instance, tid, from);
+    String::new()
+}
+
 /// The app each of the PC's instances serves now, as instance and process
 /// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
 /// directory cannot be read, has none.
