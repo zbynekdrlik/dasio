@@ -404,22 +404,25 @@ fn site_instances_reads_the_site_file_or_one() {
 }
 
 #[test]
-fn rss_takes_the_system_cpus_without_cpu_0_when_there_are_two_or_more() {
-    // FOH 32: system 0-3, RSS 1-3 (3 CPUs); mbc 12: system 0-1, RSS 1;
-    // dsg 4: system 0 alone, RSS 0 (its hand values, dasio#120).
-    assert_eq!(Layout::of(32, 2).rss_span(), (1, 3));
-    assert_eq!(Layout::of(32, 2).rss_cpus(), 3);
-    assert_eq!(Layout::of(12, 1).rss_span(), (1, 1));
+fn rss_takes_the_first_threads_of_the_system_cores_without_core_0_when_there_are_more() {
+    // Windows uses only a core's first thread for RSS and moves a range
+    // holding none up to the next one: the songs PC (12 CPUs) with CPU 1
+    // ran its receive DPCs on CPU 2, dasio's pump (dasio#296, 19.12.2026).
+    assert_eq!(Layout::of(12, 1).rss_span(), (0, 0));
     assert_eq!(Layout::of(12, 1).rss_cpus(), 1);
+    // 32 CPUs: system 0-3, so core 1 = CPU 2. 4 CPUs: system 0 alone.
+    assert_eq!(Layout::of(32, 2).rss_span(), (2, 2));
+    assert_eq!(Layout::of(32, 2).rss_cpus(), 1);
     assert_eq!(Layout::of(4, 1).rss_span(), (0, 0));
     assert_eq!(Layout::of(4, 1).rss_cpus(), 1);
-    // The edges of "two or more": 8 CPUs = 1 system CPU, 9 = 2.
-    assert_eq!(Layout::of(8, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(9, 1).rss_span(), (1, 1));
+    // The edge of "more": 16 CPUs = 2 system CPUs, 17 = 3 (core 1's first
+    // thread is the last of them).
+    assert_eq!(Layout::of(16, 1).rss_span(), (0, 0));
+    assert_eq!(Layout::of(17, 1).rss_span(), (2, 2));
     // No CPU count read, and one full processor group.
     assert_eq!(Layout::of(0, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(128, 1).rss_span(), (1, 7));
-    assert_eq!(Layout::of(128, 1).rss_cpus(), 7);
+    assert_eq!(Layout::of(128, 1).rss_span(), (2, 6));
+    assert_eq!(Layout::of(128, 1).rss_cpus(), 3);
 }
 
 #[test]
@@ -429,14 +432,21 @@ fn rss_never_reaches_dasio_s_or_the_daw_s_cpus() {
             let l = Layout::of(cpus, instances);
             let (first, last) = l.rss_span();
             assert!(first <= last, "{cpus}/{instances}");
+            // Both ends are a core's first thread, so Windows moves neither.
+            assert_eq!((first % 2, last % 2), (0, 0), "{cpus}/{instances}");
             let mask = ((1u64 << (last - first + 1)) - 1) << first;
-            assert_eq!(mask.count_ones(), l.rss_cpus(), "{cpus}/{instances}");
+            let first_threads = mask & 0x5555_5555_5555_5555;
+            assert_eq!(
+                first_threads.count_ones(),
+                l.rss_cpus(),
+                "{cpus}/{instances}"
+            );
             assert_eq!(mask & !l.system_mask(), 0, "{cpus}/{instances}");
             assert_eq!(mask & l.dasio_cpus_mask(), 0, "{cpus}/{instances}");
             if let Ok(daw) = l.daw_mask() {
                 assert_eq!(mask & daw, 0, "{cpus}/{instances}");
             }
-            assert_eq!(mask & 1 == 0, l.system >= 2, "{cpus}/{instances}");
+            assert_eq!(mask & 1 == 0, l.system >= 3, "{cpus}/{instances}");
         }
     }
 }
@@ -456,10 +466,10 @@ fn resolve_puts_the_rss_range_in_as_strings() {
             .collect::<Vec<_>>()
     };
     let s = |v: &str| Value::String(v.into());
-    assert_eq!(values(32), [s("1"), s("3"), s("3")]);
-    assert_eq!(values(12), [s("1"), s("1"), s("1")]);
+    assert_eq!(values(32), [s("2"), s("2"), s("1")]);
+    assert_eq!(values(12), [s("0"), s("0"), s("1")]);
     assert_eq!(values(4), [s("0"), s("0"), s("1")]);
-    assert_eq!(values(64), [s("1"), s("7"), s("7")]);
+    assert_eq!(values(64), [s("2"), s("6"), s("3")]);
 }
 
 #[test]
@@ -487,8 +497,8 @@ fn the_shipped_baseline_puts_the_dante_nic_s_rss_on_the_system_cpus() {
         })
     };
     let s = |v: &str| Value::String(v.into());
-    assert_eq!(get(32, 2), [s("1"), s("3"), s("3")], "FOH");
-    assert_eq!(get(12, 1), [s("1"), s("1"), s("1")], "mbc");
+    assert_eq!(get(32, 2), [s("2"), s("2"), s("1")], "FOH");
+    assert_eq!(get(12, 1), [s("0"), s("0"), s("1")], "mbc, the songs PC");
     assert_eq!(get(4, 1), [s("0"), s("0"), s("1")], "dsg");
     // apply says it restarts the NIC, as for every NIC property.
     let a = Action::Reg {
@@ -523,6 +533,6 @@ fn a_site_s_own_rss_values_win_over_the_computed_ones() {
         want_reg(all[0]).unwrap()
     };
     assert_eq!(one("*RssBaseProcNumber"), Value::String("0".into()));
-    assert_eq!(one("*RssMaxProcNumber"), Value::String("3".into()));
-    assert_eq!(one("*MaxRssProcessors"), Value::String("3".into()));
+    assert_eq!(one("*RssMaxProcNumber"), Value::String("2".into()));
+    assert_eq!(one("*MaxRssProcessors"), Value::String("1".into()));
 }
