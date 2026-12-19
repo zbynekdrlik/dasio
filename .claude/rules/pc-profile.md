@@ -621,7 +621,7 @@ paths:
     engine, waited 0.7-4.5 ms for a CPU, 14 times in 45 ms. Seven song
     changes a minute with BlinderKitten running, the thread's priority
     changed every minute: at 15 118 and 131 missed blocks a minute, at 24 no
-    burst started in three minutes (the process above normal: 0 as well).
+    burst started in three minutes.
   - Alternate the settings minute by minute in such a comparison: one minute
     each gave 133 once and 5 another time for the same setting. A burst that
     began just before the change is counted in the next minute, so read the

@@ -297,11 +297,11 @@ const TIME_CRITICAL_BASE: i32 = 15;
 /// The driver asks for a time-critical thread, as the ASIO SDK wants. That
 /// is 15 outside the realtime class, and a HIGH app's own busy threads are
 /// boosted to 15 too: at a song change the songs PC's Resolume kept every
-/// CPU of the DAW busy with clip decoding, its sound thread waited up to
-/// 4.5 ms for one, and 88 to 133 blocks a minute were missed (0 with the
-/// thread at [`SOUND_PRIORITY`]). MMCSS would lift it, but it is off on
-/// dasio's PCs (dasio#1), and an app cannot lift it itself: above 15 needs
-/// a privilege a medium process lacks.
+/// CPU of the DAW busy with clip decoding, and its sound thread waited up to
+/// 4.5 ms for one. With the priority changed every minute it missed 118 and
+/// 131 blocks a minute at 15 and none at [`SOUND_PRIORITY`]. MMCSS would
+/// lift it, but it is off on dasio's PCs (dasio#1), and an app cannot lift
+/// it itself: above 15 needs a privilege a medium process lacks.
 ///
 /// Never one whose entry names a `priority` (it says how the app runs, its
 /// threads included), a dasio exe or the [`NEVER`] list.
