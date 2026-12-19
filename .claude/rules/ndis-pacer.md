@@ -186,20 +186,27 @@ paths:
   app's next start.
 - dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
   9 min, lost 0.
-- The ring is OFF on mbc since 19.12.2026 09:44Z; keep it off until
-  dstack#464 explains why (dasio#24). On from 08:12Z with copy mode and
-  6 pairs, it lost nothing (172 M packets).
-  - But mbc's TX schedule to stream-snv restarted 7 times in 1.5 h,
-    about one 15.6 ms tick of oversleep each. The 10 h before had none.
-  - stream-snv got holes at those seconds and camera-box's release E2E
-    failed.
-  - Before switching the ring on anywhere, count `the TX schedule starts
-    again` over the hours before. Then count it again for an hour with
-    the ring on, and ask camera-box for stream-snv's holes from the PC.
-  - What the ring did prove: mbc's whole-PC RX gaps (all flows at once,
-    ~2.3 ms, `socket_drops=0`) are missing in the ring too. So they are
-    lost below the filter: the USB NIC, its USB controller or the switch.
-    `Get-NetAdapterStatistics` showed 0 discards meanwhile.
+- The ring is OFF on mbc since 19.12.2026 09:44Z. Keep it off until
+  dstack#464 explains the TX oversleep below (dasio#24). The trial ran
+  dasio 0.1.228 with dstack v0.6.304, copy mode, 6 RX flows, from 08:12Z.
+  The reader lost nothing (172 M packets by 09:05Z, lost 0, full_reads 0).
+  - Single TX restarts: `the TX schedule starts again` on the flow to the
+    stream box (TX slot 1), 7 lines in 1.5 h. Each had about one 15.6 ms
+    tick of oversleep. The 10 h before (from 18.12 22:27Z) had none.
+  - The stream box got late frames (holes) at 4 of those 7. camera-box's
+    release E2E failed on its program audio.
+  - What the ring showed: mbc's whole-PC RX gaps (all flows at once,
+    ~2.3 ms, `socket_drops=0`) were missing in the ring too. So they were
+    lost or corrupted below the filter: the USB NIC, its USB controller,
+    the cable or the switch.
+  - Not read in that trial: the filter's Tagged, BadChecksum and TooBig
+    (`rxring.ps1 status`). Such frames skip the ring and go up, so read
+    them next time. BadChecksum > 0 means corruption (cable, PHY); 0
+    means a drop (NIC, USB).
+  - `Get-NetAdapterStatistics` showed 0 discards in one 45 s window with
+    one gap. The NIC's own overflow count (r8152's `rx_missed`,
+    dstack#408) is not in those statistics, so that does not clear the
+    NIC.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
@@ -209,7 +216,16 @@ paths:
   319/320 frames included: compare the PTP follower's jitter with and
   without a ring open. A filter reinstall rebinds the
   NIC, and mbc's only NIC carries the remote path: a dead-man script at a
-  fixed time, or someone at mbc. FOH only with someone on site.
+  fixed time, or someone at mbc. FOH only with someone on site. (The
+  ring is held off on mbc, above.)
+- The TX check, before a ring goes on anywhere:
+  - Over at least 10 h before, count single `the TX schedule starts
+    again` lines (one line, about a tick of oversleep) per TX slot. List
+    the dstack#534 bursts apart: that line every ~34 ms for ~0.5 s.
+  - Count the same for at least an hour with the ring on, and compare per
+    hour. Both spans with, or both without, a camera-box E2E.
+  - Read every receiver of the PC's TX flows in dcontroller's late/holes
+    history. On mbc, also ask camera-box for the stream box's holes.
 - `pacer-driver` needs `pacer-core`: an MSVC warning in a host test skips
   the driver build (C4310: a cast that truncates a constant, PR #216).
 
