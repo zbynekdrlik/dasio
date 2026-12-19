@@ -38,12 +38,19 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   it may have run, just less.
   - Their sum is a lower bound on the instance's CPU use. Compare it with
     the CPUs the instance is pinned to (mbc: 2).
+  - Windows counts thread time in 15.6 ms ticks, so each value is
+    ±15.6 ms. The mbc example below, with `mDNS_daemon` 15.6 ms, sums to
+    312.5 ms against the 304 ms
+    that 2 CPUs give in 152 ms: that means full, not over.
   - mbc 18.12.2026: in the span 22:26:37.664-37.816Z, `dstack-engine` and
     `dstack-rx` each ran 140.6 ms of 152 ms. Both CPUs were full and
     `dstack-tx` got 15.6 ms.
-  - From 22:26:37.709Z, inside that span, the device logged `the TX
-    schedule starts again` every ~34 ms (oversleep 15-26 ms). Its RX lost
-    packets from every source over the same time, to 22:26:38.320Z.
+  - Its RX lost packets from every source from 22:26:37.687Z to
+    38.320Z. From 22:26:37.709Z, inside that span, the device logged `the
+    TX schedule starts again` every ~34 ms (oversleep 15-26 ms).
+  - The logs cannot tell which came first: the threads spinning because
+    packets came late, or the packets coming late because the threads
+    held the CPUs (dasio#24).
   - The stream box lost 18816 frames of the device's flow. Its resend
     asked 1140, lost 350 and recovered 0 (camera-box#1553).
 - **The 10-min cost line** carries `io_refused` (processes whose counters
@@ -69,7 +76,7 @@ this order (mbc, 19.12.2026, dasio#24):
    latest run. Judge a task by its triggers.
 5. The fleet backup: `C:\ProgramData\fleetbackup\logs\fbagent.log`. Each
    JSON line carries a local time with its offset and, at the run's end,
-   its `outcome` (read on mbc 19.12.2026: 22:09:03+01:00 `noop`,
+   its `outcome` (mbc, the 18.12 run at 22:09:03+01:00: `noop`,
    done-for-today). Never open `fleetbackup\secrets`.
 6. The closed-lid watch (UTC):
    `C:\Program Files\dasio\closed-lid\closed-lid.log`.
