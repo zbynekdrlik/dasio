@@ -74,7 +74,9 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   - All CPUs busy at once with several ticks of `d`/`i` each: a whole-PC
     DPC/ISR stall (dstack#534's class).
   - The start line and the 10-min cost line carry `cpus=` (how many CPUs
-    were read) and `cpus_status` (the call's NTSTATUS, `0x0` when read).
+    were read) and `cpus_status` (the last sample's NTSTATUS, `0x0` when
+    read). A failure between two cost lines shows only as an empty
+    `cpus=` on a burst line.
   - Read through `NtQuerySystemInformation`
     (SystemProcessorPerformanceInformation); DPC and interrupt time are the
     struct's two `Reserved1` fields in winternl.h.
@@ -83,8 +85,8 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
   and ~26 ms max, where the max is the refresh.
 
 Reading the lines: `C:\dasio-runs\an-window.ps1` cuts lines at 420 chars,
-which drops `disks=`/`io=` and always `cpus=`, the last field (FOH's 32
-CPUs make it ~600 chars). Read them raw with `C:\dasio-runs\burst-read.ps1
+which drops `disks=`/`io=` and always `cpus=`, which comes after them
+(FOH's 32 CPUs make it ~600 chars). Read them raw with `C:\dasio-runs\burst-read.ps1
 -From <ts> -To <ts>`, or with a FileShare `ReadWrite,Delete` reader.
 
 "What ran on that PC at second S" (a peer asks after a loss), read in

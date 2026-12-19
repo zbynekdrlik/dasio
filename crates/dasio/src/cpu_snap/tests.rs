@@ -626,6 +626,13 @@ fn a_spinning_thread_shows_in_this_process_and_by_its_name() {
             .all(|c| c.dpc_us + c.isr_us <= c.busy_us + 15_625),
         "DPC and interrupt time is part of busy, within a tick: {cpus:?}"
     );
+    // Kernel time holds idle time as Windows counts it: idle read from
+    // another field, or kernel from idle, breaks this.
+    assert!(
+        now.cpus.iter().all(|c| c.kernel >= c.idle),
+        "{:?}",
+        now.cpus
+    );
     // No CPU is busier than the span, within a tick (idle and user time
     // mixed up would break it on an idle CPU).
     assert!(
