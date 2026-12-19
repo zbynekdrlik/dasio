@@ -9,6 +9,7 @@ mod device_guard;
 mod device_keys;
 mod device_kind;
 mod fold;
+mod gpu_driver;
 mod hold;
 mod keep;
 mod keep_extras;
