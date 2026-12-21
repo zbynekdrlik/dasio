@@ -500,6 +500,15 @@ paths:
     repeats; `tests/dstack_scripts.rs` holds them to the pinned scripts.
     After a tag move that changes the rules, every two-network PC warns
     until dstack's script is run there again.
+  - **A PC that loses its second network loses the group too** (dasio#325,
+    0.1.235+ names it): the group's Block rules cut a one-network PC off
+    from everything but Dante, ssh and 8092. dsg kept it from 27.11. to
+    21.12.2026. Repair: `dante-leg.ps1 -Mode uninstall`, then `-Mode
+    mdns-cap -InterfaceAlias <adapter>`; check first that an inbound Allow
+    rule for 8092 exists (`RemoteOS MCP`).
+  - **A gateway in the settings is no proof of a way out**: claim that a PC
+    reaches the internet or another network only after a TCP connect and a
+    DNS answer from that PC.
   - One PowerShell, below normal on the system CPUs, ended after 60 s. Not
     at the device's start (`Scan::Off`: no finding is must-have).
   - **The script never runs every 10 min beside audio**: its WMI work is in

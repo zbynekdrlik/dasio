@@ -80,7 +80,7 @@ pub enum Scan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Legs {
     /// Dante and the LAN share one adapter: the mDNS cap only (the
-    /// group's Block rules would cut the LAN).
+    /// group's Block rules would cut the LAN: one left there is a finding).
     One,
     /// Dante on a leg of its own: the whole firewall group.
     Two,
@@ -241,11 +241,35 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
             Ok(LegReport { errors, .. }) => errors.iter().cloned().for_each(say),
         }
     }
-    if two {
-        out.extend(firewall(n));
-        out.extend(self_heal(n));
+    match n.legs {
+        Ok(Legs::Two) => {
+            out.extend(firewall(n));
+            out.extend(self_heal(n));
+        }
+        Ok(Legs::One) => out.extend(left_over(n)),
+        Err(_) => {}
     }
     out
+}
+
+/// The two-network group on a one-network PC (dasio#325): its Block rules
+/// cut that network off from everything but Dante, ssh and the MCP. A PC
+/// that lost its second network keeps it until someone removes it.
+fn left_over(n: &Networks) -> Option<Problem> {
+    let found = match &n.group_rules {
+        Ok(0) => return None,
+        Ok(1) => "1 active Block rule on the PC's one network".into(),
+        Ok(rules) => format!("{rules} active Block rules on the PC's one network"),
+        Err(e) => format!("unreadable ({e})"),
+    };
+    Some(problem(
+        format!("the firewall group '{LEG_GROUP}'"),
+        found,
+        &format!(
+            "none on a PC with one network: run dstack's {LEG_SCRIPT} -Mode uninstall, then -Mode mdns-cap -InterfaceAlias '{}'",
+            n.adapter
+        ),
+    ))
 }
 
 /// A script's report as it is kept and reported, with the profiles and the
