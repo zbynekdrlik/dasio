@@ -281,7 +281,8 @@ fn a_one_network_pc_is_held_to_the_mdns_cap_only() {
 }
 
 /// dsg, 21.12.2026: left from its time with two networks, the group cut the
-/// PC's one network off from everything but Dante, ssh and the MCP (#325).
+/// PC's one network off from everything but Dante and TCP 22, 8092 and 8898
+/// (#325).
 #[test]
 fn what_two_networks_left_on_a_one_network_pc_is_a_finding() {
     let mut n = good();
