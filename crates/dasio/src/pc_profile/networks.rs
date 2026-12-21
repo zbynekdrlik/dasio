@@ -252,24 +252,41 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
     out
 }
 
-/// The two-network group on a one-network PC (dasio#325): its Block rules
-/// cut that network off from everything but Dante, ssh and the MCP. A PC
-/// that lost its second network keeps it until someone removes it.
-fn left_over(n: &Networks) -> Option<Problem> {
-    let found = match &n.group_rules {
-        Ok(0) => return None,
-        Ok(1) => "1 active Block rule on the PC's one network".into(),
-        Ok(rules) => format!("{rules} active Block rules on the PC's one network"),
-        Err(e) => format!("unreadable ({e})"),
+/// What a PC that lost its second network keeps until someone removes it
+/// (dasio#325): the group, whose Block rules cut its one network off from
+/// everything but Dante and our remote ports, and the LAN self-heal.
+fn left_over(n: &Networks) -> Vec<Problem> {
+    let gone_for_good = "none on a PC with one network: if the second one is gone for good, run";
+    let mut out = Vec::new();
+    let group = match &n.group_rules {
+        Ok(0) => None,
+        Ok(1) => Some("1 active Block rule".to_string()),
+        Ok(rules) => Some(format!("{rules} active Block rules")),
+        Err(e) => Some(format!("unreadable ({e})")),
     };
-    Some(problem(
-        format!("the firewall group '{LEG_GROUP}'"),
-        found,
-        &format!(
-            "none on a PC with one network: run dstack's {LEG_SCRIPT} -Mode uninstall, then -Mode mdns-cap -InterfaceAlias '{}'",
-            n.adapter
-        ),
-    ))
+    if let Some(found) = group {
+        out.push(problem(
+            format!("the firewall group '{LEG_GROUP}'"),
+            found,
+            &format!(
+                "{gone_for_good} dstack's {LEG_SCRIPT} -Mode uninstall, then -Mode mdns-cap -InterfaceAlias '{}'",
+                n.adapter
+            ),
+        ));
+    }
+    let task = match &n.self_heal {
+        Ok(false) => None,
+        Ok(true) => Some("present".to_string()),
+        Err(e) => Some(format!("unreadable ({e})")),
+    };
+    if let Some(found) = task {
+        out.push(problem(
+            format!("the task '{SELF_HEAL_TASK}'"),
+            found,
+            &format!("{gone_for_good} dstack's lan-selfheal.ps1 -Mode uninstall"),
+        ));
+    }
+    out
 }
 
 /// A script's report as it is kept and reported, with the profiles and the

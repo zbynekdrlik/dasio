@@ -500,12 +500,13 @@ paths:
     repeats; `tests/dstack_scripts.rs` holds them to the pinned scripts.
     After a tag move that changes the rules, every two-network PC warns
     until dstack's script is run there again.
-  - **A PC that loses its second network loses the group too** (dasio#325,
-    0.1.235+ names it): the group's Block rules cut a one-network PC off
-    from everything but Dante, ssh and 8092. dsg kept it from 27.11. to
-    21.12.2026. Repair: `dante-leg.ps1 -Mode uninstall`, then `-Mode
-    mdns-cap -InterfaceAlias <adapter>`; check first that an inbound Allow
-    rule for 8092 exists (`RemoteOS MCP`).
+  - **A PC that loses its second network loses the group and the LAN
+    self-heal task too** (dasio#325, 0.1.235+ names either): the group's
+    Block rules cut a one-network PC off from everything but Dante and TCP
+    22, 8092 and 8898. dsg kept it from 27.11. to 21.12.2026. Repair:
+    `dante-leg.ps1 -Mode uninstall`, then `-Mode mdns-cap -InterfaceAlias
+    <adapter>`; `lan-selfheal.ps1 -Mode uninstall`. Only when the second
+    network is gone for good: a LAN cable out can look the same.
   - **A gateway in the settings is no proof of a way out**: claim that a PC
     reaches the internet or another network only after a TCP connect and a
     DNS answer from that PC.
