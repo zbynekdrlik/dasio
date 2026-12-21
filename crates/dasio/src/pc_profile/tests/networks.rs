@@ -283,23 +283,39 @@ fn a_one_network_pc_is_held_to_the_mdns_cap_only() {
 /// dsg, 21.12.2026: left from its time with two networks, the group cut the
 /// PC's one network off from everything but Dante, ssh and the MCP (#325).
 #[test]
-fn a_group_left_on_a_one_network_pc_is_a_finding() {
+fn what_two_networks_left_on_a_one_network_pc_is_a_finding() {
     let mut n = good();
     n.legs = Ok(Legs::One);
+    n.self_heal = Ok(false);
     n.group_rules = Ok(10);
     assert_eq!(
         said(&n),
-        ["the firewall group 'dstack Dante leg': 10 active Block rules on the PC's one network"]
+        ["the firewall group 'dstack Dante leg': 10 active Block rules"]
     );
     assert_eq!(
         problems(&n)[0].want,
-        "none on a PC with one network: run dstack's dante-leg.ps1 -Mode uninstall, then -Mode mdns-cap -InterfaceAlias 'Dante89'"
+        "none on a PC with one network: if the second one is gone for good, run dstack's dante-leg.ps1 -Mode uninstall, then -Mode mdns-cap -InterfaceAlias 'Dante89'"
     );
     n.group_rules = Err("os error 5".into());
     assert_eq!(
         said(&n),
         ["the firewall group 'dstack Dante leg': unreadable (os error 5)"]
     );
+    // The LAN self-heal has no LAN to heal: absent is right.
+    n.group_rules = Ok(0);
+    assert_eq!(said(&n), Vec::<String>::new());
+    n.self_heal = Ok(true);
+    assert_eq!(said(&n), ["the task 'dstack LAN self-heal': present"]);
+    assert_eq!(
+        problems(&n)[0].want,
+        "none on a PC with one network: if the second one is gone for good, run dstack's lan-selfheal.ps1 -Mode uninstall"
+    );
+    n.self_heal = Err("os error 5".into());
+    assert_eq!(
+        said(&n),
+        ["the task 'dstack LAN self-heal': unreadable (os error 5)"]
+    );
+    n.self_heal = Ok(false);
     // One or two not known: nothing to hold the group to.
     n.legs = Err("no default route".into());
     n.group_rules = Ok(10);

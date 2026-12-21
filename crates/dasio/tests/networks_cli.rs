@@ -79,7 +79,7 @@ fn the_runner_is_a_one_network_pc_and_a_group_on_it_is_a_finding() {
     assert_eq!(with.unwrap(), 1);
     assert_eq!(code, Some(1), "{said}");
     assert!(
-        said.contains("PROBLEM the firewall group 'dstack Dante leg': 1 active Block rule on"),
+        said.contains("PROBLEM the firewall group 'dstack Dante leg': 1 active Block rule"),
         "{said}"
     );
     assert_eq!(group_rules().unwrap(), 0);
