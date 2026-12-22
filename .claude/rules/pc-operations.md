@@ -159,6 +159,9 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `bcdedit` shows it absent, and the device refuses to start (must-have). Disable Secure Boot in the BIOS,
   `bcdedit /set {current} testsigning on`, boot again. Q-Flash inside the BIOS menu froze on FOH; Q-Flash
   Plus (stick in the rear BIOS port, `GIGABYTE.bin`, the button with the PC off) flashed it.
+- **Before any restart, close the open apps** (Resolume, Ableton: their own quit, saved), then restart, then compare
+  `LastBootUpTime`. `shutdown /r /t 0` without `/f` waits for an app's save prompt and can be refused (System 1073):
+  the PC still answers and looks "back" (songs-snv, 22.12.2026, dasio#329).
 - **A stopped service is not an exited process** (dasio#28, PR #257): `Stop-Service` + `WaitForStatus('Stopped')`
   waits for the SCM state only; the exe can stay open a moment longer (CI 46089759633: `The process cannot access the
   file ... dasio.exe because it is being used by another process`). install.ps1 reads the service's PID and start time
