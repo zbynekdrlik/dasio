@@ -108,6 +108,13 @@ absent_ok = true
 why = "not needed on a dasio PC (FOH 4.11, dsg 15.11.2026, dasio#120)"
 
 [[registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LenovoVantageService'
+name = "Start"
+dword = 4
+absent_ok = true
+why = "Lenovo Vantage updates the BIOS by itself; that switches Secure Boot on and the filter no longer loads (22.12.2026, dasio#329)"
+
+[[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler'
 name = "Start"
 dword = 4
