@@ -19,9 +19,17 @@ const DO_SVC: Held = Held {
     start: 4,
 };
 
+/// Lenovo Vantage: its scheduled check updated the BIOS of a dasio PC, the
+/// update switched Secure Boot on, and the test-signed filter no longer
+/// loaded: no device (22.12.2026, dasio#329).
+const VANTAGE: Held = Held {
+    service: "LenovoVantageService",
+    start: 4,
+};
+
 #[test]
-fn uso_svc_and_do_svc_are_held_disabled() {
-    assert_eq!(HELD, &[USO, DO_SVC]);
+fn uso_svc_do_svc_and_lenovo_vantage_are_held_disabled() {
+    assert_eq!(HELD, &[USO, DO_SVC, VANTAGE]);
     assert_eq!(DISABLED, 4);
 }
 
@@ -62,6 +70,23 @@ fn the_baseline_checks_each_held_service_at_the_same_start() {
             .unwrap_or_else(|| panic!("the baseline checks {key}"));
         assert_eq!(e.dword, Some(h.start), "{key}");
     }
+}
+
+/// Vantage repairs its own service at start (its `StartupFixPlan` task).
+#[test]
+fn a_repaired_lenovo_vantage_is_set_back_and_stopped() {
+    let held = HELD
+        .iter()
+        .find(|h| h.service == VANTAGE.service)
+        .expect("Lenovo Vantage is held");
+    assert_eq!(
+        decide(held, Some(2), true),
+        Some(Fix {
+            was: Some(2),
+            stop: true
+        })
+    );
+    assert_eq!(decide(held, None, false), None, "no Lenovo PC");
 }
 
 #[test]
