@@ -1,7 +1,7 @@
 //! How often a watched channel's "nothing checked" line is logged (dasio#207).
 //! A channel with no tone or no program audio is silent in every 10 s window;
-//! one line per window and channel filled the log (~15 MB a day, the log keeps
-//! 4 x 10 MB). The first silent window of a run of them logs, then every
+//! one line per window and channel filled the log (~15 MB a day, of the
+//! log's 160 MB). The first silent window of a run of them logs, then every
 //! `EVERY`-th one (10 min).
 
 /// A silent window is logged at the 1st, then at every `EVERY`-th after it.

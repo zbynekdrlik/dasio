@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The device's counters, one row a minute, kept on the PC for
-//! [`KEEP_DAYS`] days (dasio#28 A36). The instance log rotates in about a
-//! day, so a stall found days later (dasio#22) still has its minute here.
+//! [`KEEP_DAYS`] days (dasio#28 A36). The instance log reaches back
+//! about ten days, so an older stall (dasio#22) still has its minute here.
 //! Rows go to `counters-YYYY-MM-DD.csv` (the UTC date) in the instance's
 //! folder, a header first in each new file.
 

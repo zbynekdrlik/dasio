@@ -204,7 +204,7 @@ paths:
 - The event trigger's default (`tone-trigger.ps1 -Match`, 0.1.182) also fires on a
   loud step: `output jumped` with `peak_dbfs` louder than -46 dBFS (-45.x up to a
   full-scale `0.0`; the regex takes `-30` and `0` too) (`kernel-trace.md`).
-- The log keeps 4 x 10 MB: pull a service's lines the same day.
+- The log keeps 16 x 10 MB (0.1.238; about ten days on FOH and mbc). Before that 4: pull a service's lines the same day.
 - Live's test tone plays only while Live's Settings window is open:
   closing Settings stops it (dasio#207, 25.11.2026: a 200-start run read
   `nothing checked` from the close on, so it proved nothing). Minimizing

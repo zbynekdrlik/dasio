@@ -95,7 +95,7 @@ this order (mbc, 19.12.2026, dasio#24):
 1. `C:\ProgramData\dasio\instance-<n>\counters-<date>.csv`: one row a
    minute, in UTC (late, missed, rebootstraps, max_us, wake_max_us). It
    says whether the minute stands out over days.
-2. `dasio.log` / `dasio.log.<n>` (UTC; 10 MB rotation): the burst line
+2. `dasio.log` / `dasio.log.<n>` (UTC; 16 x 10 MB, 4 before 0.1.238): the burst line
    above, `RX packets missing`, `the TX schedule starts again`, and
    `kernel TX: the filter took every frame`.
 3. Windows' event logs: usually nothing in that second.

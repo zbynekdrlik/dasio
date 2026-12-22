@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 
 /// 10 MB per file.
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
-/// Old files kept beside the current one.
-pub const KEEP: u32 = 3;
+/// Old files kept beside the current one: about ten days on FOH (one file
+/// is 16 h of its band), at most 160 MB in all. With 3 the lines of a
+/// service were gone after two days (dasio#22).
+pub const KEEP: u32 = 15;
 
 /// An appending log file that rotates at `max_bytes`.
 pub struct RotatingLog {
@@ -230,10 +232,14 @@ mod tests {
         assert!(e.due(t + s(310)));
     }
 
+    /// FOH's band writes 10 MB in about 16 h: a service must still be in the
+    /// log on the next Sunday, and the log must stay small (dasio#22).
     #[test]
-    fn the_bound_is_10_mib_with_3_old_files() {
+    fn the_log_reaches_back_over_a_week_and_stays_under_200_mib() {
         assert_eq!(MAX_BYTES, 10_485_760);
-        assert_eq!(KEEP, 3);
+        let hours = u64::from(KEEP) * 16;
+        assert!(hours >= 8 * 24, "{hours} h of old files");
+        assert!(MAX_BYTES * u64::from(KEEP + 1) <= 200 * 1024 * 1024);
     }
 
     #[test]
