@@ -28,6 +28,12 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - Stack profile `dasio-csw-stk.wprp`: 1.5 GB ring, heavy, seconds only. `etl-cut.ps1` writes K rows only for
   threads whose last wait was WrResource.
 
+- Reading a trace on the PC that plays costs its sound (mbc, 22.12.2026: losses in the minutes of `xperf -a dumper`,
+  and 2,736 frames at once while a 215 MB .etl was fetched). Dump only the few ms around a loss (`-range`, us), gzip, fetch
+  that. Never count a version's losses over minutes with our own reads in them.
+- What code a thread is in for a few ms without a switch: `xperf -on PROC_THREAD+LOADER+DPC+PROFILE -stackwalk Profile
+  -SetProfInt 1221`, then the addresses against Microsoft's public symbols on the dev box (dasio#27: dstack's peek).
+
 ## Reading a cut
 
 - The ASIO thread = started in the card's ASIO dll; workers are named `AudioCalc`. `csw_an.py --tid` when the

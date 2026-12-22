@@ -1,5 +1,5 @@
-//! Services Windows turns back on by itself, held off by the service
-//! (dasio#158). Windows' own servicing (WaaSMedic, SYSTEM) sets UsoSvc, the
+//! Services that turn themselves back on, held off by the service
+//! (dasio#158): Windows' own, and a PC maker's updater (dasio#329). Windows' own servicing (WaaSMedic, SYSTEM) sets UsoSvc, the
 //! Update Orchestrator, back to automatic start at boot (FOH, SCM event
 //! 7040 on 8.11 and 15.11.2026), and DoSvc, Delivery Optimization, back to
 //! manual with it (FOH 18.11.2026 after an SPP start, a direct registry
@@ -32,7 +32,7 @@ pub struct Held {
     pub start: u32,
 }
 
-/// The services Windows resets by itself. Each one's start type is the
+/// The services Windows, or their own repair task, resets. Each one's start type is the
 /// baseline's `Services\<name>\Start` entry too (a test keeps them equal);
 /// widen the list here, under review, never from a profile.
 pub const HELD: &[Held] = &[
@@ -45,6 +45,13 @@ pub const HELD: &[Held] = &[
     // an SPP start; dasio#26).
     Held {
         service: "DoSvc",
+        start: 4,
+    },
+    // Lenovo Vantage: updates the BIOS by itself, and a BIOS update switches
+    // Secure Boot on, with which the test-signed filter cannot load
+    // (22.12.2026, dasio#329). Its `StartupFixPlan` task repairs the service.
+    Held {
+        service: "LenovoVantageService",
         start: 4,
     },
 ];

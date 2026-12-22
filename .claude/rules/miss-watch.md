@@ -13,9 +13,9 @@ paths:
   ```toml
   name = "master"                       # whose outputs, for the log
   block = 128                           # the host's ASIO block, samples
-  rx = ["Hand 1 SNV", "CG SNV L"]       # zero/repeat watch; may be left out or [] with `tone` or `program`
-  tone = ["free 01", "free 02"]         # continuous test tone, checked sample by sample
-  program = ["Repro L", "Repro R"]      # real program audio, checked for a splice (no tone needed)
+  rx = ["HAND 1 SNV", "CG L"]           # zero/repeat watch; may be left out or [] with `tone` or `program`
+  tone = ["PILOT L", "PILOT R"]         # continuous test tone, checked sample by sample
+  program = ["PA L", "PA R"]            # real program audio, checked for a splice (no tone needed)
   ```
 
   Names are the device's RX channel names as it lists them now: a Dante
@@ -87,7 +87,7 @@ paths:
   mean `e` of the 256 samples ending 8 before it AND of the 256 starting 8
   after it, and above 1024 24-bit steps (-78 dBFS). Decided 263 samples
   late; 512 samples hold-off per channel. `K = 16` is PROVISIONAL until the
-  FOH calibration run (tone on Null L/R and this on Repro L/R together, Live's
+  FOH calibration run (tone on PILOT L/R (then Null L/R) and this on PA L/R together, Live's
   CPU Usage Simulator at 50 %: every tone break needs a program event at the
   same time, a clean stretch none); change it only from that run.
 - Its log lines: `a watched program output jumped` (`channels` every
