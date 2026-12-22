@@ -495,7 +495,7 @@
     After a tag move that changes the rules, every two-network PC warns
     until dstack's script is run there again.
   - **A PC that loses its second network loses the group and the LAN
-    self-heal task too** (dasio#325, 0.1.235+ names either): the group's
+    self-heal task too** (dasio#325; no check names them): the group's
     Block rules cut a one-network PC off from everything but Dante and TCP
     22, 8092 and 8898. dsg kept it from 27.11. to 21.12.2026. Repair:
     `dante-leg.ps1 -Mode uninstall`, then `-Mode mdns-cap -InterfaceAlias

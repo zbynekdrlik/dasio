@@ -80,7 +80,7 @@ pub enum Scan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Legs {
     /// Dante and the LAN share one adapter: the mDNS cap only (the
-    /// group's Block rules would cut the LAN: one left there is a finding).
+    /// group's Block rules would cut the LAN).
     One,
     /// Dante on a leg of its own: the whole firewall group.
     Two,
@@ -241,50 +241,9 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
             Ok(LegReport { errors, .. }) => errors.iter().cloned().for_each(say),
         }
     }
-    match n.legs {
-        Ok(Legs::Two) => {
-            out.extend(firewall(n));
-            out.extend(self_heal(n));
-        }
-        Ok(Legs::One) => out.extend(left_over(n)),
-        Err(_) => {}
-    }
-    out
-}
-
-/// What a PC that lost its second network keeps until someone removes it
-/// (dasio#325): the group, whose Block rules cut its one network off from
-/// everything but Dante and our remote ports, and the LAN self-heal.
-fn left_over(n: &Networks) -> Vec<Problem> {
-    let gone_for_good = "none on a PC with one network: if the second one is gone for good, run";
-    let mut out = Vec::new();
-    let group = match &n.group_rules {
-        Ok(0) => None,
-        Ok(1) => Some("1 active Block rule".to_string()),
-        Ok(rules) => Some(format!("{rules} active Block rules")),
-        Err(e) => Some(format!("unreadable ({e})")),
-    };
-    if let Some(found) = group {
-        out.push(problem(
-            format!("the firewall group '{LEG_GROUP}'"),
-            found,
-            &format!(
-                "{gone_for_good} dstack's {LEG_SCRIPT} -Mode uninstall, then -Mode mdns-cap -InterfaceAlias '{}'",
-                n.adapter
-            ),
-        ));
-    }
-    let task = match &n.self_heal {
-        Ok(false) => None,
-        Ok(true) => Some("present".to_string()),
-        Err(e) => Some(format!("unreadable ({e})")),
-    };
-    if let Some(found) = task {
-        out.push(problem(
-            format!("the task '{SELF_HEAL_TASK}'"),
-            found,
-            &format!("{gone_for_good} dstack's lan-selfheal.ps1 -Mode uninstall"),
-        ));
+    if two {
+        out.extend(firewall(n));
+        out.extend(self_heal(n));
     }
     out
 }

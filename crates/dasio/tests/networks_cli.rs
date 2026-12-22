@@ -42,48 +42,40 @@ fn the_firewall_profiles_read_match_windows_active_store() {
     assert_eq!(profiles_off().unwrap().join(","), off);
 }
 
-/// `dasio pc-profile networks` for the runner: its output and exit code.
-fn asked(ip: std::net::Ipv4Addr) -> (String, Option<i32>) {
-    let out = Command::new(env!("CARGO_BIN_EXE_dasio"))
-        .args(["pc-profile", "networks", "--ip", &ip.to_string()])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    (stdout.trim_end().replace("\r\n", "\n"), out.status.code())
-}
-
-/// One test, not two: with the group's rule there the runner is a PC with a
-/// finding, so nothing else may ask about it meanwhile.
 #[test]
-fn the_runner_is_a_one_network_pc_and_a_group_on_it_is_a_finding() {
+fn an_active_block_rule_of_the_group_is_counted_and_a_disabled_one_is_not() {
     assert!(
         std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
         "this test adds firewall rules: a GitHub-hosted runner only"
     );
+    let before = group_rules().unwrap();
+    // Port 9 (discard) from a documentation address: nothing uses it.
+    powershell(
+        "$ErrorActionPreference = 'Stop'; foreach ($on in 'True', 'False') { [void](New-NetFirewallRule -DisplayName \"dasio ci $on\" -Group 'dstack Dante leg' -Direction Inbound -Action Block -Protocol UDP -LocalPort 9 -RemoteAddress 192.0.2.1 -Enabled $on) }",
+    );
+    let with = group_rules();
+    powershell("Get-NetFirewallRule -DisplayName 'dasio ci *' | Remove-NetFirewallRule");
+    assert_eq!(with.unwrap(), before + 1);
+    assert_eq!(group_rules().unwrap(), before);
+}
+
+#[test]
+fn the_runner_is_a_one_network_pc_and_install_passes_it() {
     let ip = routed();
     let n = read_for(ip, Scan::InProcess).unwrap();
     assert_eq!(n.legs, Ok(Legs::One), "{n:?}");
     assert_eq!(n.leg, None);
     assert_eq!(n.self_heal, Ok(false));
-    assert_eq!(n.group_rules, Ok(0));
-    let clean = (format!("NETWORKS '{}': one network", n.adapter), Some(0));
-    assert_eq!(asked(ip), clean);
-    // An active rule counts, a disabled one does not. Port 9 (discard) from
-    // a documentation address: nothing uses it.
-    powershell(
-        "$ErrorActionPreference = 'Stop'; foreach ($on in 'True', 'False') { [void](New-NetFirewallRule -DisplayName \"dasio ci $on\" -Group 'dstack Dante leg' -Direction Inbound -Action Block -Protocol UDP -LocalPort 9 -RemoteAddress 192.0.2.1 -Enabled $on) }",
+    let out = Command::new(env!("CARGO_BIN_EXE_dasio"))
+        .args(["pc-profile", "networks", "--ip", &ip.to_string()])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.trim_end(),
+        format!("NETWORKS '{}': one network", n.adapter)
     );
-    let with = group_rules();
-    let (said, code) = asked(ip);
-    powershell("Get-NetFirewallRule -DisplayName 'dasio ci *' | Remove-NetFirewallRule");
-    assert_eq!(with.unwrap(), 1);
-    assert_eq!(code, Some(1), "{said}");
-    assert!(
-        said.contains("PROBLEM the firewall group 'dstack Dante leg': 1 active Block rule"),
-        "{said}"
-    );
-    assert_eq!(group_rules().unwrap(), 0);
-    assert_eq!(asked(ip), clean);
 }
 
 #[test]

@@ -27,15 +27,9 @@ fn the_leg_script_has_the_group_the_modes_and_the_error_lines_dasio_reads() {
     assert!(s.contains("\"the group holds $("));
     assert!(s.contains("\"the firewall profile '$($_.Name)' is off"));
     assert!(s.contains("exit [int]($lines | Select-Object -Last 1)"));
-    // The repair a finding names for a left-over group.
-    assert!(s.contains("'uninstall' { Uninstall-DanteLeg }"));
-    assert!(s.contains("'mdns-cap' { Install-MdnsCapOnly -Interface $InterfaceAlias }"));
 }
 
 #[test]
 fn the_self_heal_task_has_the_name_dasio_looks_for() {
-    let s = script("lan-selfheal.ps1");
-    assert!(s.contains(&format!("$script:TaskName = '{SELF_HEAL_TASK}'")));
-    // The repair a finding names for a left-over task.
-    assert!(s.contains("'uninstall' { Uninstall-SelfHeal "));
+    assert!(script("lan-selfheal.ps1").contains(&format!("$script:TaskName = '{SELF_HEAL_TASK}'")));
 }
