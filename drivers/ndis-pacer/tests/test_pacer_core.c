@@ -384,7 +384,8 @@ static void m_send(void *ctx, const struct pacer_taken *t)
     m->depth--;
 }
 
-static const struct pacer_pump_ops model_ops = {m_lock, m_unlock, m_take, m_idle, m_send};
+static const struct pacer_pump_ops model_ops = {m_lock, m_unlock, m_take, m_idle, m_send,
+                                                NULL,   NULL,     NULL,   NULL,   NULL,   NULL};
 
 static void pump(void)
 {
@@ -396,7 +397,6 @@ static void pump(void)
      * send would take the next and recurse once per queued entry. */
     for (refill = 0; refill <= 1; refill++) {
         memset(&m, 0, sizeof m);
-    m.ops = &model_ops;
         m.ops = &model_ops;
         m.count = 200;
         m.due = 1;
@@ -436,6 +436,265 @@ static void pump(void)
     m.pumping = 1;
     pacer_pump(&m.pumping, &model_ops, &m);
     CHECK(m.sent == 0 && m.idles == 0 && m.pumping == 1 && m.lock_errors == 0);
+}
+
+/* A model of the driver around a miniport that finishes every send inside
+ * the send call (rt640x64), dasio's audio frames too: the completion then
+ * comes in the audio TX thread (dasio#333). */
+#define TX_ITEMS 200
+struct tx_item {
+    struct tx_item *next;
+    uint32_t id;
+};
+
+struct tx_model {
+    struct tx_item items[TX_ITEMS];
+    uint32_t pumping, locked, lock_errors;
+    uint32_t running;
+    uint32_t audio;    /* the audio thread is inside its send call */
+    uint32_t in_audio; /* sends and completions of other traffic there */
+    uint32_t taken, count, due, refill;
+    uint32_t sent, in_order, idles, depth, max_depth;
+    struct tx_item *kept, *kept_last;
+    uint32_t upped, up_in_order;
+    uint32_t queued, wakes;
+};
+
+static void t_check(struct tx_model *m, uint32_t locked)
+{
+    if (m->locked != locked) {
+        m->lock_errors++;
+    }
+}
+
+static void t_lock(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 0);
+    m->locked = 1;
+}
+
+static void t_unlock(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 1);
+    m->locked = 0;
+}
+
+static uint32_t t_take(void *ctx, struct pacer_taken *out, uint32_t max)
+{
+    struct tx_model *m = ctx;
+    uint32_t n = 0;
+    t_check(m, 1);
+    while (m->running && n < max && m->due > 0 && m->taken < m->count) {
+        out[n].item = &m->items[m->taken++];
+        out[n].flags = 0;
+        m->due--;
+        n++;
+    }
+    return n;
+}
+
+static void t_idle(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 1);
+    m->idles++;
+}
+
+static int t_running(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 1);
+    return m->running != 0;
+}
+
+static int t_work(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 1);
+    return m->kept != NULL || (m->due > 0 && m->taken < m->count);
+}
+
+static void t_keep(void *ctx, void *chain)
+{
+    struct tx_model *m = ctx;
+    struct tx_item *i = chain;
+    t_check(m, 1);
+    if (m->kept != NULL) {
+        m->kept_last->next = i;
+    } else {
+        m->kept = i;
+    }
+    while (i->next != NULL) {
+        i = i->next;
+    }
+    m->kept_last = i;
+}
+
+static void *t_next(void *ctx, uint32_t max)
+{
+    struct tx_model *m = ctx;
+    struct tx_item *head = m->kept;
+    struct tx_item *i = head;
+    t_check(m, 1);
+    if (head == NULL) {
+        return NULL;
+    }
+    while (--max > 0 && i->next != NULL) {
+        i = i->next;
+    }
+    m->kept = i->next;
+    i->next = NULL;
+    return head;
+}
+
+/* Only while the filter runs: a DPC queued in a pause would outlive it. */
+static void t_wake(void *ctx)
+{
+    struct tx_model *m = ctx;
+    t_check(m, 1);
+    if (!m->running) {
+        m->lock_errors++;
+    }
+    m->queued = 1;
+    m->wakes++;
+}
+
+static void t_up(void *ctx, void *chain)
+{
+    struct tx_model *m = ctx;
+    struct tx_item *i;
+    t_check(m, 0);
+    for (i = chain; i != NULL; i = i->next) {
+        m->up_in_order += i->id == m->upped;
+        m->upped++;
+        m->in_audio += m->audio;
+    }
+}
+
+static void t_send(void *ctx, const struct pacer_taken *t);
+
+static const struct pacer_pump_ops tx_ops = {t_lock, t_unlock, t_take, t_idle, t_send, t_running,
+                                             t_work, t_keep,   t_next, t_wake, t_up};
+
+static void t_send(void *ctx, const struct pacer_taken *t)
+{
+    struct tx_model *m = ctx;
+    struct tx_item *i = t->item;
+    t_check(m, 0);
+    m->in_audio += m->audio;
+    m->in_order += i->id == m->sent;
+    m->sent++;
+    m->due += m->refill;
+    m->depth++;
+    if (m->depth > m->max_depth) {
+        m->max_depth = m->depth;
+    }
+    i->next = NULL;
+    pacer_tx_done(&m->pumping, &tx_ops, m, i);
+    m->depth--;
+}
+
+static void tx_model_init(struct tx_model *m, uint32_t count, uint32_t due, uint32_t refill)
+{
+    uint32_t i;
+    memset(m, 0, sizeof *m);
+    for (i = 0; i < TX_ITEMS; i++) {
+        m->items[i].id = i;
+        m->items[i].next = i + 1 < TX_ITEMS ? &m->items[i + 1] : NULL;
+    }
+    m->running = 1;
+    m->count = count;
+    m->due = due;
+    m->refill = refill;
+}
+
+/* The audio TX thread sends `frames` frames; the miniport finishes each
+ * inside the call and hands back `chain` with the first one: packets of
+ * other traffic it had finished meanwhile. */
+static void t_audio(struct tx_model *m, uint32_t frames, struct tx_item *chain)
+{
+    m->audio = 1;
+    while (frames-- > 0) {
+        pacer_tx_done(&m->pumping, &tx_ops, m, chain);
+        chain = NULL;
+    }
+    m->audio = 0;
+}
+
+/* Runs the queued DPC until it is not queued again; each run is bounded. */
+static uint32_t t_dpcs(struct tx_model *m)
+{
+    uint32_t runs = 0;
+    while (m->queued && runs < 1000) {
+        uint32_t sent = m->sent;
+        uint32_t upped = m->upped;
+        m->queued = 0;
+        pacer_tx_dpc(&m->pumping, &tx_ops, m);
+        CHECK(m->sent - sent <= PACER_PUMP_BATCH);
+        CHECK(m->upped - upped <= PACER_DONE_SLICE);
+        runs++;
+    }
+    return runs;
+}
+
+static void tx_done(void)
+{
+    static struct tx_model m;
+    uint32_t runs;
+
+    /* A TCP burst waits and each send brings the tokens of the next one:
+     * the audio thread sends its frames and nothing else, however long the
+     * burst is; the DPC sends all of it, in order, in bounded runs. */
+    tx_model_init(&m, TX_ITEMS, 4, 1);
+    t_audio(&m, 8, NULL);
+    CHECK(m.in_audio == 0);
+    CHECK(m.sent == 0 && m.queued == 1);
+    runs = t_dpcs(&m);
+    CHECK(runs >= TX_ITEMS / PACER_PUMP_BATCH && runs < 1000);
+    CHECK(m.sent == TX_ITEMS && m.in_order == TX_ITEMS);
+    CHECK(m.upped == TX_ITEMS && m.up_in_order == TX_ITEMS);
+    CHECK(m.max_depth == 1 && m.in_audio == 0);
+    CHECK(m.pumping == 0 && m.lock_errors == 0 && m.locked == 0);
+
+    /* Finished packets of other traffic that come back in the audio
+     * thread's call go up in the DPC, in slices, not there. */
+    tx_model_init(&m, 0, 0, 0);
+    t_audio(&m, 2, &m.items[0]);
+    CHECK(m.in_audio == 0 && m.upped == 0 && m.queued == 1);
+    runs = t_dpcs(&m);
+    CHECK(runs == (TX_ITEMS + PACER_DONE_SLICE - 1) / PACER_DONE_SLICE);
+    CHECK(m.upped == TX_ITEMS && m.up_in_order == TX_ITEMS && m.lock_errors == 0);
+
+    /* Tokens for a part only: the DPC leaves the rest to the timer, and a
+     * completion before the tokens are back queues nothing. */
+    tx_model_init(&m, 10, 3, 0);
+    t_audio(&m, 1, NULL);
+    (void)t_dpcs(&m);
+    CHECK(m.sent == 3 && m.idles >= 1 && m.lock_errors == 0);
+    m.wakes = 0;
+    m.idles = 0;
+    t_audio(&m, 1, NULL);
+    CHECK(m.wakes == 0 && m.idles == 1);
+
+    /* While the filter does not run nothing goes down and no DPC is queued:
+     * a finished send goes up at once, in its own thread. */
+    tx_model_init(&m, 10, 10, 0);
+    m.running = 0;
+    m.items[1].next = NULL;
+    pacer_tx_done(&m.pumping, &tx_ops, &m, &m.items[0]);
+    pacer_tx_done(&m.pumping, &tx_ops, &m, NULL);
+    CHECK(m.upped == 2 && m.kept == NULL && m.wakes == 0 && m.sent == 0);
+    pacer_tx_dpc(&m.pumping, &tx_ops, &m);
+    CHECK(m.wakes == 0 && m.sent == 0 && m.idles == 0 && m.lock_errors == 0);
+
+    /* A run on another CPU sends: this one sends nothing, so the order
+     * holds, and leaves the decision to that run's end. */
+    tx_model_init(&m, 10, 10, 0);
+    m.pumping = 1;
+    pacer_tx_dpc(&m.pumping, &tx_ops, &m);
+    CHECK(m.sent == 0 && m.wakes == 0 && m.pumping == 1 && m.lock_errors == 0);
 }
 
 static void rates(void)
@@ -873,6 +1132,7 @@ int main(void)
     rates();
     split();
     pump();
+    tx_done();
     ktx();
     rx_defer();
     tx_next();

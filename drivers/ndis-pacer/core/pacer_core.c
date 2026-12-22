@@ -244,6 +244,20 @@ void pacer_pump(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx)
     }
 }
 
+/* Today's behaviour: all of it in the thread the completion came in. */
+void pacer_tx_done(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx, void *chain)
+{
+    pacer_pump(pumping, ops, ctx);
+    if (chain != 0) {
+        ops->up(ctx, chain);
+    }
+}
+
+void pacer_tx_dpc(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx)
+{
+    pacer_pump(pumping, ops, ctx);
+}
+
 void pacer_split_init(struct pacer_split *s, uint32_t children)
 {
     s->pending = children;
