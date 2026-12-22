@@ -23,7 +23,7 @@ This project was started from an iemmixer session. Work continues here, in this 
 - A new device in Live has only 1/2 enabled: enable all pairs in Input and Output Config. Live remembers per device.
 - Master Ableton has unsaved work in the set open now? Use File > Save a Copy before quitting; never overwrite master.als without the owner.
 - Master runs as another Windows user, non-elevated; the device elevated. Shared objects need the explicit DACL. Live's prefs for master are under that user's profile.
-- Check Repro L/R against Repro 0db with VB-Matrix's XML before any switch: a swap plays the speakers at full level.
+- Check PA L/R against PA 0DB with VB-Matrix's XML before any switch: a swap plays the speakers at full level.
 - Check the receiver's Latency tab, not only routing status. Green routing said nothing about the stalls. Owner cares about how packets flow.
 
 ## Rules

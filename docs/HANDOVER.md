@@ -24,7 +24,7 @@ The Dante code is the `dstack` and `dstack-audio-io` crates from dstack, pinned 
 
 ## How to run a test
 
-Tests subscribe our own device to itself. For a device check read the receiver's Latency tab, not only routing status. Before any switch of the master Ableton: compare Repro L/R against Repro 0db with VB-Matrix's XML, because a swap plays the speakers at full level. Use File > Save a Copy, never overwrite master.als without the owner. Restart Live after installing the driver and enable all channel pairs.
+Tests subscribe our own device to itself. For a device check read the receiver's Latency tab, not only routing status. Before any switch of the master Ableton: compare PA L/R against PA 0DB with VB-Matrix's XML, because a swap plays the speakers at full level. Use File > Save a Copy, never overwrite master.als without the owner. Restart Live after installing the driver and enable all channel pairs.
 
 ## Site facts
 
