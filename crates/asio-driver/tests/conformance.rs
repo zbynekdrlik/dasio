@@ -1,5 +1,6 @@
 //! dasio#28 E17: the driver through its COM entry, answering the call
-//! sequence of an ASIOTest-style host as the ASIO SDK says.
+//! sequence of an ASIOTest-style host as the ASIO SDK says. A program of its
+//! own, as such a host is.
 #![cfg(windows)]
 
 use core::ffi::c_void;

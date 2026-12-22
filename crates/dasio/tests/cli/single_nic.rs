@@ -3,7 +3,6 @@
 //! `Get-NetAdapter -Physical -IncludeHidden`, and `dasio pc-profile check` names every
 //! physical adapter up beside the Dante NIC while `apply --plan` plans
 //! nothing for them. Read only: no adapter is touched.
-#![cfg(windows)]
 
 use std::process::Command;
 
