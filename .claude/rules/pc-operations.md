@@ -154,7 +154,8 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   after the packet. Needs the NIC's `*WakeOnMagicPacket` and `S5WakeOnLan` at 1 (baseline) and BIOS Wake on
   LAN on with ErP off (F42e defaults). `shutdown /r /fw` (into the BIOS) also fails with 203 now and then:
   run it again.
-- **A BIOS update resets Secure Boot to on** (FOH F42e, 28.11.2026): Windows then ignores `testsigning`,
+- **A BIOS update resets Secure Boot to on** (FOH F42e, 28.11.2026; songs-snv, 22.12.2026, by Lenovo Vantage on
+  its own schedule, dasio#329: held off by dasio 0.1.237+; look for a maker's updater on every new PC): Windows then ignores `testsigning`,
   `bcdedit` shows it absent, and the device refuses to start (must-have). Disable Secure Boot in the BIOS,
   `bcdedit /set {current} testsigning on`, boot again. Q-Flash inside the BIOS menu froze on FOH; Q-Flash
   Plus (stick in the rear BIOS port, `GIGABYTE.bin`, the button with the PC off) flashed it.
