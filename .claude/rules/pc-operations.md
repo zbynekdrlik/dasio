@@ -145,6 +145,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `Waiting for project path to exist...` for good: no web API, no OSC, no setlist (FOH: 17:29Z-20:06Z). Read
   `http://127.0.0.1/api/setlist` on FOH once Live has loaded; if it refuses, stop AbleSet's main process and
   start `AbleSet.exe` again (App launch, the user's session). Never click in its window.
+  FOH's `Start FOH.ahk` (Desktop, by App launch) asks first (10 s, then it goes on), opens the saved set and
+  starts AbleSet 90 s after Live: judge AbleSet only 2.5 min after the launch (22.12.2026).
+- **An uninstalled instance leaves the PC's profile first** (dasio#290, 22.12.2026). FOH's `pc-profile.toml` still
+  held `Services\dasio-2` (`ImagePath`, `Start`), so the next profile check wrote the removed service's key back.
+  Take its `[[registry]]` and `[[process]]` entries out, uninstall, then read `Test-Path` on the key.
 - **Restart FOH as a shutdown plus Wake-on-LAN, never a warm restart** (dasio#26, 28.11.2026). At its RAM's
   EXPO speed (DDR5 6000, which the owner keeps: "neakceptovatelne zhorsit pukanie") a warm restart
   (`Restart-Computer`, `shutdown /r`) hangs in memory training (debug LEDs cycling, fans on) until someone
@@ -249,6 +254,8 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   On band that is iem-mixer's return channels and more; on mbc it is
   stream-obs. Before a band restart, tell camera-box and fohmixer; before
   an mbc restart, tell camera-box and fohmixer. Give a UTC time and keep to it.
+  songs-snv is shared with wall-songs, which builds the Resolume replacement there: no install, restart or
+  measurement on it without telling wall-songs first (owner, 22.12.2026).
   fohmixer works on mbc too (Live installs and updates, sets): announce every
   mbc change to it first (reboot, service restart, Live start or stop, CPU
   affinity, NIC) and ask what it is doing there. On 14.11.2026 mbc Live was
