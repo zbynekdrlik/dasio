@@ -147,6 +147,16 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   start `AbleSet.exe` again (App launch, the user's session). Never click in its window.
   FOH's `Start FOH.ahk` (Desktop, by App launch) asks first (10 s, then it goes on), opens the saved set and
   starts AbleSet 90 s after Live: judge AbleSet only 2.5 min after the launch (22.12.2026).
+- **Move band Live from dev1, with nothing started on FOH** (dasio#22, 22.12.2026). AbleSet listens for OSC on
+  UDP 39051 from the network: `/subscribe <my ip> <port>`, `/setlist/jumpToTime <beats as float>` (exact),
+  `/global/isPlaying`, `/global/beatsPosition`. `/setlist/jumpToSong N` counts the ACTIVE setlist
+  (`/setlist/songs`), while `/api/setlist` lists every song of the set, so their numbers differ.
+  - Another set in the running Live: Ctrl+O, type the path, Open, "No" at the save question; about 1.5 min.
+    AbleSet's window stays on top of Live's file dialog, so read the name field (`WM_GETTEXT`) before Open.
+  - `remoteos-call get` takes text of 10 MB but binary files only up to about 6.5 MB: split a trace or a set.
+- **What a jump costs band Live is the set's automation, not its clips** (dasio#22, 22.12.2026): 5 to 6 ms on
+  Live's audio thread with 40,000 automation points, 3.5 ms without them, the same with or without 30,000 clips
+  of other songs.
 - **An uninstalled instance leaves the PC's profile first** (dasio#290, 22.12.2026). FOH's `pc-profile.toml` still
   held `Services\dasio-2` (`ImagePath`, `Start`), so the next profile check wrote the removed service's key back.
   Take its `[[registry]]` and `[[process]]` entries out, uninstall, then read `Test-Path` on the key.
