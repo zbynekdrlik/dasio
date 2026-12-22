@@ -373,8 +373,13 @@ typedef struct _MS_FILTER
     // Sends the queue's head when tokens are back (high resolution).
     PEX_TIMER                       PaceTimer;
     BOOLEAN                         PaceTimerArmed;
-    // A pump runs: a nested call (a send completed inline) returns at once
-    // and the running pump goes on, so the stack never grows per NBL.
+    // Other traffic goes down, and its finished sends (PaceDone, in order)
+    // go up, only in PaceDpc, on RxdCpu: a completion can run in the audio
+    // TX thread's send (dasio#333).
+    KDPC                            PaceDpc;
+    PNET_BUFFER_LIST                PaceDoneHead;
+    PNET_BUFFER_LIST               *PaceDoneTail;
+    // A run of PaceDpc sends: a second one on another CPU sends nothing.
     ULONG                           PacePumping;
     // What IOCTL_DASIO_PACER_STATUS reports (under Lock).
     ULONG64                         PaceLinkAtAttach;

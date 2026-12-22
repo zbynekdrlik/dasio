@@ -80,6 +80,20 @@ paths:
     (`POST /api/forget {"device":"<name>"}`; its API is read-only from
     here).
 
+## Other traffic is sent only in the filter's own DPC (dasio#333)
+
+- rt640x64 finishes a send inside `NdisFSendNetBufferLists`, so
+  `FilterSendNetBufferListsComplete` runs in any sending thread, the audio
+  TX thread inside `IOCTL_DASIO_TX_SEND` included. Never send, complete
+  upward or arm a timer there. Until 0.1.240 the pacer's pump ran there: a
+  1.6 MB answer of another program put its packets into the audio thread's
+  send, up to 1.1 ms late (FOH, 20. and 22.12.2026).
+- `paceDpc` does that work on `RxdCpu` (CPU 0 without one): 64 finished
+  sends up and 16 packets down a run. The decisions are `pacer_tx_done` and
+  `pacer_tx_dpc` in the core, tested with a miniport that finishes inline.
+- A DPC queued for another CPU waits there unless its importance is
+  MediumHigh or High (Microsoft's "Organization of DPC Queues").
+
 ## Deferred receive (rxd)
 
 - `rxdDpc` indicates at most 64 NBLs a run (`RXD_SLICE`) and queues itself

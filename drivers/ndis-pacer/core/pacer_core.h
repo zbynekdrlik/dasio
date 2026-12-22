@@ -91,6 +91,9 @@ int pacer_offer(struct pacer *p, uint32_t bytes, uint64_t now);
  * time `now` (it then leaves the queue and uses tokens), 0 otherwise. */
 int pacer_take(struct pacer *p, uint32_t bytes, uint64_t now);
 
+/* 1 when pacer_take would let the head of the caller's queue go now. */
+int pacer_due(struct pacer *p, uint64_t now);
+
 /* Time (100 ns units) from `now` until the queue's head may go down: 0 when
  * it may now or nothing waits. The caller arms its timer with it. */
 uint64_t pacer_wait(struct pacer *p, uint64_t now);
@@ -99,13 +102,17 @@ uint64_t pacer_wait(struct pacer *p, uint64_t now);
  * down (pause, cancel). */
 void pacer_drop_queued(struct pacer *p, uint32_t count, uint64_t bytes);
 
-/* The pump: sends the waiting entries that are due, outside the caller's
- * lock, and lets the caller arm its timer for the rest. One pump runs at a
- * time: a call while one runs (the timer on another CPU, or a send the
- * miniport completes inline, which calls the pump again from inside that
- * send) returns at once and the running pump goes on, so the stack never
- * grows with the queue. */
+/* Other traffic's work: its waiting entries go down, and its finished sends
+ * go up, only in a DPC of the driver's own, on the CPU for other traffic.
+ * The Realtek miniport finishes a send inside the send call, so a
+ * completion runs in whatever thread sends, dasio's audio TX thread
+ * included. Sending from there put a whole TCP burst into the audio send
+ * (up to 1.1 ms late, dasio#333). */
+
+/* What one run of the DPC does at most, so other DPCs on its CPU run in
+ * between: sends that go down, finished sends that go up. */
 #define PACER_PUMP_BATCH 16u
+#define PACER_DONE_SLICE 64u
 
 /* One entry taken off the caller's queue: its send and its flags. */
 struct pacer_taken {
@@ -113,18 +120,18 @@ struct pacer_taken {
     uint32_t flags;
 };
 
-struct pacer_pump_ops {
+/* The driver around it; `lock` is the caller's one lock. */
+struct pacer_tx_ops {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
     /* Under the lock: moves up to `max` due entries, in order, into `out`
      * and returns their number (0 when nothing is due). */
     uint32_t (*take)(void *ctx, struct pacer_taken *out, uint32_t max);
-    /* Under the lock: nothing is due now; arm the timer for what waits. */
+    /* Under the lock: nothing is due now; arms the timer for what waits. */
     void (*idle)(void *ctx);
     /* Outside the lock: one entry goes down. */
     void (*send)(void *ctx, const struct pacer_taken *t);
-    /* The rest is for pacer_tx_done and pacer_tx_dpc.
-     * Under the lock: 1 while the filter runs. */
+    /* Under the lock: 1 while the filter runs. */
     int (*running)(void *ctx);
     /* Under the lock: 1 when the DPC has something to do now: finished
      * sends are kept, or a waiting entry is due. */
@@ -139,20 +146,19 @@ struct pacer_pump_ops {
     void (*up)(void *ctx, void *chain);
 };
 
-/* Runs the pump unless one runs. `pumping` is the caller's flag, read and
- * written only under its lock. */
-void pacer_pump(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx);
-
 /* The miniport finished sends: `chain` is the other traffic among them, 0
- * when all of it was dasio's own. The Realtek miniport finishes a send
- * inside the send call, so this runs in whatever thread sends, dasio's
- * audio TX thread included (dasio#333). The timer calls it too, with 0. */
-void pacer_tx_done(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx, void *chain);
+ * when all of it was dasio's own. Keeps the chain and queues the DPC when
+ * there is something to do now; sends, completes and arms nothing, whatever
+ * thread it runs in (what waits for tokens has the timer already: the send
+ * that queued it, or the DPC, armed it). While the filter does not run, no
+ * DPC may be queued: the chain then goes up here. `sending` is the caller's
+ * flag, read and written only under its lock: a run of the DPC sends. */
+void pacer_tx_done(const uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx, void *chain);
 
-/* The DPC's body: at most PACER_DONE_SLICE finished sends go up and at most
- * PACER_PUMP_BATCH waiting ones go down in one run. */
-#define PACER_DONE_SLICE 64u
-void pacer_tx_dpc(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx);
+/* The DPC's body: one slice up, one batch down, then the DPC queued again
+ * while there is more to do now, else the timer armed for what waits. The
+ * caller's timer only queues the DPC. */
+void pacer_tx_dpc(uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx);
 
 /* A send of many packets in one NBL (tcpip hands a TCP burst down as one
  * NBL of up to hundreds of packets, dasio#1) is split into child sends of

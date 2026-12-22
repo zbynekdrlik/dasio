@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- dasio#207 like dasio-csw.wprp, with the call stack of every profile sample. 640 x 1024 KB in memory. -->
+<WindowsPerformanceRecorder Version="1.0" Author="dasio" Comments="dasio#207 the TX thread's stacks">
+  <Profiles>
+    <SystemCollector Id="DasioStkCollector" Name="NT Kernel Logger">
+      <BufferSize Value="1024" />
+      <Buffers Value="768" />
+    </SystemCollector>
+    <SystemProvider Id="DasioStkProvider">
+      <Keywords>
+        <Keyword Value="ProcessThread" />
+        <Keyword Value="Loader" />
+        <Keyword Value="CSwitch" />
+        <Keyword Value="SampledProfile" />
+        <Keyword Value="DPC" />
+      </Keywords>
+      <Stacks>
+        <Stack Value="SampledProfile" />
+      </Stacks>
+    </SystemProvider>
+    <Profile Id="DasioStk.Verbose.Memory" Name="DasioStk" Description="dasio#207: samples with stacks, switches, DPC" LoggingMode="Memory" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="DasioStkCollector">
+          <SystemProviderId Value="DasioStkProvider" />
+        </SystemCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>
