@@ -379,8 +379,6 @@ typedef struct _MS_FILTER
     KDPC                            PaceDpc;
     PNET_BUFFER_LIST                PaceDoneHead;
     PNET_BUFFER_LIST               *PaceDoneTail;
-    // A run of PaceDpc sends: a second one on another CPU sends nothing.
-    ULONG                           PacePumping;
     // What IOCTL_DASIO_PACER_STATUS reports (under Lock).
     ULONG64                         PaceLinkAtAttach;
     ULONG64                         PaceLinkLast;

@@ -168,7 +168,7 @@ static void go_down(struct pacer *p, uint32_t bytes)
 
 int pacer_offer(struct pacer *p, uint32_t bytes, uint64_t now)
 {
-    if (p->queued == 0 && may_go(p, now)) {
+    if (!p->sending && p->queued == 0 && may_go(p, now)) {
         go_down(p, bytes);
         return 1;
     }
@@ -218,7 +218,7 @@ void pacer_drop_queued(struct pacer *p, uint32_t count, uint64_t bytes)
     p->queued_bytes = p->queued_bytes >= bytes ? p->queued_bytes - bytes : 0;
 }
 
-void pacer_tx_done(const uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx, void *chain)
+void pacer_tx_done(const struct pacer *p, const struct pacer_tx_ops *ops, void *ctx, void *chain)
 {
     ops->lock(ctx);
     if (ops->running(ctx)) {
@@ -227,7 +227,7 @@ void pacer_tx_done(const uint32_t *sending, const struct pacer_tx_ops *ops, void
             chain = 0;
         }
         /* A run that sends looks for work at its end, under this lock. */
-        if (!*sending && ops->work(ctx)) {
+        if (!p->sending && ops->work(ctx)) {
             ops->wake(ctx);
         }
     }
@@ -237,8 +237,20 @@ void pacer_tx_done(const uint32_t *sending, const struct pacer_tx_ops *ops, void
     }
 }
 
-/* The flag keeps the order: a second run on another CPU sends nothing. */
-void pacer_tx_dpc(uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx)
+/* Under the lock, at the end of a run while the filter runs. Only a queue
+ * that waits is worth a rest: it has the timer, finished sends have not. */
+static void next_run(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx)
+{
+    if (ops->work(ctx) && (p->queued == 0 || p->chained + 1u < PACER_CHAIN_RUNS)) {
+        p->chained++;
+        ops->wake(ctx);
+    } else {
+        p->chained = 0;
+        ops->idle(ctx);
+    }
+}
+
+void pacer_tx_dpc(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx)
 {
     struct pacer_taken taken[PACER_PUMP_BATCH];
     void *chain;
@@ -252,24 +264,24 @@ void pacer_tx_dpc(uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx)
         ops->up(ctx, chain);
     }
     ops->lock(ctx);
-    if (*sending) {
+    if (p->sending) {
+        /* A run on another CPU: sending beside it would mix the order. It
+         * looks for work at its end. */
         ops->unlock(ctx);
         return;
     }
-    *sending = 1;
     count = ops->take(ctx, taken, PACER_PUMP_BATCH);
-    ops->unlock(ctx);
-    for (i = 0; i < count; i++) {
-        ops->send(ctx, &taken[i]);
-    }
-    ops->lock(ctx);
-    *sending = 0;
-    if (ops->running(ctx)) {
-        if (ops->work(ctx)) {
-            ops->wake(ctx);
-        } else {
-            ops->idle(ctx);
+    if (count != 0) {
+        p->sending = 1;
+        ops->unlock(ctx);
+        for (i = 0; i < count; i++) {
+            ops->send(ctx, &taken[i]);
         }
+        ops->lock(ctx);
+        p->sending = 0;
+    }
+    if (ops->running(ctx)) {
+        next_run(p, ops, ctx);
     }
     ops->unlock(ctx);
 }

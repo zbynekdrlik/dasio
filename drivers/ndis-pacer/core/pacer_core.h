@@ -58,6 +58,11 @@ struct pacer {
     /* Other sends waiting here, in order, and their bytes. */
     uint32_t queued;
     uint64_t queued_bytes;
+    /* A run of the DPC (pacer_tx_dpc) sends entries it took off the queue:
+     * until they are down, a new send waits behind them. */
+    uint32_t sending;
+    /* Runs in a row that queued the next one themselves. */
+    uint32_t chained;
     /* Counters for the status line. */
     uint64_t priority_sent;
     uint64_t admitted;
@@ -113,6 +118,11 @@ void pacer_drop_queued(struct pacer *p, uint32_t count, uint64_t bytes);
  * between: sends that go down, finished sends that go up. */
 #define PACER_PUMP_BATCH 16u
 #define PACER_DONE_SLICE 64u
+/* After so many runs in a row with sends still waiting, the timer starts
+ * the next one: the CPU leaves DISPATCH_LEVEL for a moment. Without it a
+ * long copy that costs as much CPU as its tokens take time would hold the
+ * CPU there until the DPC watchdog stops the PC (bugcheck 0x133). */
+#define PACER_CHAIN_RUNS 32u
 
 /* One entry taken off the caller's queue: its send and its flags. */
 struct pacer_taken {
@@ -151,14 +161,15 @@ struct pacer_tx_ops {
  * there is something to do now; sends, completes and arms nothing, whatever
  * thread it runs in (what waits for tokens has the timer already: the send
  * that queued it, or the DPC, armed it). While the filter does not run, no
- * DPC may be queued: the chain then goes up here. `sending` is the caller's
- * flag, read and written only under its lock: a run of the DPC sends. */
-void pacer_tx_done(const uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx, void *chain);
+ * DPC may be queued: the chain then goes up here. `p` is read and written
+ * only under the lock. */
+void pacer_tx_done(const struct pacer *p, const struct pacer_tx_ops *ops, void *ctx, void *chain);
 
 /* The DPC's body: one slice up, one batch down, then the DPC queued again
- * while there is more to do now, else the timer armed for what waits. The
- * caller's timer only queues the DPC. */
-void pacer_tx_dpc(uint32_t *sending, const struct pacer_tx_ops *ops, void *ctx);
+ * while there is more to do now (at most PACER_CHAIN_RUNS times in a row),
+ * else the timer armed for what waits. The caller's timer only queues the
+ * DPC. */
+void pacer_tx_dpc(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx);
 
 /* A send of many packets in one NBL (tcpip hands a TCP burst down as one
  * NBL of up to hundreds of packets, dasio#1) is split into child sends of

@@ -91,6 +91,9 @@ paths:
 - `paceDpc` does that work on `RxdCpu` (CPU 0 without one): 64 finished
   sends up and 16 packets down a run. The decisions are `pacer_tx_done` and
   `pacer_tx_dpc` in the core, tested with a miniport that finishes inline.
+- A DPC that queues itself again never lets its CPU below DISPATCH_LEVEL;
+  after 120 s the DPC watchdog stops the PC (0x133). So after 32 runs in a
+  row with packets still waiting the timer starts the next run.
 - A DPC queued for another CPU waits there unless its importance is
   MediumHigh or High (Microsoft's "Organization of DPC Queues").
 

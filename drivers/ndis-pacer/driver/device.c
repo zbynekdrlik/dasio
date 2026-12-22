@@ -299,7 +299,7 @@ FilterDeviceIoControl(
                 Out->TimerArmed = pFilter->PaceTimerArmed;
                 Out->Pumps = pFilter->PacePumps;
                 Out->PumpSent = pFilter->PacePumpSent;
-                Out->Pumping = pFilter->PacePumping;
+                Out->Pumping = pFilter->Pacer.sending;
                 Out->OtherNbls = pFilter->PaceOtherNbls;
                 Out->OtherNbs = pFilter->PaceOtherNbs;
                 Out->MaxNbs = pFilter->PaceMaxNbs;

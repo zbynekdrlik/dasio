@@ -21,6 +21,7 @@ static enum pacer_class pacerNblClass(_In_ PNET_BUFFER_LIST Nbl);
 static KDEFERRED_ROUTINE paceDpc;
 static VOID paceDpcSetup(_In_ PMS_FILTER Filter);
 static BOOLEAN dpcTarget(_In_ PKDPC Dpc, _In_ LONG Cpu);
+static PNET_BUFFER_LIST nblCut(_Inout_ PNET_BUFFER_LIST *Head, _Inout_ PNET_BUFFER_LIST **Tail, _In_ ULONG Max, _Out_ PULONG Count);
 static ULONG64 pacerNow(VOID);
 static VOID pacerRateFor(_In_ ULONG64 LinkBitsPerSecond, _Out_ ULONG64 *Rate, _Out_ ULONG *Burst);
 static VOID pacerArmLocked(_In_ PMS_FILTER Filter, _In_ ULONG64 Now);
@@ -395,7 +396,6 @@ N.B.:  FILTER can use NdisRegisterDeviceEx to create a device, so the upper
             }
             pacer_init(&pFilter->Pacer, Rate, Burst, pacerNow());
             pFilter->PaceTimerArmed = FALSE;
-            pFilter->PacePumping = 0;
             pFilter->PaceDoneHead = NULL;
             pFilter->PaceDoneTail = &pFilter->PaceDoneHead;
             paceDpcSetup(pFilter);
@@ -572,7 +572,7 @@ N.B.: When the filter is in Pausing state, it can still process OID requests,
             ULONG64 ChildrenOut;
             ULONG64 KtxOut;
             FILTER_ACQUIRE_LOCK(&pFilter->Lock, bFalse);
-            Pumping = pFilter->PacePumping;
+            Pumping = pFilter->Pacer.sending;
             ChildrenOut = pFilter->PaceChildrenOut;
             KtxOut = pFilter->KtxOut;
             FILTER_RELEASE_LOCK(&pFilter->Lock, bFalse);
@@ -585,6 +585,10 @@ N.B.: When the filter is in Pausing state, it can still process OID requests,
             }
             NdisMSleep(100);
         }
+        // The completion that brought the last of ours home may still be in
+        // this driver, in the miniport's DPC: it leaves before the context
+        // can be freed.
+        KeFlushQueuedDpcs();
     }
 
     Status = NDIS_STATUS_SUCCESS;
@@ -1525,8 +1529,8 @@ pacerArmLocked(
     ExSetTimer(Filter->PaceTimer, -(LONG64)Wait, 0, NULL);
 }
 
-// The CPU of paceDpc until RxdCpu names one: never the CPU that queues it,
-// which can be the audio TX thread's.
+// The CPU of paceDpc until RxdCpu names one. Without a target a DPC runs on
+// the CPU that queues it, which can be the audio TX thread's.
 #define PACE_DPC_DEFAULT_CPU 0
 
 // At attach, before anything can queue it. MediumHigh: the target CPU
@@ -1646,6 +1650,38 @@ pacerTxWork(
            (Filter->PaceRingCount > 0 && pacer_due(&Filter->Pacer, pacerNow()));
 }
 
+// The first Max NBLs of a queue, in order, as a chain of their own.
+static PNET_BUFFER_LIST
+nblCut(
+    _Inout_ PNET_BUFFER_LIST *Head,
+    _Inout_ PNET_BUFFER_LIST **Tail,
+    _In_ ULONG Max,
+    _Out_ PULONG Count
+    )
+{
+    PNET_BUFFER_LIST Chain = *Head;
+    PNET_BUFFER_LIST Rest = Chain;
+    PNET_BUFFER_LIST Last = NULL;
+
+    *Count = 0;
+    while (Rest != NULL && *Count < Max)
+    {
+        Last = Rest;
+        Rest = NET_BUFFER_LIST_NEXT_NBL(Rest);
+        (*Count)++;
+    }
+    if (Last != NULL)
+    {
+        NET_BUFFER_LIST_NEXT_NBL(Last) = NULL;
+    }
+    *Head = Rest;
+    if (Rest == NULL)
+    {
+        *Tail = Head;
+    }
+    return Chain;
+}
+
 // Under Lock: finished sends wait for the DPC. The filter owns them until
 // it completes them, their Next included.
 static VOID
@@ -1672,26 +1708,8 @@ pacerTxNext(
     )
 {
     PMS_FILTER Filter = ((PPACER_TX_CTX)Ctx)->Filter;
-    PNET_BUFFER_LIST Chain = Filter->PaceDoneHead;
-    PNET_BUFFER_LIST Rest = Chain;
-    PNET_BUFFER_LIST Last = NULL;
-    uint32_t Count = 0;
-    while (Rest != NULL && Count < Max)
-    {
-        Last = Rest;
-        Rest = NET_BUFFER_LIST_NEXT_NBL(Rest);
-        Count++;
-    }
-    if (Last != NULL)
-    {
-        NET_BUFFER_LIST_NEXT_NBL(Last) = NULL;
-    }
-    Filter->PaceDoneHead = Rest;
-    if (Rest == NULL)
-    {
-        Filter->PaceDoneTail = &Filter->PaceDoneHead;
-    }
-    return Chain;
+    ULONG Count;
+    return nblCut(&Filter->PaceDoneHead, &Filter->PaceDoneTail, Max, &Count);
 }
 
 // Under Lock and only while running. Pause sets Pausing under the Lock
@@ -1742,7 +1760,7 @@ paceDpc(
     Ctx.Filter = (PMS_FILTER)DeferredContext;
     Ctx.DispatchLevel = TRUE;
     Ctx.UpFlags = 0;
-    pacer_tx_dpc(&Ctx.Filter->PacePumping, &PacerTxOps, &Ctx);
+    pacer_tx_dpc(&Ctx.Filter->Pacer, &PacerTxOps, &Ctx);
 }
 
 // The timer: the DPC sends what the tokens now allow and arms the timer
@@ -1847,36 +1865,38 @@ pacerComplete(
     }
 }
 
-// The filter's own audio and test stream frames out of a finished chain:
-// their slots are free at once (the next audio send may need them) and they
-// never go up. Returns the rest, in order.
-static PNET_BUFFER_LIST
-ktxTakeDone(
+// Divides a finished chain, each part in order: the filter's own audio and
+// test stream frames, which never go up, and other traffic.
+static VOID
+nblDivide(
     _In_ PMS_FILTER Filter,
     _In_opt_ PNET_BUFFER_LIST Nbls,
-    _In_ BOOLEAN DispatchLevel
+    _Out_ PNET_BUFFER_LIST *Own,
+    _Out_ PNET_BUFFER_LIST *Others
     )
 {
-    PNET_BUFFER_LIST Others = NULL;
-    PNET_BUFFER_LIST *Tail = &Others;
+    PNET_BUFFER_LIST *OwnTail = Own;
+    PNET_BUFFER_LIST *OthersTail = Others;
     PNET_BUFFER_LIST Nbl = Nbls;
 
+    *Own = NULL;
+    *Others = NULL;
     while (Nbl != NULL)
     {
         PNET_BUFFER_LIST Next = NET_BUFFER_LIST_NEXT_NBL(Nbl);
         NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
         if (Filter->KtxPool != NULL && NdisGetPoolFromNetBufferList(Nbl) == Filter->KtxPool)
         {
-            ktxDone(Filter, Nbl, DispatchLevel);
+            *OwnTail = Nbl;
+            OwnTail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
         }
         else
         {
-            *Tail = Nbl;
-            Tail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
+            *OthersTail = Nbl;
+            OthersTail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
         }
         Nbl = Next;
     }
-    return Others;
 }
 
 // Splits an NBL of Nbs packets into child NBLs of one packet each, from
@@ -2007,13 +2027,23 @@ Routine Description:
 {
     PMS_FILTER         pFilter = (PMS_FILTER)FilterModuleContext;
     PACER_TX_CTX       Ctx;
+    PNET_BUFFER_LIST   Own;
     PNET_BUFFER_LIST   Others;
 
     Ctx.Filter = pFilter;
     Ctx.DispatchLevel = NDIS_TEST_SEND_COMPLETE_AT_DISPATCH_LEVEL(SendCompleteFlags) ? TRUE : FALSE;
     Ctx.UpFlags = SendCompleteFlags & ~NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL;
-    Others = ktxTakeDone(pFilter, NetBufferLists, Ctx.DispatchLevel);
-    pacer_tx_done(&pFilter->PacePumping, &PacerTxOps, &Ctx, Others);
+    nblDivide(pFilter, NetBufferLists, &Own, &Others);
+    pacer_tx_done(&pFilter->Pacer, &PacerTxOps, &Ctx, Others);
+    // Last: with the last own frame home pause may return, and the filter's
+    // context go, as soon as ktxDone lets go of the Lock.
+    while (Own != NULL)
+    {
+        PNET_BUFFER_LIST Next = NET_BUFFER_LIST_NEXT_NBL(Own);
+        NET_BUFFER_LIST_NEXT_NBL(Own) = NULL;
+        ktxDone(pFilter, Own, Ctx.DispatchLevel);
+        Own = Next;
+    }
 }
 
 _Use_decl_annotations_
@@ -3265,9 +3295,7 @@ rxdDpc(
 {
     PMS_FILTER Filter = (PMS_FILTER)DeferredContext;
     PNET_BUFFER_LIST Chain;
-    PNET_BUFFER_LIST Last = NULL;
-    PNET_BUFFER_LIST Rest;
-    ULONG Count = 0;
+    ULONG Count;
     BOOLEAN bTrue = TRUE;
 
     UNREFERENCED_PARAMETER(Dpc);
@@ -3281,23 +3309,7 @@ rxdDpc(
         FILTER_RELEASE_LOCK(&Filter->Lock, bTrue);
         return;
     }
-    Chain = Filter->RxdHead;
-    Rest = Chain;
-    while (Rest != NULL && Count < RXD_SLICE)
-    {
-        Last = Rest;
-        Rest = NET_BUFFER_LIST_NEXT_NBL(Rest);
-        Count++;
-    }
-    if (Last != NULL)
-    {
-        NET_BUFFER_LIST_NEXT_NBL(Last) = NULL;
-    }
-    Filter->RxdHead = Rest;
-    if (Rest == NULL)
-    {
-        Filter->RxdTail = &Filter->RxdHead;
-    }
+    Chain = nblCut(&Filter->RxdHead, &Filter->RxdTail, RXD_SLICE, &Count);
     Filter->RxdQueued -= Count;
     if (Chain != NULL)
     {

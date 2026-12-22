@@ -6,6 +6,7 @@
 # script checks it and changes nothing when it is off.
 #   -RxdCpu <n>: deferred receive on, its DPC on CPU n, kept across reboots
 #   (the service's Parameters: RxdEnable, RxdCpu); -RxdCpu -1 turns it off.
+#   The DPC that sends other traffic runs on CPU n too (on 0 without one).
 #   -TxMaxOut <n>: media TX's bound on frames out at the miniport, 1..4095,
 #   kept across reboots (Parameters TxMaxOut; never every slot: the filter
 #   reads a missing, 0, 4096 or larger value as 200). The default 200 is the FOH
