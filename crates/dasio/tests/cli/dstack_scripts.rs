@@ -4,7 +4,7 @@
 
 use dasio::pc_profile::networks::{LEG_GROUP, LEG_SCRIPT, Legs, SELF_HEAL_TASK};
 
-mod pinned_dstack;
+use crate::pinned_dstack;
 
 fn script(name: &str) -> String {
     let path = pinned_dstack::script(name);

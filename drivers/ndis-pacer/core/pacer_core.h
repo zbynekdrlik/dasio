@@ -58,6 +58,11 @@ struct pacer {
     /* Other sends waiting here, in order, and their bytes. */
     uint32_t queued;
     uint64_t queued_bytes;
+    /* A run of the DPC (pacer_tx_dpc) sends entries it took off the queue:
+     * until they are down, a new send waits behind them. */
+    uint32_t sending;
+    /* Runs in a row that queued the next one themselves. */
+    uint32_t chained;
     /* Counters for the status line. */
     uint64_t priority_sent;
     uint64_t admitted;
@@ -91,6 +96,9 @@ int pacer_offer(struct pacer *p, uint32_t bytes, uint64_t now);
  * time `now` (it then leaves the queue and uses tokens), 0 otherwise. */
 int pacer_take(struct pacer *p, uint32_t bytes, uint64_t now);
 
+/* 1 when pacer_take would let the head of the caller's queue go now. */
+int pacer_due(struct pacer *p, uint64_t now);
+
 /* Time (100 ns units) from `now` until the queue's head may go down: 0 when
  * it may now or nothing waits. The caller arms its timer with it. */
 uint64_t pacer_wait(struct pacer *p, uint64_t now);
@@ -99,13 +107,22 @@ uint64_t pacer_wait(struct pacer *p, uint64_t now);
  * down (pause, cancel). */
 void pacer_drop_queued(struct pacer *p, uint32_t count, uint64_t bytes);
 
-/* The pump: sends the waiting entries that are due, outside the caller's
- * lock, and lets the caller arm its timer for the rest. One pump runs at a
- * time: a call while one runs (the timer on another CPU, or a send the
- * miniport completes inline, which calls the pump again from inside that
- * send) returns at once and the running pump goes on, so the stack never
- * grows with the queue. */
+/* Other traffic's work: its waiting entries go down, and its finished sends
+ * go up, only in a DPC of the driver's own, on the CPU for other traffic.
+ * The Realtek miniport finishes a send inside the send call, so a
+ * completion runs in whatever thread sends, dasio's audio TX thread
+ * included. Sending from there put a whole TCP burst into the audio send
+ * (up to 1.1 ms late, dasio#333). */
+
+/* What one run of the DPC does at most, so other DPCs on its CPU run in
+ * between: sends that go down, finished sends that go up. */
 #define PACER_PUMP_BATCH 16u
+#define PACER_DONE_SLICE 64u
+/* After so many runs in a row with sends still waiting, the timer starts
+ * the next one: the CPU leaves DISPATCH_LEVEL for a moment. Without it a
+ * long copy that costs as much CPU as its tokens take time would hold the
+ * CPU there until the DPC watchdog stops the PC (bugcheck 0x133). */
+#define PACER_CHAIN_RUNS 32u
 
 /* One entry taken off the caller's queue: its send and its flags. */
 struct pacer_taken {
@@ -113,21 +130,46 @@ struct pacer_taken {
     uint32_t flags;
 };
 
-struct pacer_pump_ops {
+/* The driver around it; `lock` is the caller's one lock. */
+struct pacer_tx_ops {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
     /* Under the lock: moves up to `max` due entries, in order, into `out`
      * and returns their number (0 when nothing is due). */
     uint32_t (*take)(void *ctx, struct pacer_taken *out, uint32_t max);
-    /* Under the lock: nothing is due now; arm the timer for what waits. */
+    /* Under the lock: nothing is due now; arms the timer for what waits. */
     void (*idle)(void *ctx);
     /* Outside the lock: one entry goes down. */
     void (*send)(void *ctx, const struct pacer_taken *t);
+    /* Under the lock: 1 while the filter runs. */
+    int (*running)(void *ctx);
+    /* Under the lock: 1 when the DPC has something to do now: finished
+     * sends are kept, or a waiting entry is due. */
+    int (*work)(void *ctx);
+    /* Under the lock: a chain of finished sends, to go up in the DPC. */
+    void (*keep)(void *ctx, void *chain);
+    /* Under the lock: up to `max` kept sends as a chain, 0 when none. */
+    void *(*next)(void *ctx, uint32_t max);
+    /* Under the lock: queues the DPC that calls pacer_tx_dpc. */
+    void (*wake)(void *ctx);
+    /* Outside the lock: a chain of finished sends completes upward. */
+    void (*up)(void *ctx, void *chain);
 };
 
-/* Runs the pump unless one runs. `pumping` is the caller's flag, read and
- * written only under its lock. */
-void pacer_pump(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx);
+/* The miniport finished sends: `chain` is the other traffic among them, 0
+ * when all of it was dasio's own. Keeps the chain and queues the DPC when
+ * there is something to do now; sends, completes and arms nothing, whatever
+ * thread it runs in (what waits for tokens has the timer already: the send
+ * that queued it, or the DPC, armed it). While the filter does not run, no
+ * DPC may be queued: the chain then goes up here. `p` is read and written
+ * only under the lock. */
+void pacer_tx_done(const struct pacer *p, const struct pacer_tx_ops *ops, void *ctx, void *chain);
+
+/* The DPC's body: one slice up, one batch down, then the DPC queued again
+ * while there is more to do now (at most PACER_CHAIN_RUNS times in a row),
+ * else the timer armed for what waits. The caller's timer only queues the
+ * DPC. */
+void pacer_tx_dpc(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx);
 
 /* A send of many packets in one NBL (tcpip hands a TCP burst down as one
  * NBL of up to hundreds of packets, dasio#1) is split into child sends of

@@ -6,14 +6,15 @@
 #     S,t,cpu,tid,ip                                                              1 ms sample
 #     I,t,cpu,routine   D,t,cpu,routine,opcode                                     ISR / DPC (time = its end)
 #     K,t,cpu,pid,tid,stamp,addr;addr;...   a stack (a trace with <Stacks>), only of a thread whose last wait was
-#                                           on a kernel resource (WrResource); kernel and user part share `stamp`
+#                                           on a kernel resource (WrResource); kernel and user part share `stamp`.
+#                                           -StackCpus 6,7: every stack on these CPUs (dasio-stk.wprp: of each sample)
 #   the whole trace:  T,op,pid,tid,startAddr,basePri,name   P,op,pid,parent,image   M,op,pid,base,size,file
 # t is in 100 ns steps from -AtUtc. The summary (-Out + '.sum.txt') has every CPU's event count, bytes and how far
 # back its ring reaches. BelowNormal on CPUs 1-3.
 #
 # Call:  powershell -File etl-cut.ps1 -Etl C:\ProgramData\dasio\tmp\csw.etl -Out csw.cut.txt -AtUtc 2026-11-25T01:22:13Z
 # Read the cut with csw_an.py, csw_res.py, csw_smp.py, csw_stk.py, csw_dump.py (same folder).
-param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500)
+param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500, [string]$StackCpus = '')
 $ErrorActionPreference = 'Stop'
 $me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = 0xE
 $sum = "$Out.sum.txt"
@@ -30,6 +31,7 @@ public static class EtlCut {
   static StreamWriter w; static long lo, hi, at, n, kept, stacks;
   static long first = long.MaxValue, last = long.MinValue;
   static long[] cpuFirst = new long[256], cpuCount = new long[256], cpuBytes = new long[256];
+  public static HashSet<int> stackCpus = new HashSet<int>();
   static Dictionary<uint, int> lastWait = new Dictionary<uint, int>();
   static string Ansi(IntPtr p, int off, int end) { StringBuilder s = new StringBuilder(); for (int i = off; i < end; i++) { byte b = Marshal.ReadByte(p, i); if (b == 0) break; s.Append((char)b); } return s.ToString(); }
   static string Wide(IntPtr p, int off, int end) { StringBuilder s = new StringBuilder(); for (int i = off; i + 1 < end; i += 2) { char c = (char)Marshal.ReadInt16(p, i); if (c == 0) break; s.Append(c == ',' ? ';' : c); } return s.ToString(); }
@@ -67,7 +69,7 @@ public static class EtlCut {
       stacks++;
       if (!inWin) return;
       uint tid = (uint)Marshal.ReadInt32(d, 12); int why;
-      if (!lastWait.TryGetValue(tid, out why) || why != 27) return;
+      if (!stackCpus.Contains(cpu) && (!lastWait.TryGetValue(tid, out why) || why != 27)) return;
       kept++;
       w.Write("K,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write((uint)Marshal.ReadInt32(d, 8)); w.Write(','); w.Write(tid); w.Write(','); w.Write(Marshal.ReadInt64(d, 0)); w.Write(',');
       for (int o = 16; o + 8 <= len; o += 8) { if (o > 16) w.Write(';'); w.Write(Marshal.ReadInt64(d, o).ToString("X")); }
@@ -116,6 +118,7 @@ public static class EtlCut {
 '@
   $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
   $at = [DateTime]::Parse($AtUtc, [Globalization.CultureInfo]::InvariantCulture, $styles).ToFileTimeUtc()
+  foreach ($c in ($StackCpus -split ',' | Where-Object { $_ })) { [void][Dasio.EtlCut]::stackCpus.Add([int]$c) }
   $r = [Dasio.EtlCut]::Run($Etl, $Out, $at, [int64]$PreMs * 10000, [int64]$PostMs * 10000)
   $r | Add-Content $sum
   "out $((Get-Item $Out).Length) bytes" | Add-Content $sum

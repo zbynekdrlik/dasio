@@ -168,7 +168,7 @@ static void go_down(struct pacer *p, uint32_t bytes)
 
 int pacer_offer(struct pacer *p, uint32_t bytes, uint64_t now)
 {
-    if (p->queued == 0 && may_go(p, now)) {
+    if (!p->sending && p->queued == 0 && may_go(p, now)) {
         go_down(p, bytes);
         return 1;
     }
@@ -192,6 +192,11 @@ int pacer_take(struct pacer *p, uint32_t bytes, uint64_t now)
     return 1;
 }
 
+int pacer_due(struct pacer *p, uint64_t now)
+{
+    return p->queued != 0 && may_go(p, now);
+}
+
 uint64_t pacer_wait(struct pacer *p, uint64_t now)
 {
     uint64_t missing;
@@ -213,35 +218,72 @@ void pacer_drop_queued(struct pacer *p, uint32_t count, uint64_t bytes)
     p->queued_bytes = p->queued_bytes >= bytes ? p->queued_bytes - bytes : 0;
 }
 
-/* The flag stays set while the taken entries go down, so a pump called
- * from inside one of those sends (an inline completion) returns at once;
- * it is cleared only by a pass that finds nothing due, under the lock. */
-void pacer_pump(uint32_t *pumping, const struct pacer_pump_ops *ops, void *ctx)
+void pacer_tx_done(const struct pacer *p, const struct pacer_tx_ops *ops, void *ctx, void *chain)
+{
+    ops->lock(ctx);
+    if (ops->running(ctx)) {
+        if (chain != 0) {
+            ops->keep(ctx, chain);
+            chain = 0;
+        }
+        /* A run that sends looks for work at its end, under this lock. */
+        if (!p->sending && ops->work(ctx)) {
+            ops->wake(ctx);
+        }
+    }
+    ops->unlock(ctx);
+    if (chain != 0) {
+        ops->up(ctx, chain);
+    }
+}
+
+/* Under the lock, at the end of a run while the filter runs. Only a queue
+ * that waits is worth a rest: it has the timer, finished sends have not. */
+static void next_run(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx)
+{
+    if (ops->work(ctx) && (p->queued == 0 || p->chained + 1u < PACER_CHAIN_RUNS)) {
+        p->chained++;
+        ops->wake(ctx);
+    } else {
+        p->chained = 0;
+        ops->idle(ctx);
+    }
+}
+
+void pacer_tx_dpc(struct pacer *p, const struct pacer_tx_ops *ops, void *ctx)
 {
     struct pacer_taken taken[PACER_PUMP_BATCH];
+    void *chain;
     uint32_t count;
     uint32_t i;
 
     ops->lock(ctx);
-    if (*pumping) {
+    chain = ops->next(ctx, PACER_DONE_SLICE);
+    ops->unlock(ctx);
+    if (chain != 0) {
+        ops->up(ctx, chain);
+    }
+    ops->lock(ctx);
+    if (p->sending) {
+        /* A run on another CPU: sending beside it would mix the order. It
+         * looks for work at its end. */
         ops->unlock(ctx);
         return;
     }
-    *pumping = 1;
-    for (;;) {
-        count = ops->take(ctx, taken, PACER_PUMP_BATCH);
-        if (count == 0) {
-            *pumping = 0;
-            ops->idle(ctx);
-            ops->unlock(ctx);
-            return;
-        }
+    count = ops->take(ctx, taken, PACER_PUMP_BATCH);
+    if (count != 0) {
+        p->sending = 1;
         ops->unlock(ctx);
         for (i = 0; i < count; i++) {
             ops->send(ctx, &taken[i]);
         }
         ops->lock(ctx);
+        p->sending = 0;
     }
+    if (ops->running(ctx)) {
+        next_run(p, ops, ctx);
+    }
+    ops->unlock(ctx);
 }
 
 void pacer_split_init(struct pacer_split *s, uint32_t children)

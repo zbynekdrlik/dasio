@@ -11,6 +11,9 @@
 //! each, RX 1 is subscribed to its own TX 1 through the device's state file,
 //! so each impulse the host sends on output 1 goes out through Dante and
 //! comes back on input 1. Only our own devices are subscribed.
+//!
+//! A program of its own: it times whole device processes, so no other test
+//! may take the runner's CPUs beside it.
 #![cfg(windows)]
 
 use std::net::{Ipv4Addr, UdpSocket};

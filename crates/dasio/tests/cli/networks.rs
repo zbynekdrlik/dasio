@@ -1,14 +1,13 @@
 //! The PC's networks (dasio#298) on a GitHub-hosted Windows runner: what
 //! dasio reads of the firewall matches Windows' own cmdlets, and `dasio
 //! pc-profile networks` answers for the runner's one network.
-#![cfg(windows)]
 
 use std::process::Command;
 
 use dasio::pc_profile::networks::{Legs, Scan};
 use dasio::pc_profile::windows::networks::{group_rules, profiles_off, read_for, run_leg};
 
-mod pinned_dstack;
+use crate::pinned_dstack;
 
 fn powershell(script: &str) -> String {
     let out = Command::new("powershell")

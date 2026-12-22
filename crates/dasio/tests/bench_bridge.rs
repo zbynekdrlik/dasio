@@ -8,7 +8,7 @@
 //! tenth of the block's period (2.67 ms): the pump's work margin is the
 //! rest. A debug build costs several times more per sample (562–701 us a
 //! block on the CI runners, 10.11.2026), so there it only checks that the
-//! answers play.
+//! answers play. A program of its own: CI builds and times it alone.
 //!
 //! The e2e-shape bench (dasio#107) times the 44.1 kHz conversion at the
 //! e2e test's instance shape and holds it in every build, since the e2e

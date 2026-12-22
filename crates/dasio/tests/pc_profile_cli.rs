@@ -4,6 +4,9 @@
 //! PC's count gives, and devices are read and disabled through the
 //! configuration manager (dasio#181). `check` sets nothing; one test
 //! disables the runner's kernel-debug NIC.
+//!
+//! A program of its own: the keeper's tests change this process's priority
+//! and CPUs, and the adapters `cli/single_nic.rs` reads must hold still.
 #![cfg(windows)]
 
 use std::process::Command;

@@ -43,6 +43,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - R rows (ReadyThread) carry byTid/byPid from the event header; in a kernel trace both read 4294967295, so the readers
   ignore them and take the thread running on that CPU at that time as the waker.
 - ISR-MSI is opcode 50.
+- Which code a busy thread runs (not where it waits): `dasio-stk.wprp` (a stack per CPU sample, 768 MB ring) and
+  `etl-cut.ps1 -StackCpus 6,7` (K rows of these CPUs' samples). The chain of drivers in the K rows named dasio#333.
 - `csw_stk.py` joins the kernel and the user part of a stack by its stamp and names system dll exports from
   `C:\Windows\System32` of the PC it runs on.
 - A long WrResource wait: follow its holder. `csw_res.py` prints the holder chain under each long wait (`--chain`,
