@@ -139,10 +139,11 @@ def load(path, kinds="CRSIDTPMK", window=None, tags=None):
                     row = (int(p[1]) / 1e4, int(p[2]), int(p[3]), int(p[4], 16))
                     dest = cut.sm
                 elif k == "I":
-                    row = (int(p[1]) / 1e4, int(p[2]), int(p[3], 16))
+                    # The start is 0 in a cut made before 0.1.242.
+                    row = (int(p[1]) / 1e4, int(p[2]), int(p[3], 16), int(p[4]) if len(p) > 4 else 0)
                     dest = cut.isr
                 elif k == "D":
-                    row = (int(p[1]) / 1e4, int(p[2]), int(p[3], 16))
+                    row = (int(p[1]) / 1e4, int(p[2]), int(p[3], 16), int(p[5]) if len(p) > 5 else 0)
                     dest = cut.dpc
                 elif k == "K":
                     row = (int(p[1]) / 1e4, int(p[3]), int(p[4]), int(p[5]), [int(x, 16) for x in p[6].split(";") if x])

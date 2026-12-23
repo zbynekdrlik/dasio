@@ -4,7 +4,7 @@
 #     C,t,cpu,newTid,oldTid,newPri,oldPri,oldWaitReason,oldState,newWaitTime      context switch
 #     R,t,cpu,tid,byTid,byPid,adjustReason,adjustIncrement                         a thread made ready (by whom)
 #     S,t,cpu,tid,ip                                                              1 ms sample
-#     I,t,cpu,routine   D,t,cpu,routine,opcode                                     ISR / DPC (time = its end)
+#     I,t,cpu,routine,start   D,t,cpu,routine,opcode,start      ISR / DPC (t = its end, start = the raw performance counter)
 #     K,t,cpu,pid,tid,stamp,addr;addr;...   a stack (a trace with <Stacks>), only of a thread whose last wait was
 #                                           on a kernel resource (WrResource); kernel and user part share `stamp`.
 #                                           -StackCpus 6,7: every stack on these CPUs (dasio-stk.wprp: of each sample)
@@ -77,8 +77,8 @@ public static class EtlCut {
     } else if (g == unchecked((int)0xce1dbfb4)) {
       if (!inWin) return;
       if (op == 46 && len >= 12) { kept++; w.Write("S,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write((uint)Marshal.ReadInt32(d, 8)); w.Write(','); w.Write(Marshal.ReadInt64(d, 0).ToString("X")); w.Write('\n'); }
-      else if ((op == 67 || op == 50) && len >= 16) { kept++; w.Write("I,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write('\n'); }
-      else if ((op == 66 || op == 68 || op == 69) && len >= 16) { kept++; w.Write("D,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(op); w.Write('\n'); }
+      else if ((op == 67 || op == 50) && len >= 16) { kept++; w.Write("I,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(Marshal.ReadInt64(d, 0)); w.Write('\n'); }
+      else if ((op == 66 || op == 68 || op == 69) && len >= 16) { kept++; w.Write("D,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(op); w.Write(','); w.Write(Marshal.ReadInt64(d, 0)); w.Write('\n'); }
     } else if (g == unchecked((int)0x2cb15d1d)) {
       if ((op == 10 || op == 2 || op == 3 || op == 4) && len > 58) {
         w.Write("M,"); w.Write(op); w.Write(','); w.Write((uint)Marshal.ReadInt32(d, 16)); w.Write(','); w.Write(Marshal.ReadInt64(d, 0).ToString("X")); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X"));

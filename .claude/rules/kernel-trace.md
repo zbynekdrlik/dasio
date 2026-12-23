@@ -7,7 +7,7 @@ paths:
 
 Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-csw-stk.wprp`, `rec-trace.ps1`
 (+ `ableset-osc.ps1`), `tone-trigger.ps1`, `arm-event-trace.ps1` + `trace-run.ps1`, `etl-cut.ps1`, readers `csw_an.py` `csw_res.py` `csw_smp.py` `csw_stk.py`
-`csw_dump.py` (shared `cutlib.py`). Tests: `python3 -m unittest discover -s scripts/trace` (a synthetic cut,
+`csw_dump.py` `csw_dpc.py` (shared `cutlib.py`). Tests: `python3 -m unittest discover -s scripts/trace` (a synthetic cut,
 `fixtures/mini.cut`; CI has no ETW). No site data in the files: process images, tags, addresses, song indexes are arguments.
 
 ## Capture
@@ -43,6 +43,11 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - R rows (ReadyThread) carry byTid/byPid from the event header; in a kernel trace both read 4294967295, so the readers
   ignore them and take the thread running on that CPU at that time as the waker.
 - ISR-MSI is opcode 50.
+- **Packets late in both directions at once, no thread of ours late:** `csw_dpc.py <cut> --module ndis.sys` (0.1.242)
+  lists the gaps between the Dante NIC's DPCs with the thread that held that CPU and its stack. A thread inside tcpip
+  runs at DISPATCH_LEVEL, so it stops every DPC of its CPU however low its priority is, and no switch shows it.
+  FOH 23.12.2026: AbleSet's main thread in one 1.6 MB `send`, 1355 and 1422 us (dasio#333); the GPU scheduler
+  (`dxgmms2`) 329-393 us. The answer is a CPU no program runs on, not a priority.
 - Which code a busy thread runs (not where it waits): `dasio-stk.wprp` (a stack per CPU sample, 768 MB ring) and
   `etl-cut.ps1 -StackCpus 6,7` (K rows of these CPUs' samples). The chain of drivers in the K rows named dasio#333.
 - `csw_stk.py` joins the kernel and the user part of a stack by its stamp and names system dll exports from
