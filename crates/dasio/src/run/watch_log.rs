@@ -79,38 +79,20 @@ impl Reader {
         }
     }
 
-    /// The samples around each tone channel's splice, written to a file.
+    /// The samples around each tone channel's splice, written to a file by
+    /// a thread of its own: this loop is the driver's sign of life, and a
+    /// slow disk must not hold it.
     fn save_clips(&self, w: &Setup, rate: u32) {
         for (i, (_, name)) in w.cfg.tone.iter().enumerate() {
             let Some(c) = w.tones.clip(i).take() else {
                 continue;
             };
-            let ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis());
-            let text = clip::text(&c, &w.cfg.name, name, rate);
-            match clip::save(&self.dir, ms, i, &text) {
-                Ok(Some(file)) => info!(
-                    watch = %w.cfg.name,
-                    channel = %name,
-                    splice = c.splice,
-                    samples = c.samples.len(),
-                    file = %file.display(),
-                    "the samples around a watched test tone's splice are saved (dasio#207)"
-                ),
-                Ok(None) => warn!(
-                    channel = %name,
-                    splice = c.splice,
-                    files = clip::MAX_FILES,
-                    "the samples around a watched test tone's splice are not saved: the folder \
-                     is full (dasio#207)"
-                ),
-                Err(e) => warn!(
-                    err = %e,
-                    channel = %name,
-                    splice = c.splice,
-                    "the samples around a watched test tone's splice are not saved (dasio#207)"
-                ),
+            let (dir, watch, name) = (self.dir.clone(), w.cfg.name.clone(), name.clone());
+            let spawned = std::thread::Builder::new()
+                .name("tone-clip".into())
+                .spawn(move || save_clip(&dir, &watch, i, &name, rate, &c));
+            if let Err(e) = spawned {
+                warn!(err = %e, "the thread that saves a test tone's splice did not start (dasio#207)");
             }
         }
     }
@@ -356,6 +338,37 @@ pub(super) fn summary(r: &mut Reader, w: &Setup, rate: u32) {
                  (dasio#207)"
             );
         }
+    }
+}
+
+/// Writes one clip of tone channel `i` (`name`) into the instance folder
+/// `dir` and logs where it is.
+fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip::Taken) {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    match clip::save(dir, ms, i, &clip::text(c, watch, name, rate)) {
+        Ok(Some(file)) => info!(
+            watch,
+            channel = name,
+            splice = c.splice,
+            samples = c.samples.len(),
+            file = %file.display(),
+            "the samples around a watched test tone's splice are saved (dasio#207)"
+        ),
+        Ok(None) => warn!(
+            channel = name,
+            splice = c.splice,
+            files = clip::MAX_FILES,
+            "the samples around a watched test tone's splice are not saved: the folder is full \
+             (dasio#207)"
+        ),
+        Err(e) => warn!(
+            err = %e,
+            channel = name,
+            splice = c.splice,
+            "the samples around a watched test tone's splice are not saved (dasio#207)"
+        ),
     }
 }
 

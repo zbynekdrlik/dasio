@@ -124,6 +124,36 @@ fn a_reset_drops_a_splice_half_recorded() {
 }
 
 #[test]
+fn a_jump_of_the_media_position_drops_a_clip_half_recorded() {
+    let set = setup();
+    let mut w = set.watch(RATE);
+    let s = skipped(12_000, 5_000, BLOCK);
+    // The splice is seen, its clip not full yet.
+    feed(&mut w, &s[..8_192], 1_000_000);
+    // Back to a small position: neither the old splice nor its samples count.
+    feed(&mut w, &skipped(12_000, 0, 0), 128);
+    assert_eq!(set.tones.clip(0).take(), None);
+    // The next splice's clip is of the samples after the jump alone.
+    feed(&mut w, &s, 200_000);
+    let c = set.tones.clip(0).take().expect("closed");
+    let end = 5_000 + SEEN as usize + AFTER + 1;
+    assert_eq!((c.splice, c.first), (205_000, (200_000 + end - LEN) as u64));
+    assert_eq!(c.samples, s[end - LEN..end]);
+}
+
+#[test]
+fn a_discontinuity_drops_a_clip_half_recorded() {
+    let set = setup();
+    let mut w = set.watch(RATE);
+    let s = skipped(20_000, 5_000, BLOCK);
+    feed(&mut w, &s[..8_192], 0);
+    w.forget();
+    // The tone goes on at the next position: no jump, only the forget.
+    feed(&mut w, &s[8_192..], 8_192);
+    assert_eq!(set.tones.clip(0).take(), None);
+}
+
+#[test]
 fn a_second_splice_within_the_clip_is_part_of_it() {
     let clip = Clip::default();
     let mut r = Recorder::default();

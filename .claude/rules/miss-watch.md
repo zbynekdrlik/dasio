@@ -52,9 +52,10 @@ paths:
   96 kHz) after every break, so a second glitch inside that window is not
   reported on its own.
 - A click with `samples=1` is a splice, two clean pieces of the tone set
-  together: a host's missed buffer. All 38 of master's own on 22.-23.12.2026
+  together: a host's missed buffer (or, in tests and when someone moves the
+  pilot's gain, one damaged sample or a gain step: the clip shows which). All 38 of master's own on 22.-23.12.2026
   were one sample long, none of the 578 breaks from mbc's lost packets was,
-  so `samples` alone tells them apart. Since 0.1.243 the samples around a
+  so `samples` tells those two apart. Since 0.1.243 the samples around a
   splice (8192, 2030 of them before it) go to `clicks\<unix_ms>-<tone
   index>.txt` in the instance folder (`miss_watch/clip.rs`; log line `the
   samples around a watched test tone's splice are saved`). 64 files at most:

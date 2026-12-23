@@ -3,7 +3,8 @@
 //! host that misses a buffer leaves a one-sample break (two clean pieces of
 //! the tone set together), and the pieces tell whether its driver played an
 //! old buffer, repeated one or skipped one, and whether the shift stayed.
-//! Lost packets leave longer breaks and no clip.
+//! One damaged sample or an abrupt gain step is one sample long too and has a
+//! clip; lost packets leave longer breaks and none.
 //!
 //! The pump writes every sample into the channel's [`Clip`], a ring of
 //! [`LEN`]; [`AFTER`] samples after a splice it closes it, and the ring

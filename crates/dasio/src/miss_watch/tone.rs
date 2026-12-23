@@ -550,8 +550,9 @@ impl Channel {
         }
     }
 
-    /// The splice found since the last call: a click of one sample, two
-    /// clean pieces of the tone set together (a host's missed buffer).
+    /// The splice found since the last call: a click of one sample. Two
+    /// clean pieces of the tone set together (a host's missed buffer) are
+    /// one; so are a single damaged sample and an abrupt gain step.
     pub(super) fn take_splice(&mut self) -> Option<u64> {
         self.splice.take()
     }
