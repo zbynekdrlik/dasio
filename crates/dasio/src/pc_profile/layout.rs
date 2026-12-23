@@ -170,7 +170,8 @@ impl Layout {
         let fit = (1..=self.instances)
             .take_while(|&n| self.dasio_mask(n).is_ok())
             .count();
-        range(self.system, self.system + fit * self.per_instance) | self.nic_own_mask()
+        // Up to the last one's end, every CPU that is not the programs'.
+        range(0, self.system + fit * self.per_instance) & !self.system_mask()
     }
 
     /// The DAW's CPUs: those after the last instance's.
