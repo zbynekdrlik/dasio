@@ -536,3 +536,56 @@ fn a_site_s_own_rss_values_win_over_the_computed_ones() {
     assert_eq!(one("*RssMaxProcNumber"), Value::String("2".into()));
     assert_eq!(one("*MaxRssProcessors"), Value::String("1".into()));
 }
+
+#[test]
+fn the_shipped_baseline_gives_the_dante_nic_a_core_of_its_own() {
+    // dasio#333 (FOH, 23.12.2026): a program that hands Windows 1.6 MB in
+    // one send holds its CPU for 1.4 ms at DISPATCH_LEVEL. On the CPU of
+    // the NIC's DPC that made our packets late in both directions.
+    let of = |cpus: usize, instances: usize| {
+        let mut b = baseline().unwrap();
+        b.instances = Some(instances);
+        resolve(&mut b, cpus).unwrap();
+        b
+    };
+    let reg = |b: &Profile, key: &str, name: &str| {
+        let e = b
+            .registry
+            .iter()
+            .find(|e| e.key.starts_with(key) && e.name == name)
+            .unwrap_or_else(|| panic!("{key} {name}"));
+        want_reg(e).unwrap()
+    };
+    let mask = |m: u64| Value::Binary(m.to_le_bytes().to_vec());
+    let text = |v: &str| Value::String(v.into());
+    let dsync = |b: &Profile| {
+        let e = b.process.iter().find(|e| e.exe == "dsync.exe").unwrap();
+        e.affinity.clone().unwrap()
+    };
+    // FOH: 0-1 Windows and the programs, 2-3 the NIC, 4-7 dasio.
+    let foh = of(32, 1);
+    let pin = "AssignmentSetOverride";
+    assert_eq!(reg(&foh, "{nic_device}", pin), mask(0x4));
+    assert_eq!(reg(&foh, "{nic_class}", "*RssBaseProcNumber"), text("2"));
+    assert_eq!(reg(&foh, "{nic_class}", "*RssMaxProcNumber"), text("2"));
+    assert_eq!(reg(&foh, "{nic_class}", "*MaxRssProcessors"), text("1"));
+    assert_eq!(reg(&foh, "HKLM", "RxdCpu"), Value::Dword(3));
+    assert_eq!(reg(&foh, "HKLM", "ReservedCpuSets"), mask(0xFC));
+    assert_eq!(dsync(&foh), "0x3");
+    // A PCI audio card has its audio thread's time too: with the NIC.
+    assert_eq!(reg(&foh, "{device:class=MEDIA}", pin), mask(0x4));
+    for other in [
+        "{device:class=Display}",
+        "{device:service=HDAudBus}",
+        "{device:service=stornvme}",
+    ] {
+        assert_eq!(reg(&foh, other, pin), mask(0x3), "{other}");
+    }
+    // mbc has one system core: the NIC shares it, nothing changes.
+    let mbc = of(12, 1);
+    assert_eq!(reg(&mbc, "{nic_device}", pin), mask(0x3));
+    assert_eq!(reg(&mbc, "{device:class=MEDIA}", pin), mask(0x3));
+    assert_eq!(reg(&mbc, "HKLM", "RxdCpu"), Value::Dword(1));
+    assert_eq!(reg(&mbc, "HKLM", "ReservedCpuSets"), mask(0xC));
+    assert_eq!(dsync(&mbc), "0x3");
+}
