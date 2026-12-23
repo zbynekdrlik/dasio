@@ -349,15 +349,15 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
         .map_or(0, |d| d.as_millis());
     match clip::save(dir, ms, i, &clip::text(c, watch, name, rate)) {
         Ok(Some(file)) => info!(
-            watch,
-            channel = name,
+            watch = %watch,
+            channel = %name,
             splice = c.splice,
             samples = c.samples.len(),
             file = %file.display(),
             "the samples around a watched test tone's splice are saved (dasio#207)"
         ),
         Ok(None) => warn!(
-            channel = name,
+            channel = %name,
             splice = c.splice,
             files = clip::MAX_FILES,
             "the samples around a watched test tone's splice are not saved: the folder is full \
@@ -365,7 +365,7 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
         ),
         Err(e) => warn!(
             err = %e,
-            channel = name,
+            channel = %name,
             splice = c.splice,
             "the samples around a watched test tone's splice are not saved (dasio#207)"
         ),

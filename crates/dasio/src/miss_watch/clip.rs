@@ -8,8 +8,8 @@
 //!
 //! The pump writes every sample into the channel's [`Clip`], a ring of
 //! [`LEN`]; [`AFTER`] samples after a splice it closes it, and the ring
-//! stands still until the run loop has taken it ([`Clip::take`]) and written
-//! it to a file ([`save`]).
+//! stands still until the run loop has taken it ([`Clip::take`]). A thread of
+//! its own then writes the taken clip to a file ([`save`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
