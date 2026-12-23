@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
 use dasio::bridge::{Bridge, Link, to_f64};
 use dasio::gains::{Gained, Table};
-use dasio::miss_watch::{Config, Kind, Setup, ToneKind, Watched};
+use dasio::miss_watch::{Config, Kind, Setup, ToneKind, Watched, clip};
 use dstack_audio_io::{Block, Process};
 
 const FRAMES: usize = 32;
@@ -194,6 +194,8 @@ fn the_output_watch_is_realtime_safe() {
         "the tone's click ran: {tones:?}"
     );
     assert!(set.tones.take(0).checked > 0, "the tone was checked");
+    let saved = set.tones.clip(0).take().expect("the click's clip closed");
+    assert_eq!(saved.samples.len(), clip::LEN);
     let (mut tail, mut jumps) = (0, Vec::new());
     set.programs.events.drain(&mut tail, &mut jumps);
     assert_eq!(jumps.len(), 1, "the program splice ran: {jumps:?}");

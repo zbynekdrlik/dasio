@@ -4,12 +4,15 @@
 //! own, the program splices and the program loops grouped over channels)
 //! and every 10 s each tone and program channel's figures.
 
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use tracing::{info, warn};
 
 use crate::miss_watch::judge::{Due, Judge, Label};
 use crate::miss_watch::program::{self, Tracker};
 use crate::miss_watch::silence::Silence;
-use crate::miss_watch::{self, Break, Loop, ProgramJump, Setup, ToneBreak, looped, tone};
+use crate::miss_watch::{self, Break, Loop, ProgramJump, Setup, ToneBreak, clip, looped, tone};
 
 /// The watch of the instance folder `dir` (its watch.toml) against the
 /// device's RX channel names, its start logged. A config that does not read
@@ -45,6 +48,8 @@ fn names(list: &[(usize, String)]) -> String {
 /// The loop's side of the watch's rings: where it read to, and its buffers.
 #[derive(Default)]
 pub(super) struct Reader {
+    /// The instance folder, for the clips of a tone's splice.
+    dir: PathBuf,
     tail: u64,
     breaks: Vec<Break>,
     tone_tail: u64,
@@ -66,6 +71,32 @@ fn tenth_db(ratio: f64) -> f64 {
 }
 
 impl Reader {
+    /// The reader of an instance whose folder is `dir`.
+    pub(super) fn new(dir: &Path) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            ..Self::default()
+        }
+    }
+
+    /// The samples around each tone channel's splice, written to a file by
+    /// a thread of its own: this loop is the driver's sign of life, and a
+    /// slow disk must not hold it.
+    fn save_clips(&self, w: &Setup, rate: u32) {
+        for (i, (_, name)) in w.cfg.tone.iter().enumerate() {
+            let Some(c) = w.tones.clip(i).take() else {
+                continue;
+            };
+            let (dir, watch, name) = (self.dir.clone(), w.cfg.name.clone(), name.clone());
+            let spawned = std::thread::Builder::new()
+                .name("tone-clip".into())
+                .spawn(move || save_clip(&dir, &watch, i, &name, rate, &c));
+            if let Err(e) = spawned {
+                warn!(err = %e, "the thread that saves a test tone's splice did not start (dasio#207)");
+            }
+        }
+    }
+
     /// The breaks since the last tick (100 ms), logged; `now` reads the
     /// media position (samples at `rate`) for their age. `rx_gaps` is each
     /// RX flow slot's cumulative count of lost-packet gaps: the zero and
@@ -80,6 +111,7 @@ impl Reader {
         rx_gaps: &[u64],
         rx_flows: &[u64],
     ) {
+        self.save_clips(w, rate);
         self.breaks.clear();
         let lost = w.events.drain(&mut self.tail, &mut self.breaks);
         if lost > 0 {
@@ -306,6 +338,37 @@ pub(super) fn summary(r: &mut Reader, w: &Setup, rate: u32) {
                  (dasio#207)"
             );
         }
+    }
+}
+
+/// Writes one clip of tone channel `i` (`name`) into the instance folder
+/// `dir` and logs where it is.
+fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip::Taken) {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    match clip::save(dir, ms, i, &clip::text(c, watch, name, rate)) {
+        Ok(Some(file)) => info!(
+            watch = %watch,
+            channel = %name,
+            splice = c.splice,
+            samples = c.samples.len(),
+            file = %file.display(),
+            "the samples around a watched test tone's splice are saved (dasio#207)"
+        ),
+        Ok(None) => warn!(
+            channel = %name,
+            splice = c.splice,
+            files = clip::MAX_FILES,
+            "the samples around a watched test tone's splice are not saved: the folder is full \
+             (dasio#207)"
+        ),
+        Err(e) => warn!(
+            err = %e,
+            channel = %name,
+            splice = c.splice,
+            "the samples around a watched test tone's splice are not saved (dasio#207)"
+        ),
     }
 }
 
