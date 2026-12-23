@@ -3,6 +3,7 @@
 //! Tests that change their own process or the PC's devices stay apart, in
 //! `pc_profile_cli.rs`.
 
+mod cpu_clock;
 mod dstack_scripts;
 #[cfg(windows)]
 mod networks;

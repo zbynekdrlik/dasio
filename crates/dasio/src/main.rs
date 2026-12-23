@@ -19,6 +19,7 @@ fn usage() -> ExitCode {
          dasio probe --instance <n> [--seconds <s>] [--affinity <hex mask>] [--rate <Hz>]\n       \
          dasio tx-nic --ip <address>\n       \
          dasio jitter --cpus <n,n,..> --seconds <s>\n       \
+         dasio cpu-clock --cpus <n,n,..> --seconds <s>\n       \
          dasio pc-profile check|apply|layout|keep [--profile <file>] [--plan] [--reuse-leg-report]\n       \
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
          dasio pc-profile networks --ip <address>\n       \
@@ -77,14 +78,15 @@ fn main() -> ExitCode {
     let Some(cmd) = args.first() else {
         return usage();
     };
-    if cmd == "jitter" {
+    if cmd == "jitter" || cmd == "cpu-clock" {
         let (Some(cpus), Some(seconds)) = (
             flag(&args, "--cpus"),
             flag(&args, "--seconds").and_then(|s| s.parse::<u64>().ok()),
         ) else {
             return usage();
         };
-        return match jitter(&cpus, seconds) {
+        let measure = if cmd == "jitter" { jitter } else { cpu_clock };
+        return match dasio::cpu_clock::cpus(&cpus).and_then(|cpus| measure(&cpus, seconds)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("dasio: {e}");
@@ -777,9 +779,8 @@ fn hide_console() {}
 
 /// `--cpus 14,15,0`: one run per CPU, one line each.
 #[cfg(windows)]
-fn jitter(cpus: &str, seconds: u64) -> Result<(), String> {
-    for c in cpus.split(',') {
-        let cpu: usize = c.trim().parse().map_err(|_| format!("not a CPU: {c}"))?;
+fn jitter(cpus: &[usize], seconds: u64) -> Result<(), String> {
+    for &cpu in cpus {
         let j = dasio::jitter::jitter(cpu, seconds)?;
         println!(
             "jitter cpu {}: over_50us {} over_500us {} over_2ms {} longest_us {}",
@@ -790,6 +791,24 @@ fn jitter(cpus: &str, seconds: u64) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn jitter(_cpus: &str, _seconds: u64) -> Result<(), String> {
+fn jitter(_cpus: &[usize], _seconds: u64) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+/// All CPUs in one run, one line each.
+#[cfg(windows)]
+fn cpu_clock(cpus: &[usize], seconds: u64) -> Result<(), String> {
+    let runs = dasio::cpu_clock::windows::samples(cpus, seconds)?;
+    for (cpu, samples) in cpus.iter().zip(&runs) {
+        match dasio::cpu_clock::cpu_clock(samples) {
+            Some(found) => println!("cpu-clock cpu {cpu}: {found}"),
+            None => println!("cpu-clock cpu {cpu}: no sample"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn cpu_clock(_cpus: &[usize], _seconds: u64) -> Result<(), String> {
     Err("Windows only".into())
 }

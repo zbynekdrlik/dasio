@@ -16,6 +16,7 @@ pub mod asrc_seed;
 pub mod boot_calm;
 pub mod bridge;
 pub mod bursts;
+pub mod cpu_clock;
 pub mod cpu_sets;
 pub mod cpu_snap;
 pub mod gains;
