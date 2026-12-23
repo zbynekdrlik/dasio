@@ -103,7 +103,8 @@ impl Layout {
     /// The Dante NIC's own CPUs; 0 on a PC whose NIC shares the system's.
     pub fn nic_own_mask(&self) -> u64 {
         if self.nic_alone() {
-            1 << NIC_CORE.0 | 1 << NIC_CORE.1
+            // Both threads of the core.
+            0b11 << NIC_CORE.0
         } else {
             0
         }
