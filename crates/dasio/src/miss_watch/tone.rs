@@ -33,6 +33,7 @@
 use std::f64::consts::TAU;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::clip::Clip;
 use super::{Ring, Slot};
 
 /// A sample is broken when its residual is beyond this share of the tone's
@@ -188,11 +189,12 @@ impl Stats {
     }
 }
 
-/// The tone side's output for the run: its breaks and each channel's
-/// figures.
+/// The tone side's output for the run: its breaks, each channel's figures
+/// and the samples around its last splice.
 pub struct Tones {
     pub events: ToneEvents,
     stats: Box<[Stats]>,
+    clips: Box<[Clip]>,
 }
 
 impl Tones {
@@ -201,12 +203,18 @@ impl Tones {
         Self {
             events: ToneEvents::default(),
             stats: (0..channels).map(|_| Stats::default()).collect(),
+            clips: (0..channels).map(|_| Clip::default()).collect(),
         }
     }
 
     /// The figures of tone channel `channel` since the last take.
     pub fn take(&self, channel: usize) -> Summary {
         self.stats[channel].take()
+    }
+
+    /// The samples around a splice of tone channel `channel`.
+    pub fn clip(&self, channel: usize) -> &Clip {
+        &self.clips[channel]
     }
 
     pub(super) fn stats(&self, channel: usize) -> &Stats {
@@ -346,6 +354,8 @@ pub(super) struct Channel {
     ok: usize,
     okpeak: f64,
     clean_from: u64,
+    /// The last one-sample click's position, until taken.
+    splice: Option<u64>,
     /// This block's figures for [`Stats`].
     checked: u64,
     breaks: u64,
@@ -381,6 +391,7 @@ impl Channel {
             ok: 0,
             okpeak: 0.0,
             clean_from: 0,
+            splice: None,
             checked: 0,
             breaks: 0,
             rel_max: 0.0,
@@ -539,8 +550,17 @@ impl Channel {
         }
     }
 
+    /// The splice found since the last call: a click of one sample, two
+    /// clean pieces of the tone set together (a host's missed buffer).
+    pub(super) fn take_splice(&mut self) -> Option<u64> {
+        self.splice.take()
+    }
+
     /// The click ends, `len` samples long.
     fn end(&mut self, len: u64, out: &ToneEvents, ch: usize) {
+        if len == 1 {
+            self.splice = Some(self.start);
+        }
         out.push(ToneBreak {
             channel: ch,
             kind: ToneKind::Click,

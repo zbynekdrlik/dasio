@@ -101,7 +101,7 @@ pub fn run(
         cfg.rx.clone()
     });
     let watch = watch_log::start(&minutes_dir, &rx_now);
-    let mut watch_reader = watch_log::Reader::default();
+    let mut watch_reader = watch_log::Reader::new(&minutes_dir);
     let base = Base {
         instance,
         shape,

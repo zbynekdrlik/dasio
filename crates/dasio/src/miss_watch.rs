@@ -41,6 +41,7 @@
 //! is the instance folder's `watch.toml` ([`config`]), not a `device.toml`
 //! table: dstack's dtray refuses keys it does not know there.
 
+pub mod clip;
 pub mod judge;
 pub mod looped;
 pub mod program;
@@ -514,6 +515,8 @@ pub struct Watch {
     next: u64,
     /// The tone channels, their breaks and figures, and the rate's limits.
     tones: Vec<tone::Channel>,
+    /// The same channels' recorders of a splice, one per tone channel.
+    clips: Vec<clip::Recorder>,
     tone_out: Arc<Tones>,
     limits: tone::Limits,
     /// The program channels, their events and figures.
@@ -542,6 +545,7 @@ impl Watch {
                 .iter()
                 .map(|(i, _)| tone::Channel::new(*i))
                 .collect(),
+            clips: cfg.tone.iter().map(|_| clip::Recorder::default()).collect(),
             tone_out: Arc::new(Tones::new(cfg.tone.len())),
             limits: tone::Limits::new(rate),
             programs: cfg
@@ -581,9 +585,13 @@ impl Watch {
                 c.feed(x, start + i as u64, self.decay, &self.events, ch);
             }
         }
-        for (ch, t) in self.tones.iter_mut().enumerate() {
+        let both = self.tones.iter_mut().zip(self.clips.iter_mut());
+        for (ch, (t, r)) in both.enumerate() {
+            let clip = self.tone_out.clip(ch);
             for (i, &x) in block.input(t.rx).iter().enumerate() {
-                t.feed(x, start + i as u64, &self.limits, &self.tone_out.events, ch);
+                let at = start + i as u64;
+                t.feed(x, at, &self.limits, &self.tone_out.events, ch);
+                r.feed(x, at, t.take_splice(), clip);
             }
             t.publish(self.tone_out.stats(ch));
         }
@@ -605,6 +613,9 @@ impl Watch {
         }
         for t in &mut self.tones {
             t.reset();
+        }
+        for r in &mut self.clips {
+            r.reset();
         }
         for p in &mut self.programs {
             p.reset();
