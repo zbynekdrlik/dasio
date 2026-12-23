@@ -74,6 +74,10 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   `--period-ms`, 26.11.2026).
 - A rec-trace cut (`dasio-csw.wprp`) has no stacks, so `stk_sig.py` and `csw_stk.py` print nothing for it.
   That is no proof that there was no PostMessage; only the stack profile shows the posting module.
+- **A running `dasio-stk.wprp` makes master Live on the Yamaha card click.** FOH 23.12.2026: 7 clicks on master's pilot in
+  the 10 min it ran beside a playing song, 0 in the 47 min of songs around it. In the cut the card's ASIO thread is in time
+  in all 127 blocks and the card's DPC too, so the reader shows no cause. Use it with the hall muted, and do not count
+  master's clicks in those minutes. mbc's armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
 - `wpr -setprofint` takes 1221 at the least (0.1221 ms): 1000 fails with 0x80070057, and the trace then runs
   at the default 1 ms.
 
