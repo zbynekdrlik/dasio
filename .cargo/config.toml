@@ -9,3 +9,8 @@
 # started by hand serve on the PC's Dante address as before.
 [env]
 DSTACK_TEST_LOOPBACK = "1"
+
+# dasio#339: each test program on Linux, and `cargo run`, may take 256 MB
+# (scripts/test-limit.sh).
+[target.x86_64-unknown-linux-gnu]
+runner = "scripts/test-limit.sh"
