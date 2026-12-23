@@ -5,7 +5,7 @@
 
 First the DPCs and ISRs by CPU and module (count, total, longest), then every gap of at least --min-us between two
 DPCs of --module on one CPU: the thread on the CPU when the gap began, the threads switched in during it, the longest
-other DPC or ISR in it, and the kernel modules of the stacks taken there (dasio-stk.wprp).
+other DPC or ISR in it, and the kernel modules of the stacks taken on that CPU (dasio-stk.wprp, which has no ISRs).
 Needs a cut whose I/D rows carry the start (etl-cut.ps1 since 0.1.242).
 """
 import argparse
@@ -17,8 +17,8 @@ import cutlib
 
 
 def starts(cut):
-    """The DPCs and ISRs as (start ms, end ms, cpu, routine, kind). The start is a raw performance counter value
-    (100 ns steps on Windows 10 and later): the shortest routine of the cut, taken as 0 long, gives the offset."""
+    """The DPCs and ISRs as (start ms, end ms, cpu, routine, kind). The start counts 100 ns steps from another zero
+    than the end: the shortest routine of the cut, taken as 0 long, gives the offset."""
     rows = [(r, k) for k, rs in (("DPC", cut.dpc), ("ISR", cut.isr)) for r in rs if r[3]]
     if not rows:
         return []
@@ -64,19 +64,22 @@ def main(argv=None) -> int:
     for cpu, rs in sorted(mine.items()):
         switches = [r for r in cut.cs if r[1] == cpu]
         times = [r[0] for r in switches]
+        stacks = [(ms, tid, addrs) for ms, _, tid, _, addrs, on in cut.ks if on == cpu]
+        # Before the CPU's first switch its old thread ran; a CPU with no switch kept the thread of its stacks.
+        first = switches[0][3] if switches else stacks[0][1] if stacks else None
         gaps = [(x[1], y[0]) for x, y in zip(rs, rs[1:]) if (y[0] - x[1]) * 1e3 >= a.min_us]
         print(f"cpu{cpu}: {len(rs)} DPCs of {a.module}, gaps >= {a.min_us:g} us: {len(gaps)}")
         for lo, hi in gaps:
             i, j = bisect.bisect_right(times, lo), bisect.bisect_left(times, hi)
-            before = switches[i - 1][2] if i else (switches[i][3] if switches else -1)
+            before = switches[i - 1][2] if i else first
             during = [r[2] for r in switches[i:j]]
             other = max((r for r in runs if r[2] == cpu and lo < r[1] < hi), key=lambda r: r[1] - r[0], default=None)
-            print(f"{lo:10.3f} ms, {(hi - lo) * 1e3:6.0f} us: on it {cut.who(before)}"
+            print(f"{lo:10.3f} ms, {(hi - lo) * 1e3:6.0f} us: on it {'an unknown thread' if before is None else cut.who(before)}"
                   + (", then " + ", ".join(cut.who(t) for t in during[:4]) if during else "")
                   + (f"; longest other {other[4]} {module(other[3])} {(other[1] - other[0]) * 1e3:.0f} us" if other else ""))
             seen = collections.Counter()
-            for ms, _, tid, _, addrs in cut.ks:
-                if lo <= ms <= hi and tid in (before, *during) and addrs and addrs[0] >= cutlib.KERNEL:
+            for ms, _, addrs in stacks:
+                if lo <= ms <= hi and addrs and addrs[0] >= cutlib.KERNEL:
                     chain = [module(x) for x in addrs]
                     seen[" < ".join(m for n, m in enumerate(chain) if not n or chain[n - 1] != m)] += 1
             for chain, n in seen.most_common(3):

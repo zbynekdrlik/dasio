@@ -4,7 +4,7 @@
 #     C,t,cpu,newTid,oldTid,newPri,oldPri,oldWaitReason,oldState,newWaitTime      context switch
 #     R,t,cpu,tid,byTid,byPid,adjustReason,adjustIncrement                         a thread made ready (by whom)
 #     S,t,cpu,tid,ip                                                              1 ms sample
-#     I,t,cpu,routine,start   D,t,cpu,routine,opcode,start      ISR / DPC (t = its end, start = the raw performance counter)
+#     I,t,cpu,routine,start   D,t,cpu,routine,opcode,start      ISR / DPC (t = its end, start = the performance counter in 100 ns steps)
 #     K,t,cpu,pid,tid,stamp,addr;addr;...   a stack (a trace with <Stacks>), only of a thread whose last wait was
 #                                           on a kernel resource (WrResource); kernel and user part share `stamp`.
 #                                           -StackCpus 6,7: every stack on these CPUs (dasio-stk.wprp: of each sample)
@@ -13,7 +13,7 @@
 # back its ring reaches. BelowNormal on CPUs 0-1.
 #
 # Call:  powershell -File etl-cut.ps1 -Etl C:\ProgramData\dasio\tmp\csw.etl -Out csw.cut.txt -AtUtc 2026-11-25T01:22:13Z
-# Read the cut with csw_an.py, csw_res.py, csw_smp.py, csw_stk.py, csw_dump.py (same folder).
+# Read the cut with csw_an.py, csw_res.py, csw_smp.py, csw_stk.py, csw_dump.py, csw_dpc.py (same folder).
 param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500, [string]$StackCpus = '')
 $ErrorActionPreference = 'Stop'
 $me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = 3
@@ -28,13 +28,14 @@ public static class EtlCut {
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern ulong OpenTraceW(IntPtr logfile);
   [DllImport("advapi32.dll", SetLastError = true)] static extern uint ProcessTrace(ulong[] handles, uint count, IntPtr start, IntPtr end);
   [DllImport("advapi32.dll")] static extern uint CloseTrace(ulong handle);
-  static StreamWriter w; static long lo, hi, at, n, kept, stacks;
+  static StreamWriter w; static long lo, hi, at, n, kept, stacks, freq;
   static long first = long.MaxValue, last = long.MinValue;
   static long[] cpuFirst = new long[256], cpuCount = new long[256], cpuBytes = new long[256];
   public static HashSet<int> stackCpus = new HashSet<int>();
   static Dictionary<uint, int> lastWait = new Dictionary<uint, int>();
   static string Ansi(IntPtr p, int off, int end) { StringBuilder s = new StringBuilder(); for (int i = off; i < end; i++) { byte b = Marshal.ReadByte(p, i); if (b == 0) break; s.Append((char)b); } return s.ToString(); }
   static string Wide(IntPtr p, int off, int end) { StringBuilder s = new StringBuilder(); for (int i = off; i + 1 < end; i += 2) { char c = (char)Marshal.ReadInt16(p, i); if (c == 0) break; s.Append(c == ',' ? ';' : c); } return s.ToString(); }
+  static long Steps(long count) { return count / freq * 10000000 + count % freq * 10000000 / freq; }
   static void On(IntPtr r) {
     n++;
     long ts = Marshal.ReadInt64(r, 16);
@@ -77,8 +78,8 @@ public static class EtlCut {
     } else if (g == unchecked((int)0xce1dbfb4)) {
       if (!inWin) return;
       if (op == 46 && len >= 12) { kept++; w.Write("S,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write((uint)Marshal.ReadInt32(d, 8)); w.Write(','); w.Write(Marshal.ReadInt64(d, 0).ToString("X")); w.Write('\n'); }
-      else if ((op == 67 || op == 50) && len >= 16) { kept++; w.Write("I,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(Marshal.ReadInt64(d, 0)); w.Write('\n'); }
-      else if ((op == 66 || op == 68 || op == 69) && len >= 16) { kept++; w.Write("D,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(op); w.Write(','); w.Write(Marshal.ReadInt64(d, 0)); w.Write('\n'); }
+      else if ((op == 67 || op == 50) && len >= 16) { kept++; w.Write("I,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(Steps(Marshal.ReadInt64(d, 0))); w.Write('\n'); }
+      else if ((op == 66 || op == 68 || op == 69) && len >= 16) { kept++; w.Write("D,"); w.Write(ts - at); w.Write(','); w.Write(cpu); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X")); w.Write(','); w.Write(op); w.Write(','); w.Write(Steps(Marshal.ReadInt64(d, 0))); w.Write('\n'); }
     } else if (g == unchecked((int)0x2cb15d1d)) {
       if ((op == 10 || op == 2 || op == 3 || op == 4) && len > 58) {
         w.Write("M,"); w.Write(op); w.Write(','); w.Write((uint)Marshal.ReadInt32(d, 16)); w.Write(','); w.Write(Marshal.ReadInt64(d, 0).ToString("X")); w.Write(','); w.Write(Marshal.ReadInt64(d, 8).ToString("X"));
@@ -101,8 +102,10 @@ public static class EtlCut {
     Marshal.WriteIntPtr(lf, 424, Marshal.GetFunctionPointerForDelegate(cb));
     ulong h = OpenTraceW(lf);
     if (h == ulong.MaxValue || h == 0xFFFFFFFFUL) return "OpenTrace failed, error " + Marshal.GetLastWin32Error();
+    freq = Marshal.ReadInt64(lf, 376);
+    if (freq <= 0) return "no performance counter frequency in the trace's header";
     StringBuilder s = new StringBuilder();
-    s.Append("header: cpus=" + Marshal.ReadInt32(lf, 132) + " pointer=" + Marshal.ReadInt32(lf, 164) + " perf_freq=" + Marshal.ReadInt64(lf, 376) + " events_lost=" + Marshal.ReadInt32(lf, 168) + " buffers_lost=" + Marshal.ReadInt32(lf, 396) + "\n");
+    s.Append("header: cpus=" + Marshal.ReadInt32(lf, 132) + " pointer=" + Marshal.ReadInt32(lf, 164) + " perf_freq=" + freq + " events_lost=" + Marshal.ReadInt32(lf, 168) + " buffers_lost=" + Marshal.ReadInt32(lf, 396) + "\n");
     w = new StreamWriter(outPath, false, new UTF8Encoding(false), 1 << 20);
     uint rc = ProcessTrace(new ulong[] { h }, 1, IntPtr.Zero, IntPtr.Zero);
     CloseTrace(h); w.Flush(); w.Close(); keep.Free();

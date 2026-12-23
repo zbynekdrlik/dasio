@@ -47,7 +47,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   lists the gaps between the Dante NIC's DPCs with the thread that held that CPU and its stack. A thread inside tcpip
   runs at DISPATCH_LEVEL, so it stops every DPC of its CPU however low its priority is, and no switch shows it.
   FOH 23.12.2026: AbleSet's main thread in one 1.6 MB `send`, 1355 and 1422 us (dasio#333); the GPU scheduler
-  (`dxgmms2`) 329-393 us. The answer is a CPU no program runs on, not a priority.
+  (`dxgmms2`) 329-393 us. The answer is a CPU no program runs on, not a priority. A long ISR is listed only from a
+  `dasio-csw*.wprp` trace: `dasio-stk.wprp` records no ISRs.
 - Which code a busy thread runs (not where it waits): `dasio-stk.wprp` (a stack per CPU sample, 768 MB ring) and
   `etl-cut.ps1 -StackCpus 6,7` (K rows of these CPUs' samples). The chain of drivers in the K rows named dasio#333.
 - `csw_stk.py` joins the kernel and the user part of a stack by its stamp and names system dll exports from

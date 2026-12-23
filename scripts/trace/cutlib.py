@@ -146,7 +146,7 @@ def load(path, kinds="CRSIDTPMK", window=None, tags=None):
                     row = (int(p[1]) / 1e4, int(p[2]), int(p[3], 16), int(p[5]) if len(p) > 5 else 0)
                     dest = cut.dpc
                 elif k == "K":
-                    row = (int(p[1]) / 1e4, int(p[3]), int(p[4]), int(p[5]), [int(x, 16) for x in p[6].split(";") if x])
+                    row = (int(p[1]) / 1e4, int(p[3]), int(p[4]), int(p[5]), [int(x, 16) for x in p[6].split(";") if x], int(p[2]))
                     dest = cut.ks
                 elif k == "T":
                     cut.threads[int(p[3])] = (int(p[2]), int(p[4], 16), int(p[5]), p[6] if len(p) > 6 else "")
