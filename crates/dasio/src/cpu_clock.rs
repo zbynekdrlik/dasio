@@ -19,6 +19,25 @@ pub struct Sample {
     pub ghz: f64,
 }
 
+/// A core's two clock counters, read together: the clocks it really ran,
+/// and those at its base rate. Both stand still while the core sleeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counters {
+    pub real: u64,
+    pub base: u64,
+}
+
+impl Counters {
+    /// The clock since `before` as a multiple of the base rate. None when the
+    /// core slept all along, or a counter went back: a virtual CPU moved to
+    /// another core.
+    pub fn since(self, before: Self) -> Option<f64> {
+        let real = self.real.checked_sub(before.real)?;
+        let base = self.base.checked_sub(before.base)?;
+        (base > 0).then(|| real as f64 / base as f64)
+    }
+}
+
 /// What a run found on one CPU.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CpuClock {
@@ -119,6 +138,16 @@ mod tests {
         samples[2].ms = 37.5;
         let found = cpu_clock(&samples).unwrap();
         assert_eq!((found.total_ms, found.longest_ms), (37.5, 37.5));
+    }
+
+    #[test]
+    fn the_clock_is_the_ratio_of_the_two_counters() {
+        let at = |real, base| Counters { real, base };
+        assert_eq!(at(1_500, 2_100).since(at(1_000, 1_700)), Some(1.25));
+        // Asleep, and a counter that went back.
+        assert_eq!(at(1_000, 1_700).since(at(1_000, 1_700)), None);
+        assert_eq!(at(999, 2_100).since(at(1_000, 1_700)), None);
+        assert_eq!(at(1_500, 1_699).since(at(1_000, 1_700)), None);
     }
 
     #[test]

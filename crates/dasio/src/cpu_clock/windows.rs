@@ -1,19 +1,19 @@
 //! Reads a CPU's own clock counters: RDPRU, an instruction of AMD's Zen 2
 //! and newer that gives a program without rights what others need a driver
 //! for. APERF counts the clocks the core really ran, MPERF the clocks at its
-//! base rate, which is the TSC's; both stand still while the core sleeps.
+//! base rate, which is the TSC's.
 
 use std::arch::{asm, x86_64};
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess,
     GetCurrentThread, SetProcessAffinityMask, SetThreadAffinityMask, SetThreadPriority,
     SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS, WaitForSingleObject,
 };
 
-use super::Sample;
+use super::{Counters, Sample};
 
 /// How long one sample is.
 const SAMPLE_MS: i64 = 10;
@@ -32,6 +32,23 @@ fn rdpru(counter: u32) -> u64 {
             options(nomem, nostack));
     }
     u64::from(high) << 32 | u64::from(low)
+}
+
+/// Two reads of MPERF further apart than this had something between them:
+/// 100,000 clocks are 20 to 50 us.
+const TORN: u64 = 100_000;
+
+/// Both counters of one moment. A DAW's thread that takes the CPU between
+/// the two reads would look like a drop, so such a pair is read again.
+fn counters() -> Counters {
+    let mut base = rdpru(0);
+    loop {
+        let (real, after) = (rdpru(1), rdpru(0));
+        if after.wrapping_sub(base) < TORN {
+            return Counters { real, base };
+        }
+        base = after;
+    }
 }
 
 struct Timer(HANDLE);
@@ -57,11 +74,16 @@ impl Timer {
         let due = -ms * 10_000;
         // SAFETY: the handle lives in `self`, `due` outlives the call.
         let woke = unsafe {
-            SetWaitableTimer(self.0, &due, 0, None, std::ptr::null(), 0) != 0
-                && WaitForSingleObject(self.0, 1_000) == WAIT_OBJECT_0
+            if SetWaitableTimer(self.0, &due, 0, None, std::ptr::null(), 0) == 0 {
+                return Err(format!("the timer: {}", std::io::Error::last_os_error()));
+            }
+            WaitForSingleObject(self.0, 1_000)
         };
-        woke.then_some(())
-            .ok_or_else(|| format!("the timer: {}", std::io::Error::last_os_error()))
+        match woke {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err("the timer did not wake this thread within 1 s".into()),
+            _ => Err(format!("the timer: {}", std::io::Error::last_os_error())),
+        }
     }
 }
 
@@ -79,24 +101,27 @@ fn sample(cpu: usize, seconds: u64) -> Result<Vec<Sample>, String> {
         if SetThreadAffinityMask(GetCurrentThread(), 1 << cpu) == 0 {
             return Err(format!("CPU {cpu}: {}", std::io::Error::last_os_error()));
         }
-        // So the two counters are read together beside a busy DAW.
+        // The highest a program gets without the REALTIME class; a DAW's
+        // audio threads (MMCSS) stay above it.
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     }
     let timer = Timer::new()?;
     // SAFETY: reads the time stamp counter.
     let tsc = || unsafe { x86_64::_rdtsc() };
     let (start, tsc_start) = (Instant::now(), tsc());
-    let (mut at, mut real, mut base) = (start, rdpru(1), rdpru(0));
+    let (mut at, mut last) = (start, counters());
     let mut samples = Vec::new();
     while start.elapsed().as_secs() < seconds {
         timer.wait(SAMPLE_MS)?;
-        let (now, real_now, base_now) = (Instant::now(), rdpru(1), rdpru(0));
-        samples.push(Sample {
-            ms: (now - at).as_secs_f64() * 1e3,
-            // Times the base rate below.
-            ghz: (real_now - real) as f64 / (base_now - base).max(1) as f64,
-        });
-        (at, real, base) = (now, real_now, base_now);
+        let (now, read) = (Instant::now(), counters());
+        if let Some(ratio) = read.since(last) {
+            samples.push(Sample {
+                ms: (now - at).as_secs_f64() * 1e3,
+                // Times the base rate below.
+                ghz: ratio,
+            });
+        }
+        (at, last) = (now, read);
     }
     let base_ghz = (tsc() - tsc_start) as f64 / start.elapsed().as_nanos().max(1) as f64;
     for s in &mut samples {
