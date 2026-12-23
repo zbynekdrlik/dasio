@@ -136,9 +136,10 @@ fn the_ids_are_matched_by_logical_processor_not_by_position() {
 
 #[test]
 fn an_instance_whose_cpus_are_reserved_takes_them() {
-    // FOH: 32 CPUs, 2 instances, the baseline's 0xFF0 reserved.
+    // FOH: 32 CPUs, 2 instances, the baseline's 0xFFC reserved (the
+    // Dante NIC's 2-3 too, which no instance asks for).
     let foh = Layout::of(32, 2);
-    let sets = parse(&pc(32, foh.dasio_cpus_mask())).unwrap();
+    let sets = parse(&pc(32, foh.reserved_mask())).unwrap();
     assert_eq!(
         decide(&sets, &foh, 1, false),
         Decision::Assign {

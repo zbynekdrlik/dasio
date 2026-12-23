@@ -302,7 +302,7 @@ fn a_value_dasio_holds_otherwise_is_named_once() {
     let mine = own(
         "[[registry]]\nkey = '{nic_class}'\nname = \"*WakeOnMagicPacket\"\nstring = \"1\"\nnic_service = \"rt640x64\"\n\
          [[registry]]\nkey = '{nic_class}'\nname = \"*ReceiveBuffers\"\nstring = \"4096\"\nnic_service = \"rt640x64\"\n\
-         [[registry]]\nkey = '{nic_class}'\nname = \"Open\"\ncomputed = \"rss_cpus\"\nnic_service = \"rt640x64\"\n\
+         [[registry]]\nkey = '{nic_class}'\nname = \"Open\"\ncomputed = \"rss_cpu\"\nnic_service = \"rt640x64\"\n\
          [[registry]]\nkey = '{nic_class}'\nname = \"PendingTransmits\"\ndword = 5\n\
          [[registry]]\nkey = '{nic_class}'\nname = \"GreenX\"\nstring = \"0\"\n",
     );
@@ -310,7 +310,7 @@ fn a_value_dasio_holds_otherwise_is_named_once() {
         differences(&fake(), FAKE, &mine).unwrap(),
         vec![
             "rt640x64 *WakeOnMagicPacket: dasio 1, standard 0",
-            "rt640x64 Open: dasio computed rss_cpus, standard 7",
+            "rt640x64 Open: dasio computed rss_cpu, standard 7",
             "rtucx22x64 PendingTransmits: dasio 5 (0x5), standard 8",
             "rtu56cx22x64 PendingTransmits: dasio 5 (0x5), standard 8",
         ]

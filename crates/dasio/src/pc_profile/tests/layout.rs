@@ -4,9 +4,11 @@ use super::super::*;
 
 #[test]
 fn the_layout_is_what_foh_mbc_and_dsg_proved() {
-    // FOH: 32 CPUs, band and master.
+    // FOH: 32 CPUs, band and master; the NIC's own core is 2-3 (dasio#333).
     let foh = Layout::of(32, 2);
-    assert_eq!(foh.system_mask(), 0xF);
+    assert_eq!(foh.system_mask(), 0x3);
+    assert_eq!(foh.nic_own_mask(), 0xC);
+    assert_eq!(foh.nic_irq_mask(), 0x4);
     assert_eq!(foh.rxd_cpu(), 3);
     assert_eq!(foh.dasio_mask(1), Ok(0xF0));
     assert_eq!(foh.dasio_mask(2), Ok(0xF00));
@@ -14,12 +16,15 @@ fn the_layout_is_what_foh_mbc_and_dsg_proved() {
     // mbc: 12 CPUs, one timer-waiting instance.
     let mbc = Layout::of(12, 1);
     assert_eq!(mbc.system_mask(), 0x3);
+    assert_eq!(mbc.nic_own_mask(), 0);
+    assert_eq!(mbc.nic_irq_mask(), 0x3);
     assert_eq!(mbc.rxd_cpu(), 1);
     assert_eq!(mbc.dasio_mask(1), Ok(0xC));
     assert_eq!(mbc.daw_mask(), Ok(0xFF0));
     // dsg: 4 CPUs, the bridge.
     let dsg = Layout::of(4, 1);
     assert_eq!(dsg.system_mask(), 0x1);
+    assert_eq!(dsg.nic_irq_mask(), 0x1);
     assert_eq!(dsg.rxd_cpu(), 0);
     assert_eq!(dsg.dasio_mask(1), Ok(0x6));
     assert_eq!(dsg.daw_mask(), Ok(0x8));
@@ -38,7 +43,9 @@ fn the_system_takes_one_cpu_per_eight_and_an_instance_four_from_sixteen() {
     // One processor group at most: the masks are 64 bits.
     let big = Layout::of(128, 1);
     assert_eq!(big.cpus, 64);
-    assert_eq!(big.system_mask(), 0xFF);
+    assert_eq!(big.system_mask(), 0xF3);
+    assert_eq!(big.nic_own_mask(), 0xC);
+    assert_eq!(big.rxd_cpu(), 3);
     assert_eq!(big.daw_mask(), Ok(u64::MAX << 12));
 }
 
@@ -70,7 +77,7 @@ fn an_instance_or_a_daw_that_does_not_fit_is_named() {
 fn the_layout_reads_as_one_line() {
     assert_eq!(
         Layout::of(32, 2).describe(),
-        "system 0-3 (NIC interrupts, rxd 3), dasio:1 4-7, dasio:2 8-11, DAW 12-31"
+        "system 0-1, the Dante NIC 2-3 (interrupts 2, rxd 3), dasio:1 4-7, dasio:2 8-11, DAW 12-31"
     );
     assert_eq!(
         Layout::of(4, 1).describe(),
@@ -90,7 +97,7 @@ fn the_layout_reads_as_one_line() {
 #[test]
 fn placeholders_stand_for_the_layout_s_masks() {
     let l = Layout::of(32, 2);
-    assert_eq!(l.placeholder("{system}"), Some(Ok(0xF)));
+    assert_eq!(l.placeholder("{system}"), Some(Ok(0x3)));
     assert_eq!(l.placeholder(" {daw} "), Some(Ok(0xFFFF_F000)));
     assert_eq!(l.placeholder("{dasio:2}"), Some(Ok(0xF00)));
     assert!(matches!(l.placeholder("{dasio:3}"), Some(Err(_))));
@@ -141,10 +148,10 @@ fn resolve_puts_the_layout_s_values_in() {
     assert_eq!((rxd.dword, rxd.computed.as_deref()), (Some(3), None));
     assert_eq!(want_reg(rxd), Some(Value::Dword(3)));
     let irq = &p.registry[1];
-    assert_eq!(irq.binary.as_deref(), Some("0f00000000000000"));
+    assert_eq!(irq.binary.as_deref(), Some("0300000000000000"));
     assert_eq!(
         want_reg(irq),
-        Some(Value::Binary(vec![0x0f, 0, 0, 0, 0, 0, 0, 0]))
+        Some(Value::Binary(vec![0x03, 0, 0, 0, 0, 0, 0, 0]))
     );
     let aff: Vec<_> = p.process.iter().map(|e| e.affinity.clone()).collect();
     assert_eq!(
@@ -218,7 +225,7 @@ fn the_shipped_baseline_computes_foh_s_nic_interrupts_and_rxd_cpu() {
     assert_eq!(get("RxdCpu"), Value::Dword(3));
     assert_eq!(
         get("AssignmentSetOverride"),
-        Value::Binary(vec![0x0f, 0, 0, 0, 0, 0, 0, 0])
+        Value::Binary(vec![0x04, 0, 0, 0, 0, 0, 0, 0])
     );
     assert_eq!(get("DevicePolicy"), Value::Dword(4));
     // Only on the PCIe Realtek: a USB NIC's interrupts are its xHCI's
@@ -295,7 +302,7 @@ fn an_older_profile_s_own_values_win_over_the_computed_ones() {
         );
         all[0]
     };
-    // The site's values, not the layout's (rxd 3, mask 0xF on 32 CPUs).
+    // The site's values, not the layout's (rxd 3, mask 0x4 on 32 CPUs).
     assert_eq!(want_reg(one("RxdCpu")), Some(Value::Dword(2)));
     assert_eq!(
         want_reg(one("AssignmentSetOverride")),
@@ -309,14 +316,16 @@ fn an_older_profile_s_own_values_win_over_the_computed_ones() {
 }
 
 #[test]
-fn the_reserved_cpus_are_every_instance_s_cpus() {
-    assert_eq!(Layout::of(32, 2).dasio_cpus_mask(), 0xFF0, "FOH");
-    assert_eq!(Layout::of(12, 1).dasio_cpus_mask(), 0xC, "mbc");
-    assert_eq!(Layout::of(4, 1).dasio_cpus_mask(), 0x6, "dsg");
+fn the_reserved_cpus_are_every_instance_s_cpus_and_the_nic_s_own() {
+    assert_eq!(Layout::of(32, 2).reserved_mask(), 0xFFC, "FOH");
+    assert_eq!(Layout::of(12, 1).reserved_mask(), 0xC, "mbc");
+    assert_eq!(Layout::of(4, 1).reserved_mask(), 0x6, "dsg");
     // An instance that does not fit adds nothing: the profile still loads
     // (its placeholder names the problem); none fits, nothing reserved.
-    assert_eq!(Layout::of(4, 2).dasio_cpus_mask(), 0x6);
-    assert_eq!(Layout::of(2, 1).dasio_cpus_mask(), 0);
+    assert_eq!(Layout::of(4, 2).reserved_mask(), 0x6);
+    assert_eq!(Layout::of(2, 1).reserved_mask(), 0);
+    // The instance does not fit, the NIC's core stays reserved.
+    assert_eq!(Layout::of(32, 8).reserved_mask(), 0xFFFF_FFFC);
 }
 
 #[test]
@@ -343,7 +352,7 @@ fn the_shipped_baseline_reserves_dasio_s_cpus_after_a_reboot() {
     };
     assert_eq!(
         get(32, 2),
-        Value::Binary(vec![0xf0, 0x0f, 0, 0, 0, 0, 0, 0])
+        Value::Binary(vec![0xfc, 0x0f, 0, 0, 0, 0, 0, 0])
     );
     assert_eq!(get(12, 1), Value::Binary(vec![0x0c, 0, 0, 0, 0, 0, 0, 0]));
     assert_eq!(get(4, 1), Value::Binary(vec![0x06, 0, 0, 0, 0, 0, 0, 0]));
@@ -404,76 +413,65 @@ fn site_instances_reads_the_site_file_or_one() {
 }
 
 #[test]
-fn rss_takes_the_first_threads_of_the_system_cores_without_core_0_when_there_are_more() {
-    // Windows uses only a core's first thread for RSS and moves a range
-    // holding none up to the next one: the songs PC (12 CPUs) with CPU 1
-    // ran its receive DPCs on CPU 2, dasio's pump (dasio#296, 19.12.2026).
-    assert_eq!(Layout::of(12, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(12, 1).rss_cpus(), 1);
-    // 32 CPUs: system 0-3, so core 1 = CPU 2. 4 CPUs: system 0 alone.
-    assert_eq!(Layout::of(32, 2).rss_span(), (2, 2));
-    assert_eq!(Layout::of(32, 2).rss_cpus(), 1);
-    assert_eq!(Layout::of(4, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(4, 1).rss_cpus(), 1);
-    // The edge of "more": 16 CPUs = 2 system CPUs, 17 = 3 (core 1's first
-    // thread is the last of them).
-    assert_eq!(Layout::of(16, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(17, 1).rss_span(), (2, 2));
-    // No CPU count read, and one full processor group.
-    assert_eq!(Layout::of(0, 1).rss_span(), (0, 0));
-    assert_eq!(Layout::of(128, 1).rss_span(), (2, 6));
-    assert_eq!(Layout::of(128, 1).rss_cpus(), 3);
+fn the_nic_gets_the_second_system_core_where_there_is_one() {
+    // The edge: 16 CPUs = 2 system CPUs (one core, shared), 17 = 3 (one CPU
+    // of the second core), 25 = 4 (the whole second core).
+    let own = |cpus| {
+        let l = Layout::of(cpus, 1);
+        (l.nic_own_mask(), l.rss_cpu(), l.rxd_cpu(), l.nic_irq_mask())
+    };
+    assert_eq!(own(16), (0, 0, 1, 0x3));
+    assert_eq!(own(17), (0x4, 2, 2, 0x4));
+    assert_eq!(own(25), (0xC, 2, 3, 0x4));
+    // Never more than that core; no CPU count read: CPU 0 alone.
+    assert_eq!(own(64), (0xC, 2, 3, 0x4));
+    assert_eq!(own(0), (0, 0, 0, 0x1));
 }
 
 #[test]
-fn rss_never_reaches_dasio_s_or_the_daw_s_cpus() {
+fn the_nic_s_work_never_reaches_a_program_s_dasio_s_or_the_daw_s_cpus() {
+    // Windows uses only a core's first thread for RSS and moves a range
+    // holding none up to the next one: the songs PC (12 CPUs) with CPU 1
+    // ran its receive DPCs on CPU 2, dasio's pump (dasio#296, 19.12.2026).
     for cpus in 1..=64 {
         for instances in 1..=3 {
             let l = Layout::of(cpus, instances);
-            let (first, last) = l.rss_span();
-            assert!(first <= last, "{cpus}/{instances}");
-            // Both ends are a core's first thread, so Windows moves neither.
-            assert_eq!((first % 2, last % 2), (0, 0), "{cpus}/{instances}");
-            let mask = ((1u64 << (last - first + 1)) - 1) << first;
-            let first_threads = mask & 0x5555_5555_5555_5555;
-            assert_eq!(
-                first_threads.count_ones(),
-                l.rss_cpus(),
-                "{cpus}/{instances}"
-            );
-            assert_eq!(mask & !l.system_mask(), 0, "{cpus}/{instances}");
-            assert_eq!(mask & l.dasio_cpus_mask(), 0, "{cpus}/{instances}");
+            let at = format!("{cpus}/{instances}");
+            assert_eq!(l.rss_cpu() % 2, 0, "{at}");
+            let work = 1 << l.rss_cpu() | 1 << l.rxd_cpu() | l.nic_irq_mask();
+            let shared = l.nic_own_mask() == 0;
+            assert_eq!(shared, l.system <= 2, "{at}");
+            assert_eq!(work & l.system_mask() != 0, shared, "{at}");
+            assert_eq!(work & !(l.system_mask() | l.nic_own_mask()), 0, "{at}");
+            // The programs keep a CPU, and no CPU is given twice.
+            assert_ne!(l.system_mask(), 0, "{at}");
+            assert_eq!(l.system_mask() & l.nic_own_mask(), 0, "{at}");
+            let dasio = l.reserved_mask() & !l.nic_own_mask();
+            assert_eq!(work & dasio, 0, "{at}");
+            assert_eq!(l.system_mask() & dasio, 0, "{at}");
             if let Ok(daw) = l.daw_mask() {
-                assert_eq!(mask & daw, 0, "{cpus}/{instances}");
+                assert_eq!((l.reserved_mask() | l.system_mask()) & daw, 0, "{at}");
             }
-            assert_eq!(mask & 1 == 0, l.system >= 3, "{cpus}/{instances}");
         }
     }
 }
 
 #[test]
-fn resolve_puts_the_rss_range_in_as_strings() {
-    let text = "name = \"x\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*RssBaseProcNumber\"\ncomputed = \"rss_base_cpu\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*RssMaxProcNumber\"\ncomputed = \"rss_max_cpu\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*MaxRssProcessors\"\ncomputed = \"rss_cpus\"\n";
-    let values = |cpus: usize| {
+fn resolve_puts_the_rss_cpu_in_as_a_string() {
+    let text = "name = \"x\"\n[[registry]]\nkey = '{nic_class}'\nname = \"*RssBaseProcNumber\"\ncomputed = \"rss_cpu\"\n";
+    let value = |cpus: usize| {
         let mut p = parse_with(text, false).unwrap();
         resolve(&mut p, cpus).unwrap();
-        p.registry
-            .iter()
-            .map(|e| {
-                assert!(e.computed.is_none() && e.dword.is_none() && e.binary.is_none());
-                want_reg(e).unwrap()
-            })
-            .collect::<Vec<_>>()
+        let e = &p.registry[0];
+        assert!(e.computed.is_none() && e.dword.is_none() && e.binary.is_none());
+        want_reg(e).unwrap()
     };
-    let s = |v: &str| Value::String(v.into());
-    assert_eq!(values(32), [s("2"), s("2"), s("1")]);
-    assert_eq!(values(12), [s("0"), s("0"), s("1")]);
-    assert_eq!(values(4), [s("0"), s("0"), s("1")]);
-    assert_eq!(values(64), [s("2"), s("6"), s("3")]);
+    assert_eq!(value(32), Value::String("2".into()));
+    assert_eq!(value(12), Value::String("0".into()));
 }
 
 #[test]
-fn the_shipped_baseline_puts_the_dante_nic_s_rss_on_the_system_cpus() {
+fn the_shipped_baseline_puts_the_dante_nic_s_rss_on_one_cpu() {
     let get = |cpus: usize, instances: usize| {
         let mut b = baseline().unwrap();
         b.instances = Some(instances);

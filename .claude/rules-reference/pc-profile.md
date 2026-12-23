@@ -70,12 +70,20 @@
   every baseline power entry in that shape (a test checks it).
 - **The CPU layout is computed** from the PC's logical CPU count
   (`pc_profile::Layout`, dasio#128): system CPUs first (1 per 8, at least
-  1: Windows, the Dante NIC's interrupts, rxd on the last of them), then
+  1: Windows, every program, the Dante NIC), then
   each dasio instance (4 CPUs on 16+, else 2), then the DAW. FOH 32/2 =
   0-3, 4-7, 8-11, 12-31; mbc 12/1 = 0-1, 2-3, 4-11; dsg 4/1 = 0, 1-2, 3.
+  **With a second system core (17 CPUs or more, FOH) CPUs 2-3 are the Dante
+  NIC's alone** (0.1.241, dasio#333): 2 its interrupts, RSS and a PCI
+  audio card's interrupts, 3 the filter's DPC and rxd; the programs and the
+  other devices get 0-1, and Windows reserves 2-3 with dasio's CPUs. Why:
+  a program's one large `send` (AbleSet to presenter, 1.6 MB) runs tcpip at
+  DISPATCH_LEVEL for 1.4 ms, and on the NIC's CPU its DPC, so every packet
+  of ours in and out, waits that long. Thread priorities cannot help.
   `dasio pc-profile layout` prints it. In a profile: `computed =
-  "system_cpus"` (binary mask), `"dasio_cpus"` (binary mask of every
-  instance's CPUs) or `"rxd_cpu"` (dword) on a registry entry,
+  "system_cpus"` (binary mask, 0-1 on FOH), `"nic_cpus"` (binary mask: the
+  NIC's CPU, else the system CPUs), `"reserved_cpus"` (binary mask: every
+  instance's CPUs and the NIC's own) or `"rxd_cpu"` (dword) on a registry entry,
   `{system}` / `{dasio:N}` / `{daw}` as a process affinity, `instances = N`
   (default 1) in the site profile. Never write a CPU mask by hand where the
   layout gives it.
@@ -91,6 +99,7 @@
     (`dasio:1..instances` from the layout `resolve` keeps in
     `Profile::layout`, and each instance exe entry's own mask);
   - two instance exe entries on a common CPU;
+  - either of them naming the Dante NIC's own CPUs (dasio#333);
   - an instance exe entry on the CPUs of two or more layout instances. An
     instance's own entry may reach into the DAW's CPUs (dsg's bridge 1-3 is
     its own DAW).
@@ -112,15 +121,12 @@
   band and master decided with numbers then), reserved CPUs still 4-31;
   `dasio pc-profile instance-cpus --instance 2 --exe
   dasio-master-asio-dante.exe` passes before the install.
-- **The Dante NIC's RSS range is computed too** (dasio#128, 17.11.2026):
-  `computed = "rss_base_cpu"` / `"rss_max_cpu"` / `"rss_cpus"` give
-  `*RssBaseProcNumber` / `*RssMaxProcNumber` / `*MaxRssProcessors` as
-  strings (`Layout::rss_span`): the first threads (even CPUs) of the system
-  cores, without CPU 0 (every timer DPC, dasio#24) when another system core
-  is there (17 CPUs or more), else CPU 0 alone; never
+- **The Dante NIC's RSS CPU is computed too** (dasio#128, 17.11.2026):
+  `computed = "rss_cpu"` gives `*RssBaseProcNumber` and
+  `*RssMaxProcNumber` as strings (`Layout::rss_cpu`), `*MaxRssProcessors`
+  is 1: CPU 2 where the NIC has its own core, else CPU 0; never
   dasio's or the DAW's (dsg's receive DPCs on its pump CPU: to_asio
-  underruns, dasio#120). 32 CPUs = 2, 12 = 0, 4 = 0 (0.1.233; before it
-  1-3, 1 and 0).
+  underruns, dasio#120).
   **Windows runs RSS on a core's first thread only (an even CPU with two
   threads a core) and moves a range that holds none up to the next one** (dasio#296, 19.12.2026, read back on the
   songs PC): 0-3 with 2 processors ran on 0 and 2, 1-3 with 3 on 2 alone,
@@ -402,8 +408,8 @@
   baseline's dasio CPUs (2-3); keeping other processes off the DAW's CPUs
   is the keeper's job: the site profile's `others_affinity` (#185, below).
 - **Reserved CPUs** (dasio#120): the baseline's `ReservedCpuSets`
-  (`Session Manager\kernel`, `computed = "dasio_cpus"`, read at boot) keeps
-  every thread off dasio's CPUs unless its process asks (CPU sets) or is
+  (`Session Manager\kernel`, `computed = "reserved_cpus"`, read at boot) keeps
+  every thread off dasio's CPUs and the Dante NIC's own unless its process asks (CPU sets) or is
   pinned there (affinity wins over CPU sets): Defender's MsMpEng, which
   Lasso cannot pin, had run on dsg's pump CPU. At start the service takes
   its instance's CPUs as its default CPU sets (`cpu_sets`, a bridge also
@@ -412,7 +418,7 @@
   must-have. A site value overrides it (FOH's 4-31; dsg's bridge on 1-3
   needs its own `0e00000000000000`). Judge it after the reboot: the start's
   `reserved CPUs` INFO line, then `engine pump lost` by `cause=`. A site
-  profile with `dasio_cpus` needs dasio 0.1.114+.
+  profile with `reserved_cpus` needs dasio 0.1.241+.
 - **Must-have items** (`must = true`, dasio#128): the Dante NIC's timing
   settings (Realtek PCIe), LSO and EEE off on every Dante NIC that has the
   keyword (an absent keyword is fine, dasio#24), `testsigning` and the
@@ -450,10 +456,8 @@
   parse error. The baseline pins DevicePolicy 4 + AssignmentSetOverride
   `system_cpus` for `class=Display` (GPU), `service=HDAudBus` (the HD
   Audio controllers; their codecs are `HDAUDIO\`, not matched),
-  `service=stornvme` (an NVMe on a vendor driver needs its own selector)
-  and `class=MEDIA` (a PCI audio card, FOH's AIC128-D): set by hand on FOH
-  7.12.2026 (B49), kernel traces showed their ISR/DPC on 0-3 after the
-  cold boot. Read at the driver's start: judge it after a reboot (FOH:
+  `service=stornvme` (an NVMe on a vendor driver needs its own selector),
+  and `nic_cpus` for `class=MEDIA` (a PCI audio card, FOH's AIC128-D). Read at the driver's start: judge it after a reboot (FOH:
   shutdown + WoL). Never a selector matching the Dante NIC: its
   `{nic_device}` entries already hold it.
 - **A one-leg PC: `single_nic = true`** (dasio#26, 0.1.201+; an older

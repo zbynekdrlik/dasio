@@ -315,7 +315,7 @@ fn expanded_entries_keep_their_order_devices_by_instance_path() {
 }
 
 #[test]
-fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_to_the_system_cpus() {
+fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_off_the_audio_cpus() {
     let mut b = baseline().unwrap();
     let selectors = [
         "{device:class=Display}",
@@ -334,13 +334,18 @@ fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_to_the_system_c
         let policy = find("DevicePolicy");
         assert_eq!(policy.dword, Some(4));
         let mask = find("AssignmentSetOverride");
-        assert_eq!(mask.computed.as_deref(), Some("system_cpus"));
+        // An audio card's with the Dante NIC's (dasio#333).
+        let cpus = match s {
+            "{device:class=MEDIA}" => "nic_cpus",
+            _ => "system_cpus",
+        };
+        assert_eq!(mask.computed.as_deref(), Some(cpus));
         for e in [policy, mask] {
             assert!(!e.must && !e.absent_ok && e.nic_service.is_none(), "{e:?}");
             assert!(e.why.contains("dasio#26"), "{e:?}");
         }
     }
-    // FOH's 32 CPUs: system CPUs 0-3, on each device found.
+    // FOH's 32 CPUs: system CPUs 0-1, on each device found.
     resolve(&mut b, 32).unwrap();
     let pc = Pc {
         pci: vec![dev(
@@ -357,7 +362,7 @@ fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_to_the_system_c
         .collect();
     assert_eq!(gpu.len(), 2, "{gpu:?}");
     assert_eq!(gpu[0].dword, Some(4));
-    assert_eq!(gpu[1].binary.as_deref(), Some("0f00000000000000"));
+    assert_eq!(gpu[1].binary.as_deref(), Some("0300000000000000"));
 }
 
 #[test]
