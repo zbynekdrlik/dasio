@@ -19,6 +19,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import csw_an  # noqa: E402
+import csw_dpc  # noqa: E402
 import csw_dump  # noqa: E402
 import csw_res  # noqa: E402
 import csw_smp  # noqa: E402
@@ -303,6 +304,76 @@ class Dump(Temp):
     def test_names_what_ran_before_the_window(self):
         _, out = run(csw_dump, CUT, "44", "55", "--proc", "daw.exe", "--cpus", "8-9")
         self.assertIn("cpu9: other.exe:2000(gui)", out.splitlines()[0])
+
+
+class DpcGaps(Temp):
+    """dasio#333: AbleSet's send held CPU 0 for 1.4 ms, and the network card's DPC waited."""
+    NDIS, TCPIP, NT = 0xFFFFF80010000000, 0xFFFFF80020000000, 0xFFFFF80030000000
+    CLOCK = 7_000_000_000  # the performance counter at the cut's zero
+
+    def cut(self, starts=True, switches="C,9000,0,3000,0,8,0,0,0,0 C,23000,0,40,3000,8,8,0,1,0", stacks=True):
+        """The card's DPC on CPU 0 every 100 us for 3 ms, each 5 us long, but none from 1.005 to 2.400 ms."""
+        rows = [f"M,3,4,{b:X},100000,C:\\Windows\\System32\\drivers\\{n}"
+                for b, n in ((self.NDIS, "ndis.sys"), (self.TCPIP, "tcpip.sys"), (self.NT, "ntoskrnl.exe"))]
+        rows += ["P,3,300,1,player.exe", "P,3,4,0,System", "T,3,300,3000,7FF600001000,8,main", "T,3,4,40,0,8,"]
+
+        def dpc(cpu, start, us, addr):
+            end = start + us * 10
+            rows.append(f"D,{end},{cpu},{addr:X},66" + (f",{end - us * 10 + self.CLOCK}" if starts else ""))
+
+        for t in [*range(0, 10001, 1000), *range(24000, 30001, 1000)]:
+            dpc(0, t, 5, self.NDIS + 0x77E0)
+        dpc(0, 12000, 40, self.NT + 0x10)
+        dpc(0, 25100, 60, self.NT + 0x10)  # longer, after the gap
+        dpc(3, 500, 0, self.NT + 0x10)
+        dpc(3, 13000, 90, self.NT + 0x10)  # longer, on another CPU
+        dpc(3, 20000, 10, self.NT + 0x10)
+        # The card's interrupt routine still runs in the gap: only its DPC counts.
+        rows.append(f"I,17010,0,{self.NDIS + 0x10:X}" + (f",{17000 + self.CLOCK}" if starts else ""))
+        rows.append(f"I,15010,1,{self.NT + 0x20:X}" + (f",{15000 + self.CLOCK}" if starts else ""))
+        rows += [*switches.split(), "C,15000,1,40,0,8,0,0,0,0"]
+        if stacks:
+            rows += [f"K,5000,0,300,3000,3,{self.TCPIP + 1:X}",
+                     f"K,16000,0,300,3000,1,{self.NT + 1:X};{self.NDIS + 1:X};{self.TCPIP + 1:X};{self.TCPIP + 2:X};{self.NT + 1:X}",
+                     "K,16000,0,300,3000,1,7FF600001000",  # the user part of the same stack
+                     f"K,16000,1,4,41,2,{self.NT + 1:X}",
+                     # The same thread, moved to CPU 1 meanwhile: not what held CPU 0.
+                     f"K,16500,1,300,3000,4,{self.TCPIP + 1:X}",
+                     f"K,23500,0,4,40,5,{self.NT + 1:X}"]
+        return self.cut_file("\n".join(rows) + "\n")
+
+    def test_names_the_thread_and_the_code_that_held_the_cpu(self):
+        code, out = run(csw_dpc, self.cut(), "--module", "ndis.sys")
+        self.assertEqual(code, 0)
+        self.assertIn("cpu0: 18 DPCs of ndis.sys, gaps >= 200 us: 1", out)
+        self.assertIn("1.005 ms,   1395 us: on it player.exe:3000(main), then System:40; "
+                      "longest other DPC ntoskrnl.exe 40 us", out)
+        self.assertIn("           1 x ntoskrnl.exe < ndis.sys < tcpip.sys < ntoskrnl.exe\n", out)
+        self.assertIn("           1 x ntoskrnl.exe\n", out, "the thread switched in during the gap")
+        self.assertEqual(out.count(" x "), 2, "no user part, no stack of another CPU or from before the gap")
+        self.assertRegex(out, r"cpu 0 DPC ndis\.sys +n +18 total +0\.1 ms longest +5 us")
+        self.assertRegex(out, r"cpu 1 ISR ntoskrnl\.exe +n +1 ")
+        self.assertRegex(out, r"cpu 3 DPC ntoskrnl\.exe +n +3 total +0\.1 ms longest +90 us")
+
+    def test_names_the_thread_of_a_cpu_with_no_switch_before_the_gap(self):
+        def held(**kw):
+            _, out = run(csw_dpc, self.cut(**kw), "--module", "ndis.sys")
+            return out.partition("1395 us: on it ")[2].partition(";")[0]
+
+        self.assertEqual(held(switches="C,23000,0,40,3000,8,8,0,1,0"), "player.exe:3000(main), then System:40")
+        self.assertEqual(held(switches=""), "player.exe:3000(main)", "from the CPU's first stack")
+        self.assertEqual(held(switches="", stacks=False), "an unknown thread")
+
+    def test_a_limit_above_the_gap_or_another_cpu_lists_none(self):
+        _, out = run(csw_dpc, self.cut(), "--module", "NDIS.SYS", "--min-us", "1400")
+        self.assertIn("gaps >= 1400 us: 0", out)
+        code, out = run(csw_dpc, self.cut(), "--module", "ndis.sys", "--cpu", "3")
+        self.assertEqual((code, out.splitlines()[-1]), (1, "no DPC of ndis.sys on cpu3 in the cut"))
+
+    def test_a_cut_without_start_times_says_so(self):
+        code, out = run(csw_dpc, self.cut(starts=False), "--module", "ndis.sys")
+        self.assertEqual(code, 1)
+        self.assertIn("no DPC or ISR with a start time in the cut", out)
 
 
 class Lib(Temp):

@@ -106,7 +106,7 @@ def main(argv=None) -> int:
     print(f"K rows {len(ks)}; threads looked at {len(audio)} ({'all of the processes' if a.all_threads else 'audio threads of the processes'})")
 
     merged = collections.OrderedDict()
-    for t, pid, tid, stamp, fr in ks:
+    for t, pid, tid, stamp, fr, _ in ks:
         if tid not in audio:
             continue
         m = merged.setdefault((tid, stamp), [t, pid, [], []])

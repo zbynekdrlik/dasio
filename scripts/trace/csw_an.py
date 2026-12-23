@@ -51,9 +51,9 @@ def main(argv=None) -> int:
     print("per CPU first switch (ms):", " ".join(f"{c}:{min(x[0] for x in cs if x[1] == c):.0f}" for c in cpus))
 
     # the card: the ISR routine that fires most regularly
-    ic = collections.Counter(r for _, _, r in isr)
+    ic = collections.Counter(r for _, _, r, _ in isr)
     print("ISR routines:", ", ".join(f"{mod(0, r)} x{n}" for r, n in ic.most_common(6)))
-    dc = collections.Counter(r for _, _, r in dpc)
+    dc = collections.Counter(r for _, _, r, _ in dpc)
     print("DPC routines:", ", ".join(f"{mod(0, r)} x{n}" for r, n in dc.most_common(8)))
 
     # per thread of the process: switch-ins and run time
@@ -135,10 +135,10 @@ def main(argv=None) -> int:
     for t, cpu, tid, reason, inc in rd:
         if w0 <= t <= w1 and tid in mine:
             by = running(cpu, t)
-            near = [mod(0, r) for (dt, dcpu, r) in dpc if dcpu == cpu and 0 <= dt - t < 0.05]
+            near = [mod(0, r) for (dt, dcpu, r, _) in dpc if dcpu == cpu and 0 <= dt - t < 0.05]
             ev.append((t, f"cpu{cpu:2} READY  {who(tid)} by {who(by) if by >= 0 else '?'}"
                           + (f" [in DPC {near[0]}]" if near else "") + f" adj {reason}/{inc}", (tid, by)))
-    for t, cpu, r in isr:
+    for t, cpu, r, _ in isr:
         if w0 <= t <= w1 and r == card:
             ev.append((t, f"cpu{cpu:2} ISR    {mod(0, r)}", ()))
     ev.sort(key=lambda e: (e[0], e[1]))
