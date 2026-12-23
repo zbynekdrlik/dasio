@@ -27,7 +27,7 @@ paths:
   -RxdCpu <n>`, then start the services again.
 - `install.ps1 -RxdCpu` writes the service's Parameters (RxdEnable,
   RxdCpu). Give the CPU layout's rxd CPU (`dasio pc-profile layout`: the
-  last system CPU, FOH 3, dsg 0); dasio's baseline checks and sets it.
+  last system CPU or the last of the NIC's own core, FOH 3, dsg 0); dasio's baseline checks and sets it.
 - Run the whole sequence from one scheduled task (Interactive, Highest):
   the MCP shell's call can end while the NIC rebinds.
 - Check afterwards: the sys file's hash, `rxd.ps1 status`, and `ktx.ps1
@@ -88,6 +88,8 @@ paths:
   upward or arm a timer there. Until 0.1.240 the pacer's pump ran there: a
   1.6 MB answer of another program put its packets into the audio thread's
   send, up to 1.1 ms late (FOH, 20. and 22.12.2026).
+  Test it with a song on FOH over its part changes: pulling the same answer
+  from dev1 with the song stopped raised no delay with the old filter either.
 - `paceDpc` does that work on `RxdCpu` (CPU 0 without one): 64 finished
   sends up and 16 packets down a run. The decisions are `pacer_tx_done` and
   `pacer_tx_dpc` in the core, tested with a miniport that finishes inline.

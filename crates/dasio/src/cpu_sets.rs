@@ -1,5 +1,6 @@
 //! dasio's CPUs as Windows CPU sets (dasio#120): the baseline reserves
-//! the layout's dasio CPUs (`ReservedCpuSets`, read at boot), so no thread
+//! the layout's dasio CPUs, and the Dante NIC's own core where there is one
+//! (`ReservedCpuSets`, read at boot), so no thread
 //! runs there unless its process asks for them; at start the service asks
 //! for its instance's CPUs with `SetProcessDefaultCpuSets`.
 //!

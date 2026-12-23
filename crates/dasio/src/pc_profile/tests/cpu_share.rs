@@ -20,22 +20,23 @@ const BAND: &str = "dasio-band-asio-dante.exe";
 const MASTER: &str = "dasio-master-asio-dante.exe";
 
 /// FOH as it runs (one instance): every pinned entry of its site profile,
-/// 19.11.2026 (dasio#199's profile step), and `extra`.
+/// 19.11.2026 (dasio#199's profile step), the programs off the Dante NIC's
+/// core since 23.12.2026 (dasio#333), and `extra`.
 fn foh(extra: &str) -> String {
     [
         entry("Ableton Live 12 Suite.exe", "0xFFFF0000"),
         entry("AbletonLiveMaster.exe", "0xFF00"),
         entry("AudioGridderServer.exe", "0xFF00"),
         entry(BAND, "0xF0"),
-        entry("dsync.exe", "0xF"),
-        entry("cg.exe", "0xF"),
-        entry("dvs_service.exe", "0xF"),
+        entry("dsync.exe", "0x3"),
+        entry("cg.exe", "0x3"),
+        entry("dvs_service.exe", "0x3"),
         entry("crashpad_handler.exe", "0xFFFF0000"),
         entry("Max Helper.exe", "0xFFFF0000"),
         entry("AudioGridderPluginTray.exe", "0xFFFF0000"),
-        entry("dsync-tray.exe", "0xF"),
-        entry("TouchOSC Bridge.exe", "0xF"),
-        entry("AbleSet.exe", "0xF"),
+        entry("dsync-tray.exe", "0x3"),
+        entry("TouchOSC Bridge.exe", "0x3"),
+        entry("AbleSet.exe", "0x3"),
         entry("AMD Ryzen Master.exe", "{system}"),
         extra.to_string(),
     ]
@@ -93,9 +94,25 @@ fn a_process_on_every_cpu_shares_the_instance_s_cpus() {
     assert_eq!(
         lines(&p),
         vec![format!(
-            "process Tool.exe affinity: CPUs 0-31 share 4-7 with dasio:1 (the profile wants none of dasio's CPUs (dasio:1 4-7, {BAND} 4-7)) — {SHARE_WHY}"
+            "process Tool.exe affinity: CPUs 0-31 share 4-7 with dasio:1, 2-3 with the Dante NIC (the profile wants none of these CPUs (dasio:1 4-7, the Dante NIC 2-3, {BAND} 4-7)) — {SHARE_WHY}"
         )]
     );
+}
+
+#[test]
+fn a_program_on_the_dante_nic_s_core_shares_it() {
+    // FOH until 23.12.2026: AbleSet on 0-3 held the NIC's CPU for 1.4 ms at
+    // each part change (dasio#333).
+    let p = on(32, &entry("AbleSet.exe", "0xF"));
+    assert_eq!(
+        found(&p),
+        vec![pair(
+            "process AbleSet.exe affinity",
+            "CPUs 0-3 share 2-3 with the Dante NIC"
+        )]
+    );
+    // One system core: the NIC shares it with the programs.
+    assert!(shares(&on(12, &entry("AbleSet.exe", "0x3"))).is_empty());
 }
 
 #[test]
@@ -118,7 +135,7 @@ fn a_second_instance_s_cpus_are_master_live_s_today() {
     );
     assert_eq!(
         shares(&p)[0].want,
-        format!("none of dasio's CPUs (dasio:1 4-7, dasio:2 8-11, {BAND} 4-7)")
+        format!("none of these CPUs (dasio:1 4-7, dasio:2 8-11, the Dante NIC 2-3, {BAND} 4-7)")
     );
 }
 
@@ -221,9 +238,9 @@ fn the_keeper_and_the_tools_own_no_cpus_but_may_not_take_an_instance_s() {
     let p = on(
         32,
         &[
-            entry("dasio-keep.exe", "0xF"),
-            entry("dasio.exe", "0xF"),
-            entry("dsync.exe", "0xF"),
+            entry("dasio-keep.exe", "0x3"),
+            entry("dasio.exe", "0x3"),
+            entry("dsync.exe", "0x3"),
         ]
         .concat(),
     );
@@ -296,7 +313,7 @@ fn without_a_computed_layout_only_the_entries_count() {
             "CPUs 4-5 share 4-5 with dasio-a.exe"
         )]
     );
-    assert_eq!(shares(&p)[0].want, "none of dasio's CPUs (dasio-a.exe 4-7)");
+    assert_eq!(shares(&p)[0].want, "none of these CPUs (dasio-a.exe 4-7)");
     // No dasio at all: nothing to share.
     p.process.retain(|e| e.exe != "dasio-a.exe");
     assert!(shares(&p).is_empty());

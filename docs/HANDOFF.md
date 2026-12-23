@@ -15,7 +15,7 @@ This project was started from an iemmixer session. Work continues here, in this 
 3. **RX**: Hand 1, 2, 4 and Hand 1 sync do not connect on master-asio-dante. Hand 2: the stage rack answers 0x0311. Hand 1/4 and sync: cause unknown.
 4. **Non-Dante links** master has through VB-Matrix (issue #1, 22:45 finding): strih over VBAN, Chrome, band Ableton feeds, Solo to the card. Owner chose to bridge them so a switch loses nothing.
 5. ~~Red Sync in Dante Controller for our devices~~: gone (20.11.2026: our devices read synchronized, disciplined to the AIC128-D, dasio#34).
-6. Rest of the MVP plan: tray, band-asio-dante, 1 h clean run, latency against VB-Matrix.
+6. Rest of the MVP plan: tray, `band-snv` (until 22.12.2026 band-asio-dante), 1 h clean run, latency against VB-Matrix.
 
 ## Gotchas learned the hard way
 

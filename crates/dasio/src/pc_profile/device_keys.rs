@@ -3,7 +3,8 @@
 //! present PCI device whose driver service (`CM_DRP_SERVICE`) or setup
 //! class (`CM_DRP_CLASS`) is `X`, case ignored, as `{nic_device}` stands
 //! for the Dante NIC's. The baseline pins the interrupts of the GPU, the HD
-//! Audio controllers, NVMe and PCI audio cards to the system CPUs with it
+//! Audio controllers and NVMe to the system CPUs with it, PCI audio cards'
+//! to the Dante NIC's
 //! (FOH B49, 7.12.2026: set by hand before, so a reinstall lost them).
 //!
 //! Before the check and the plan, each entry with a selector becomes one

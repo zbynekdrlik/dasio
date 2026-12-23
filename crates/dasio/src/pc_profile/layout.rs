@@ -1,37 +1,44 @@
 //! The CPU layout a dasio PC runs (dasio#128), computed from its logical
 //! CPU count, so a new PC never works it out again:
-//! - the system CPUs first: Windows, the Dante NIC's interrupts, the
-//!   filter's deferred receive (on the last of them) and every other
-//!   process; one per 8 CPUs, at least one;
+//! - the system CPUs first: Windows, every other process, the Dante NIC's
+//!   interrupts and the filter's work on other traffic; one per 8 CPUs, at
+//!   least one, and whole cores from two up;
+//! - of them, where there is a second core (17 CPUs or more), CPUs 2-3 for
+//!   the Dante NIC alone (dasio#333): 2 its interrupts, 3 the filter's DPC.
+//!   A program that hands Windows 1.6 MB in one send held its CPU for
+//!   1.4 ms at DISPATCH_LEVEL; on the NIC's CPU every packet of ours, in
+//!   and out, waited for it (FOH, kernel traces of 23.12.2026);
 //! - then each dasio instance's media threads: 4 CPUs on a PC of 16 or
 //!   more (FOH's spinning pump, rx, io and helpers), else 2 (mbc's
 //!   timer-waiting device);
 //! - the DAW the rest.
 //!
-//! It is what the PCs proved: FOH (32 CPUs, 2 instances) 0-3 / 4-7 / 8-11
-//! / 12-31, mbc (12, 1) 0-1 / 2-3 / 4-11, dsg (4, 1) 0 / 1-2 / 3.
+//! It is what the PCs proved: FOH (32 CPUs, 1 instance) 0-1 / NIC 2-3 /
+//! 4-7 / 8-31, mbc (12, 1) 0-1 / 2-3 / 4-11, dsg (4, 1) 0 / 1-2 / 3.
 //!
-//! A profile asks for it with `computed = "system_cpus"` (a binary
-//! affinity mask, e.g. the NIC's `AssignmentSetOverride`),
-//! `computed = "dasio_cpus"` (a binary mask of every instance's CPUs, the
-//! kernel's `ReservedCpuSets`, dasio#120) or `computed = "rxd_cpu"` (a
-//! dword, the filter's `RxdCpu`) on a registry entry, and with `{system}`, `{dasio:N}` or `{daw}` as a process's
-//! affinity; [`resolve`] puts the values in. The Dante NIC's receive-side
-//! scaling range ([`Layout::rss_span`]) comes as `computed =
-//! "rss_base_cpu"`, `"rss_max_cpu"` and `"rss_cpus"` (REG_SZ, like every
-//! NIC advanced property: `*RssBaseProcNumber`, `*RssMaxProcNumber`,
-//! `*MaxRssProcessors`).
+//! A profile asks for it with `computed = "..."` on a registry entry:
+//! - `system_cpus`: a binary affinity mask, other devices' interrupts;
+//! - `nic_cpus`: the same for the Dante NIC's interrupts and a PCI audio
+//!   card's ([`Layout::nic_irq_mask`]);
+//! - `reserved_cpus`: the kernel's `ReservedCpuSets` (dasio#120), a binary
+//!   mask of every CPU Windows keeps its threads off;
+//! - `rxd_cpu`: a dword, the filter's `RxdCpu`;
+//! - `rss_cpu`: the one CPU of the NIC's receive-side scaling (REG_SZ like
+//!   every NIC advanced property: `*RssBaseProcNumber`,
+//!   `*RssMaxProcNumber`);
+//!
+//! and with `{system}`, `{dasio:N}` or `{daw}` as a process's affinity;
+//! [`resolve`] puts the values in.
 
 use super::{Profile, parse_mask};
 
 /// The names `computed` takes.
-pub const COMPUTED: [&str; 6] = [
+pub const COMPUTED: [&str; 5] = [
     "system_cpus",
-    "dasio_cpus",
+    "nic_cpus",
+    "reserved_cpus",
     "rxd_cpu",
-    "rss_base_cpu",
-    "rss_max_cpu",
-    "rss_cpus",
+    "rss_cpu",
 ];
 
 /// The CPUs an affinity mask (a u64) can name: one processor group.
@@ -42,7 +49,7 @@ const MAX_CPUS: usize = 64;
 pub struct Layout {
     /// Logical CPUs (at most [`MAX_CPUS`] are laid out).
     pub cpus: usize,
-    /// The system CPUs, 0 to `system - 1`.
+    /// The system CPUs, 0 to `system - 1`, the Dante NIC's own included.
     pub system: usize,
     /// CPUs per dasio instance.
     pub per_instance: usize,
@@ -50,10 +57,13 @@ pub struct Layout {
     pub instances: usize,
 }
 
-/// The mask of CPUs `from` to `to - 1` (a span narrower than 64: the
-/// system CPUs come first).
+/// The Dante NIC's own core, where it has one: its interrupts' CPU and the
+/// CPU of the filter's work on other traffic.
+const NIC_CORE: (u32, u32) = (2, 3);
+
+/// The mask of CPUs `from` to `to - 1`, at least one.
 fn range(from: usize, to: usize) -> u64 {
-    ((1u64 << (to - from)) - 1) << from
+    (u64::MAX >> (MAX_CPUS - (to - from))) << from
 }
 
 /// `from-to` (or one CPU) as the layout's text shows it.
@@ -70,47 +80,76 @@ impl Layout {
     /// instances.
     pub fn of(cpus: usize, instances: usize) -> Self {
         let cpus = cpus.clamp(1, MAX_CPUS);
+        // Whole cores where there is more than one CPU, so dasio's first
+        // CPU never shares a core with the NIC's (dasio#333).
+        let system = match cpus.div_ceil(8) {
+            1 => 1,
+            n => n.next_multiple_of(2),
+        };
         Self {
             cpus,
-            system: cpus.div_ceil(8),
+            system,
             per_instance: if cpus >= 16 { 4 } else { 2 },
             instances,
         }
     }
 
-    /// The system CPUs' mask (the NIC's interrupts go there).
+    /// Whether the Dante NIC has a core of its own ([`NIC_CORE`]): on a PC
+    /// with a second system core (dasio#333).
+    fn nic_alone(&self) -> bool {
+        self.system > 2
+    }
+
+    /// The Dante NIC's own CPUs; 0 on a PC whose NIC shares the system's.
+    pub fn nic_own_mask(&self) -> u64 {
+        if self.nic_alone() {
+            // Both threads of the core.
+            0b11 << NIC_CORE.0
+        } else {
+            0
+        }
+    }
+
+    /// The system CPUs' mask without the NIC's own: Windows, the programs
+    /// and the other devices' interrupts.
     pub fn system_mask(&self) -> u64 {
-        range(0, self.system)
+        range(0, self.system) & !self.nic_own_mask()
     }
 
-    /// The deferred receive's CPU: the last system CPU.
+    /// The CPUs of the interrupts audio waits for, the Dante NIC's and a
+    /// PCI audio card's: the CPU of [`Layout::rss_cpu`] on a NIC core of
+    /// its own, else the system CPUs.
+    pub fn nic_irq_mask(&self) -> u64 {
+        if self.nic_alone() {
+            1 << NIC_CORE.0
+        } else {
+            self.system_mask()
+        }
+    }
+
+    /// The CPU of the filter's deferred receive and of its DPC for other
+    /// traffic: the last of the NIC's own, else the last system CPU.
     pub fn rxd_cpu(&self) -> u32 {
-        (self.system - 1) as u32
+        if self.nic_alone() {
+            NIC_CORE.1
+        } else {
+            (self.system - 1) as u32
+        }
     }
 
-    /// The CPUs the Dante NIC's receive-side scaling may use, first and
-    /// last (dasio#128): the system CPUs, never dasio's or the DAW's, so
-    /// the per-packet receive DPCs stay off dasio's pump (dsg 16.11:
-    /// to_asio underruns ~10/10 min -> 0, dasio#120).
+    /// The one CPU the Dante NIC's receive-side scaling uses (dasio#128),
+    /// never dasio's or the DAW's, so the per-packet receive DPCs stay off
+    /// dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0,
+    /// dasio#120): the first of the NIC's own, else CPU 0.
     ///
-    /// Both ends are a core's first thread: Windows runs RSS on no other
-    /// and moves a range that holds none up to the next one. With two
-    /// threads a core, as on every dasio PC but the 4-CPU one, that is an
-    /// even CPU; without them an even CPU is a core as any other.
-    /// The songs PC's range 1-1 (12 CPUs) ran on CPU 2, dasio's pump:
-    /// 17,400 receive DPCs a second, 32 % of it (dasio#296, 19.12.2026).
-    /// Without CPU 0 when another system core is there: every timer DPC
-    /// lands on it (mbc 17.11, dasio#24). 32 CPUs = 2, 12 = 0, 4 = 0.
-    pub fn rss_span(&self) -> (u32, u32) {
-        let last = (self.system - 1) as u32 / 2 * 2;
-        (last.min(2), last)
-    }
-
-    /// How many first threads [`Layout::rss_span`] holds
-    /// (`*MaxRssProcessors`).
-    pub fn rss_cpus(&self) -> u32 {
-        let (first, last) = self.rss_span();
-        (last - first) / 2 + 1
+    /// It is a core's first thread: Windows runs RSS on no other and moves
+    /// a range that holds none up to the next one. With two threads a core,
+    /// as on every dasio PC but the 4-CPU one, that is an even CPU; without
+    /// them an even CPU is a core as any other. The songs PC's range 1-1
+    /// (12 CPUs) ran on CPU 2, dasio's pump: 17,400 receive DPCs a second,
+    /// 32 % of it (dasio#296, 19.12.2026).
+    pub fn rss_cpu(&self) -> u32 {
+        if self.nic_alone() { NIC_CORE.0 } else { 0 }
     }
 
     /// Instance `n`'s first CPU and the CPU after its last.
@@ -139,17 +178,18 @@ impl Layout {
         Ok(range(from, to))
     }
 
-    /// Every instance's CPUs together (the CPUs Windows reserves for
-    /// dasio, dasio#120). An instance that does not fit adds none: the
+    /// The CPUs Windows keeps its threads off (dasio#120): every instance's
+    /// and the Dante NIC's own. An instance that does not fit adds none: the
     /// reservation never makes a whole profile refuse to load (a profile
     /// that does not load stops the device), and the affinity placeholder
     /// of such an instance names the problem; 0 (nothing reserved) when
-    /// none fits.
-    pub fn dasio_cpus_mask(&self) -> u64 {
+    /// none fits and the NIC has none of its own.
+    pub fn reserved_mask(&self) -> u64 {
         let fit = (1..=self.instances)
             .take_while(|&n| self.dasio_mask(n).is_ok())
             .count();
-        range(self.system, self.system + fit * self.per_instance)
+        // Up to the last one's end, every CPU that is not the programs'.
+        range(0, self.system + fit * self.per_instance) & !self.system_mask()
     }
 
     /// The DAW's CPUs: those after the last instance's.
@@ -164,14 +204,20 @@ impl Layout {
         Ok(range(from, self.cpus))
     }
 
-    /// One line, e.g. `system 0-3 (NIC interrupts, rxd 3), dasio:1 4-7,
-    /// DAW 8-31`.
+    /// One line, e.g. `system 0-1, the Dante NIC 2-3 (interrupts 2, rxd 3),
+    /// dasio:1 4-7, DAW 8-31`.
     pub fn describe(&self) -> String {
-        let mut out = format!(
-            "system {} (NIC interrupts, rxd {})",
-            span(0, self.system),
-            self.rxd_cpu()
-        );
+        let system = cpus(self.system_mask());
+        let rxd = self.rxd_cpu();
+        let mut out = if self.nic_alone() {
+            format!(
+                "system {system}, the Dante NIC {} (interrupts {}, rxd {rxd})",
+                cpus(self.nic_own_mask()),
+                self.rss_cpu()
+            )
+        } else {
+            format!("system {system} (NIC interrupts, rxd {rxd})")
+        };
         for n in 1..=self.instances {
             match self.dasio_span(n) {
                 Ok((from, to)) => out.push_str(&format!(", dasio:{n} {}", span(from, to))),
@@ -226,11 +272,10 @@ pub fn resolve(p: &mut Profile, cpus: usize) -> Result<(), String> {
         match e.computed.take().as_deref() {
             None => {}
             Some("system_cpus") => e.binary = Some(mask_hex(layout.system_mask())),
-            Some("dasio_cpus") => e.binary = Some(mask_hex(layout.dasio_cpus_mask())),
+            Some("nic_cpus") => e.binary = Some(mask_hex(layout.nic_irq_mask())),
+            Some("reserved_cpus") => e.binary = Some(mask_hex(layout.reserved_mask())),
             Some("rxd_cpu") => e.dword = Some(layout.rxd_cpu()),
-            Some("rss_base_cpu") => e.string = Some(layout.rss_span().0.to_string()),
-            Some("rss_max_cpu") => e.string = Some(layout.rss_span().1.to_string()),
-            Some("rss_cpus") => e.string = Some(layout.rss_cpus().to_string()),
+            Some("rss_cpu") => e.string = Some(layout.rss_cpu().to_string()),
             Some(other) => {
                 return Err(format!(
                     "registry {}\\{}: computed {other} is not one of {COMPUTED:?}",
@@ -364,14 +409,15 @@ pub fn instance_room(p: &Profile, n: usize, exe: &str) -> Result<String, String>
     ))
 }
 
-/// Why a dasio instance's CPUs are its own (dasio#199).
-pub const SHARE_WHY: &str = "a dasio instance's CPUs are its own: a DAW or a second instance pinned there takes the pump's time and the device misses its deadlines (dasio#199, owner 19.11.2026: several dasio on one PC must not fight)";
+/// Why a dasio instance's CPUs are its own (dasio#199), and the NIC's core.
+pub const SHARE_WHY: &str = "a dasio instance's CPUs are its own: a DAW or a second instance pinned there takes the pump's time and the device misses its deadlines (dasio#199, owner 19.11.2026: several dasio on one PC must not fight); so is the Dante NIC's core, where one program's large send holds up every packet (dasio#333)";
 
 /// The CPU shares in `p` (dasio#199), one problem each:
 /// - a `[[process]]` entry that is not an instance's exe
 ///   ([`instance_exe`]), or `others_affinity`, whose affinity names a dasio
 ///   instance's CPUs: the layout's instances (`instances`, when
 ///   [`resolve`] put the layout in) and each instance exe entry's own mask;
+///   or the Dante NIC's own core, where it has one (dasio#333);
 /// - two instance exe entries on a common CPU;
 /// - an instance exe entry on the CPUs of two or more of the layout's
 ///   instances (an exe has one instance; the profile does not say which).
@@ -396,6 +442,10 @@ pub fn shares(p: &Profile) -> Vec<super::Problem> {
         }
     }
     let mut owners = layout.clone();
+    // A program there holds up every packet (dasio#333).
+    if let Some(m) = p.layout.map(|l| l.nic_own_mask()).filter(|m| *m != 0) {
+        owners.push(("the Dante NIC".into(), m));
+    }
     owners.extend(dasio.iter().map(|(exe, m)| (exe.to_string(), *m)));
     // Without an owner nothing is shared, so the list is never empty in a
     // problem.
@@ -403,7 +453,7 @@ pub fn shares(p: &Profile) -> Vec<super::Problem> {
         .iter()
         .map(|(o, m)| format!("{o} {}", cpus(*m)))
         .collect();
-    let want = format!("none of dasio's CPUs ({})", list.join(", "));
+    let want = format!("none of these CPUs ({})", list.join(", "));
     // What an instance's own entry may name: one instance's CPUs (and the
     // DAW's beside them), never another instance exe's.
     let instances: Vec<String> = layout

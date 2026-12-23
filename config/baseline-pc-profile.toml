@@ -6,7 +6,8 @@
 # Check: dasio pc-profile check; set: dasio pc-profile apply [--plan].
 # `must = true`: dasio does not run without it (the service ends, the check
 # exits 2, install.ps1 refuses). `computed`: the value comes from the PC's
-# CPU layout (system CPUs = 1 per 8, then dasio's, then the DAW's).
+# CPU layout (system CPUs = 1 per 8, of them 2-3 for the Dante NIC alone where
+# there are more than two, then dasio's, then the DAW's).
 # `[[absent]]`: a program, service or task that must not exist; `apply`
 # removes it (dasio#128).
 # The Dante NIC's values ({nic_class}) come from dstack's one NIC standard
@@ -256,7 +257,7 @@ why = "deferred receive: TCP and discovery chatter leave the NIC's DPC (the NIC 
 key = 'HKLM\SYSTEM\CurrentControlSet\Services\dasiopacer\Parameters'
 name = "RxdCpu"
 computed = "rxd_cpu"
-why = "the deferred receive on the last system CPU, off dasio's and the DAW's (FOH 3, dsg 0; the CPU layout, dasio#128)"
+why = "the filter's work on other traffic: on the Dante NIC's own core beside its interrupts (FOH 3, dasio#333), else on the last system CPU (mbc 1, dsg 0; the CPU layout, dasio#128)"
 
 [[registry]]
 key = '{nic_device}\Interrupt Management\Affinity Policy'
@@ -268,9 +269,9 @@ why = "the Dante NIC's interrupts on a fixed CPU set (IrqPolicySpecifiedProcesso
 [[registry]]
 key = '{nic_device}\Interrupt Management\Affinity Policy'
 name = "AssignmentSetOverride"
-computed = "system_cpus"
+computed = "nic_cpus"
 nic_service = "rt640x64"
-why = "the Dante NIC's interrupts on the system CPUs, off dasio's and the DAW's (FOH 0-3; the CPU layout, dasio#128)"
+why = "the Dante NIC's interrupts on its own core where the PC has a second system core (FOH CPU 2: a program's 1.6 MB send held the CPU for 1.4 ms at DISPATCH_LEVEL and every packet of ours waited, dasio#333), else on the system CPUs (the CPU layout, dasio#128)"
 
 [[registry]]
 key = '{device:class=Display}\Interrupt Management\Affinity Policy'
@@ -317,14 +318,14 @@ why = "each PCI audio card's interrupts on a fixed CPU set (IrqPolicySpecifiedPr
 [[registry]]
 key = '{device:class=MEDIA}\Interrupt Management\Affinity Policy'
 name = "AssignmentSetOverride"
-computed = "system_cpus"
-why = "each PCI audio card's interrupts on the system CPUs, off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+computed = "nic_cpus"
+why = "each PCI audio card's interrupts with the Dante NIC's, on the core no program runs on (dasio#333), else on the system CPUs; off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
 
 [[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
 name = "ReservedCpuSets"
-computed = "dasio_cpus"
-why = "Windows keeps every thread off dasio's CPUs unless its process asks for them (CPU sets) or is pinned there (Lasso): Defender's MsMpEng, which Lasso cannot pin, ran on dsg's pump CPU 0.4-1.4 ms (dasio#120); the service takes its CPUs with SetProcessDefaultCpuSets. Read at boot. Not must-have: FOH runs it since 5.11 (its own 4-31 overrides)"
+computed = "reserved_cpus"
+why = "Windows keeps every thread off dasio's CPUs, and off the Dante NIC's own core where there is one (dasio#333), unless its process asks for them (CPU sets) or is pinned there (Lasso): Defender's MsMpEng, which Lasso cannot pin, ran on dsg's pump CPU 0.4-1.4 ms (dasio#120); the service takes its CPUs with SetProcessDefaultCpuSets. Read at boot. Not must-have: FOH runs it since 5.11 (its own value adds the DAW's CPUs: 2-31)"
 
 [[registry]]
 key = '{nic_class}'
@@ -345,23 +346,23 @@ why = "large send offload off on the Dante NIC, whatever its driver: another sen
 [[registry]]
 key = '{nic_class}'
 name = "*RssBaseProcNumber"
-computed = "rss_base_cpu"
+computed = "rss_cpu"
 nic_service = "rt640x64"
-why = "the Dante NIC's receive-side scaling on the first threads of the system cores only (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296), without CPU 0 (every timer DPC) when another system core is there: per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120); 32 CPUs = 2, 12 and 4 CPUs = 0 (the CPU layout, dasio#128)"
+why = "the Dante NIC's receive-side scaling on one CPU, a core's first thread (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296): CPU 2 of the NIC's own core where there is one (dasio#333), else CPU 0; per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120; the CPU layout, dasio#128)"
 
 [[registry]]
 key = '{nic_class}'
 name = "*RssMaxProcNumber"
-computed = "rss_max_cpu"
+computed = "rss_cpu"
 nic_service = "rt640x64"
-why = "the Dante NIC's receive-side scaling on the first threads of the system cores only (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296), without CPU 0 (every timer DPC) when another system core is there: per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120); 32 CPUs = 2, 12 and 4 CPUs = 0 (the CPU layout, dasio#128)"
+why = "the Dante NIC's receive-side scaling on one CPU, a core's first thread (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296): CPU 2 of the NIC's own core where there is one (dasio#333), else CPU 0; per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120; the CPU layout, dasio#128)"
 
 [[registry]]
 key = '{nic_class}'
 name = "*MaxRssProcessors"
-computed = "rss_cpus"
+string = "1"
 nic_service = "rt640x64"
-why = "the Dante NIC's receive-side scaling on the first threads of the system cores only (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296), without CPU 0 (every timer DPC) when another system core is there: per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120); 32 CPUs = 2, 12 and 4 CPUs = 0 (the CPU layout, dasio#128)"
+why = "the Dante NIC's receive-side scaling on one CPU, a core's first thread (Windows uses no other and moves CPU 1 up to 2, dasio's pump: the songs PC, 32 % of it, dasio#296): CPU 2 of the NIC's own core where there is one (dasio#333), else CPU 0; per-packet receive DPCs never on dasio's pump (dsg 16.11: to_asio underruns ~10/10 min -> 0, dasio#120; the CPU layout, dasio#128)"
 
 [[registry]]
 key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS\dstack Dante leg mDNS cap'
@@ -608,7 +609,7 @@ why = "a board/GPU vendor's background service, off where it exists (FOH 5.11.20
 [[process]]
 exe = "dsync.exe"
 affinity = "{system}"
-why = "dantesync on the system CPUs, off dasio's and the DAW's (FOH 0-3, mbc 0-1, dsg 0; the CPU layout, dasio#1, dasio#128)"
+why = "dantesync on the system CPUs, off dasio's and the DAW's (FOH and mbc 0-1, dsg 0; the CPU layout, dasio#1, dasio#128)"
 
 # Every DAW at medium integrity, never elevated (dasio#128, 17.11.2026):
 # both FOH Lives, started from the elevated remote shell after a reboot,
