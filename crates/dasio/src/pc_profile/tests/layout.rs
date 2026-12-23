@@ -35,6 +35,10 @@ fn the_system_takes_one_cpu_per_eight_and_an_instance_four_from_sixteen() {
     assert_eq!(Layout::of(8, 1).system, 1);
     assert_eq!(Layout::of(9, 1).system, 2);
     assert_eq!(Layout::of(16, 1).system, 2);
+    // Whole cores: dasio's first CPU is never the NIC core's other thread.
+    assert_eq!(Layout::of(17, 1).system, 4);
+    assert_eq!(Layout::of(24, 1).dasio_mask(1), Ok(0xF0));
+    assert_eq!(Layout::of(33, 1).system, 6);
     assert_eq!(Layout::of(15, 1).per_instance, 2);
     assert_eq!(Layout::of(16, 1).per_instance, 4);
     // No CPU count read: one CPU, never zero system CPUs.
@@ -326,6 +330,8 @@ fn the_reserved_cpus_are_every_instance_s_cpus_and_the_nic_s_own() {
     assert_eq!(Layout::of(2, 1).reserved_mask(), 0);
     // The instance does not fit, the NIC's core stays reserved.
     assert_eq!(Layout::of(32, 8).reserved_mask(), 0xFFFF_FFFC);
+    // Every CPU of a full processor group is laid out.
+    assert_eq!(Layout::of(64, 14).reserved_mask(), !0xF3);
 }
 
 #[test]
@@ -414,15 +420,13 @@ fn site_instances_reads_the_site_file_or_one() {
 
 #[test]
 fn the_nic_gets_the_second_system_core_where_there_is_one() {
-    // The edge: 16 CPUs = 2 system CPUs (one core, shared), 17 = 3 (one CPU
-    // of the second core), 25 = 4 (the whole second core).
+    // The edge: 16 CPUs = 2 system CPUs (one core, shared), 17 = 4.
     let own = |cpus| {
         let l = Layout::of(cpus, 1);
         (l.nic_own_mask(), l.rss_cpu(), l.rxd_cpu(), l.nic_irq_mask())
     };
     assert_eq!(own(16), (0, 0, 1, 0x3));
-    assert_eq!(own(17), (0x4, 2, 2, 0x4));
-    assert_eq!(own(25), (0xC, 2, 3, 0x4));
+    assert_eq!(own(17), (0xC, 2, 3, 0x4));
     // Never more than that core; no CPU count read: CPU 0 alone.
     assert_eq!(own(64), (0xC, 2, 3, 0x4));
     assert_eq!(own(0), (0, 0, 0, 0x1));

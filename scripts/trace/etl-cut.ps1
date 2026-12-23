@@ -10,13 +10,13 @@
 #                                           -StackCpus 6,7: every stack on these CPUs (dasio-stk.wprp: of each sample)
 #   the whole trace:  T,op,pid,tid,startAddr,basePri,name   P,op,pid,parent,image   M,op,pid,base,size,file
 # t is in 100 ns steps from -AtUtc. The summary (-Out + '.sum.txt') has every CPU's event count, bytes and how far
-# back its ring reaches. BelowNormal on CPUs 1-3.
+# back its ring reaches. BelowNormal on CPUs 0-1.
 #
 # Call:  powershell -File etl-cut.ps1 -Etl C:\ProgramData\dasio\tmp\csw.etl -Out csw.cut.txt -AtUtc 2026-11-25T01:22:13Z
 # Read the cut with csw_an.py, csw_res.py, csw_smp.py, csw_stk.py, csw_dump.py (same folder).
 param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500, [string]$StackCpus = '')
 $ErrorActionPreference = 'Stop'
-$me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = 0xE
+$me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = 3
 $sum = "$Out.sum.txt"
 "start $((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $Etl at $AtUtc" | Set-Content $sum
 try {

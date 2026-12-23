@@ -2,7 +2,7 @@
 //! CPU count, so a new PC never works it out again:
 //! - the system CPUs first: Windows, every other process, the Dante NIC's
 //!   interrupts and the filter's work on other traffic; one per 8 CPUs, at
-//!   least one;
+//!   least one, and whole cores from two up;
 //! - of them, where there is a second core (17 CPUs or more), CPUs 2-3 for
 //!   the Dante NIC alone (dasio#333): 2 its interrupts, 3 the filter's DPC.
 //!   A program that hands Windows 1.6 MB in one send held its CPU for
@@ -57,10 +57,13 @@ pub struct Layout {
     pub instances: usize,
 }
 
-/// The mask of CPUs `from` to `to - 1` (a span narrower than 64: the
-/// system CPUs come first).
+/// The Dante NIC's own core, where it has one: its interrupts' CPU and the
+/// CPU of the filter's work on other traffic.
+const NIC_CORE: (u32, u32) = (2, 3);
+
+/// The mask of CPUs `from` to `to - 1`, at least one.
 fn range(from: usize, to: usize) -> u64 {
-    ((1u64 << (to - from)) - 1) << from
+    (u64::MAX >> (MAX_CPUS - (to - from))) << from
 }
 
 /// `from-to` (or one CPU) as the layout's text shows it.
@@ -77,23 +80,33 @@ impl Layout {
     /// instances.
     pub fn of(cpus: usize, instances: usize) -> Self {
         let cpus = cpus.clamp(1, MAX_CPUS);
+        // Whole cores where there is more than one CPU, so dasio's first
+        // CPU never shares a core with the NIC's (dasio#333).
+        let system = match cpus.div_ceil(8) {
+            1 => 1,
+            n => n.next_multiple_of(2),
+        };
         Self {
             cpus,
-            system: cpus.div_ceil(8),
+            system,
             per_instance: if cpus >= 16 { 4 } else { 2 },
             instances,
         }
     }
 
-    /// The Dante NIC's own CPUs, the first and the one after the last: the
-    /// second system core, where there is one (dasio#333).
-    fn nic_span(&self) -> Option<(usize, usize)> {
-        (self.system > 2).then(|| (2, self.system.min(4)))
+    /// Whether the Dante NIC has a core of its own ([`NIC_CORE`]): on a PC
+    /// with a second system core (dasio#333).
+    fn nic_alone(&self) -> bool {
+        self.system > 2
     }
 
     /// The Dante NIC's own CPUs; 0 on a PC whose NIC shares the system's.
     pub fn nic_own_mask(&self) -> u64 {
-        self.nic_span().map_or(0, |(from, to)| range(from, to))
+        if self.nic_alone() {
+            1 << NIC_CORE.0 | 1 << NIC_CORE.1
+        } else {
+            0
+        }
     }
 
     /// The system CPUs' mask without the NIC's own: Windows, the programs
@@ -106,17 +119,21 @@ impl Layout {
     /// PCI audio card's: the CPU of [`Layout::rss_cpu`] on a NIC core of
     /// its own, else the system CPUs.
     pub fn nic_irq_mask(&self) -> u64 {
-        match self.nic_span() {
-            Some(_) => 1 << self.rss_cpu(),
-            None => self.system_mask(),
+        if self.nic_alone() {
+            1 << NIC_CORE.0
+        } else {
+            self.system_mask()
         }
     }
 
     /// The CPU of the filter's deferred receive and of its DPC for other
     /// traffic: the last of the NIC's own, else the last system CPU.
     pub fn rxd_cpu(&self) -> u32 {
-        let end = self.nic_span().map_or(self.system, |(_, to)| to);
-        (end - 1) as u32
+        if self.nic_alone() {
+            NIC_CORE.1
+        } else {
+            (self.system - 1) as u32
+        }
     }
 
     /// The one CPU the Dante NIC's receive-side scaling uses (dasio#128),
@@ -131,7 +148,7 @@ impl Layout {
     /// (12 CPUs) ran on CPU 2, dasio's pump: 17,400 receive DPCs a second,
     /// 32 % of it (dasio#296, 19.12.2026).
     pub fn rss_cpu(&self) -> u32 {
-        self.nic_span().map_or(0, |(from, _)| from as u32)
+        if self.nic_alone() { NIC_CORE.0 } else { 0 }
     }
 
     /// Instance `n`'s first CPU and the CPU after its last.
@@ -191,13 +208,14 @@ impl Layout {
     pub fn describe(&self) -> String {
         let system = cpus(self.system_mask());
         let rxd = self.rxd_cpu();
-        let mut out = match self.nic_span() {
-            Some((from, to)) => format!(
+        let mut out = if self.nic_alone() {
+            format!(
                 "system {system}, the Dante NIC {} (interrupts {}, rxd {rxd})",
-                span(from, to),
+                cpus(self.nic_own_mask()),
                 self.rss_cpu()
-            ),
-            None => format!("system {system} (NIC interrupts, rxd {rxd})"),
+            )
+        } else {
+            format!("system {system} (NIC interrupts, rxd {rxd})")
         };
         for n in 1..=self.instances {
             match self.dasio_span(n) {
@@ -434,7 +452,7 @@ pub fn shares(p: &Profile) -> Vec<super::Problem> {
         .iter()
         .map(|(o, m)| format!("{o} {}", cpus(*m)))
         .collect();
-    let want = format!("none of dasio's CPUs ({})", list.join(", "));
+    let want = format!("none of these CPUs ({})", list.join(", "));
     // What an instance's own entry may name: one instance's CPUs (and the
     // DAW's beside them), never another instance exe's.
     let instances: Vec<String> = layout

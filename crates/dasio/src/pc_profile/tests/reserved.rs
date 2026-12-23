@@ -53,7 +53,7 @@ fn a_written_value_windows_has_not_read_yet_is_a_pending_reboot() {
     assert_eq!(
         lines,
         vec![
-            "dasio's reserved CPUs (ReservedCpuSets): written (0xc) but Windows reserves 0x0 now: it reads the value at boot, so a reboot is pending (the profile wants CPUs 0xc reserved: a reboot after the write (dasio#237)) — Windows reads ReservedCpuSets at boot only; until then other processes' threads run on dasio's CPUs".to_string()
+            "dasio's reserved CPUs (ReservedCpuSets): written (0xc) but Windows reserves 0x0 now: it reads the value at boot, so a reboot is pending (the profile wants CPUs 0xc reserved: a reboot after the write (dasio#237)) — Windows reads ReservedCpuSets at boot only; until then other processes' threads run on these CPUs".to_string()
         ]
     );
     // One of the two CPUs reserved is still pending.
@@ -145,4 +145,34 @@ fn an_unreadable_reservation_says_so() {
         ),
         "{lines:?}"
     );
+}
+
+#[test]
+fn a_site_s_reservation_without_the_dante_nic_s_core_is_named() {
+    // FOH's own value until 23.12.2026: 4-31, so programs ran on 2-3.
+    let site = |cpus: usize| {
+        let mut p = profile(KEY, NAME);
+        p.registry[0].binary = Some("f0ffffff00000000".into());
+        p.layout = Some(Layout::of(cpus, 1));
+        p
+    };
+    let value = [0xf0, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    let now = |reserved| pc(KEY, NAME, &value, Some(reserved));
+    assert_eq!(
+        reserved_lines(&site(32), &now(0xffff_fff0)),
+        vec![
+            "dasio's reserved CPUs (ReservedCpuSets): 0xfffffff0, without the Dante NIC's own CPUs 2-3 (the profile wants 0xfffffffc: the site's value with them) — a program on the NIC's core holds up every packet, in and out (dasio#333)".to_string()
+        ]
+    );
+    // One of the two is not enough; both are, whoever reserved them.
+    let one = reserved_lines(&site(32), &now(0xffff_fff4));
+    assert!(one[0].contains("the Dante NIC's own CPUs 3 "), "{one:?}");
+    let none = Vec::<String>::new();
+    assert_eq!(reserved_lines(&site(32), &now(0xffff_fffc)), none);
+    // A NIC that shares the system's core has none of its own.
+    assert_eq!(reserved_lines(&site(12), &now(0xffff_fff0)), none);
+    // Not booted yet: the pending reboot is the one line.
+    let pending = reserved_lines(&site(32), &now(0));
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].contains("a reboot is pending"), "{pending:?}");
 }

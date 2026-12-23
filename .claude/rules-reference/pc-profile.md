@@ -70,7 +70,7 @@
   every baseline power entry in that shape (a test checks it).
 - **The CPU layout is computed** from the PC's logical CPU count
   (`pc_profile::Layout`, dasio#128): system CPUs first (1 per 8, at least
-  1: Windows, every program, the Dante NIC), then
+  1, whole cores from 2 up: Windows, every program, the Dante NIC), then
   each dasio instance (4 CPUs on 16+, else 2), then the DAW. FOH 32/2 =
   0-3, 4-7, 8-11, 12-31; mbc 12/1 = 0-1, 2-3, 4-11; dsg 4/1 = 0, 1-2, 3.
   **With a second system core (17 CPUs or more, FOH) CPUs 2-3 are the Dante
@@ -97,9 +97,9 @@
     (`layout::instance_exe`: `dasio-*.exe` but not `dasio-keep.exe` or
     `dasio.exe`), or `others_affinity`, naming CPUs of an instance
     (`dasio:1..instances` from the layout `resolve` keeps in
-    `Profile::layout`, and each instance exe entry's own mask);
+    `Profile::layout`, and each instance exe entry's own mask), or the
+    Dante NIC's own CPUs (dasio#333);
   - two instance exe entries on a common CPU;
-  - either of them naming the Dante NIC's own CPUs (dasio#333);
   - an instance exe entry on the CPUs of two or more layout instances. An
     instance's own entry may reach into the DAW's CPUs (dsg's bridge 1-3 is
     its own DAW).
@@ -118,7 +118,7 @@
   stays disabled. To add it: `instances = 2` (layout 0-3 / 4-7 / 8-11 /
   12-31), its exe on `{dasio:2}`, then master Live and AudioGridderServer
   off 8-11 (both on 8-15 today; 12-15, or another split of 12-31 between
-  band and master decided with numbers then), reserved CPUs still 4-31;
+  band and master decided with numbers then), reserved CPUs still 2-31;
   `dasio pc-profile instance-cpus --instance 2 --exe
   dasio-master-asio-dante.exe` passes before the install.
 - **The Dante NIC's RSS CPU is computed too** (dasio#128, 17.11.2026):
@@ -151,7 +151,9 @@
   base 0) and dsg's hand entries in their site profiles win until the
   rollout removes them; a site overrides all three or none. After FOH's
   rollout read `Get-NetAdapterRss` back.
-  A site profile naming these needs 0.1.120+.
+  A site profile naming `rss_cpu` or `nic_cpus` needs 0.1.241+ (an older
+  dasio refuses the whole profile, and 0.1.241 refuses the names before it:
+  `dasio_cpus`, `rss_base_cpu`, `rss_max_cpu`, `rss_cpus`).
 - **A DWORD on the NIC's class key holds a wanted decimal string** (0.1.222,
   dasio#286, `pc_profile::holds`, shared by `check`, `plan` and
   `nic_restart`). After FOH's NIC restart (17.12.2026, rt640x64) `ASPM` read
@@ -415,7 +417,9 @@
   its instance's CPUs as its default CPU sets (`cpu_sets`, a bridge also
   the reserved DAW CPUs) when all are reserved, else a WARN ("not
   reserved ... after a reboot") and only Lasso's affinity, as before. Not
-  must-have. A site value overrides it (FOH's 4-31; dsg's bridge on 1-3
+  must-have. A site value overrides it (FOH's 2-31, the DAW's too: its NIC has a core
+  of its own, so 0-1 carry Windows and the programs only; the check names a
+  value without the NIC's core, dasio#333; dsg's bridge on 1-3
   needs its own `0e00000000000000`). Judge it after the reboot: the start's
   `reserved CPUs` INFO line, then `engine pump lost` by `cause=`. A site
   profile with `reserved_cpus` needs dasio 0.1.241+.

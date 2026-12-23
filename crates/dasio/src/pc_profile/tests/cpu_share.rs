@@ -94,7 +94,7 @@ fn a_process_on_every_cpu_shares_the_instance_s_cpus() {
     assert_eq!(
         lines(&p),
         vec![format!(
-            "process Tool.exe affinity: CPUs 0-31 share 4-7 with dasio:1, 2-3 with the Dante NIC (the profile wants none of dasio's CPUs (dasio:1 4-7, the Dante NIC 2-3, {BAND} 4-7)) — {SHARE_WHY}"
+            "process Tool.exe affinity: CPUs 0-31 share 4-7 with dasio:1, 2-3 with the Dante NIC (the profile wants none of these CPUs (dasio:1 4-7, the Dante NIC 2-3, {BAND} 4-7)) — {SHARE_WHY}"
         )]
     );
 }
@@ -135,7 +135,7 @@ fn a_second_instance_s_cpus_are_master_live_s_today() {
     );
     assert_eq!(
         shares(&p)[0].want,
-        format!("none of dasio's CPUs (dasio:1 4-7, dasio:2 8-11, the Dante NIC 2-3, {BAND} 4-7)")
+        format!("none of these CPUs (dasio:1 4-7, dasio:2 8-11, the Dante NIC 2-3, {BAND} 4-7)")
     );
 }
 
@@ -313,7 +313,7 @@ fn without_a_computed_layout_only_the_entries_count() {
             "CPUs 4-5 share 4-5 with dasio-a.exe"
         )]
     );
-    assert_eq!(shares(&p)[0].want, "none of dasio's CPUs (dasio-a.exe 4-7)");
+    assert_eq!(shares(&p)[0].want, "none of these CPUs (dasio-a.exe 4-7)");
     // No dasio at all: nothing to share.
     p.process.retain(|e| e.exe != "dasio-a.exe");
     assert!(shares(&p).is_empty());

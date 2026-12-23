@@ -6,7 +6,8 @@
 # Check: dasio pc-profile check; set: dasio pc-profile apply [--plan].
 # `must = true`: dasio does not run without it (the service ends, the check
 # exits 2, install.ps1 refuses). `computed`: the value comes from the PC's
-# CPU layout (system CPUs = 1 per 8, then dasio's, then the DAW's).
+# CPU layout (system CPUs = 1 per 8, of them 2-3 for the Dante NIC alone where
+# there are more than two, then dasio's, then the DAW's).
 # `[[absent]]`: a program, service or task that must not exist; `apply`
 # removes it (dasio#128).
 # The Dante NIC's values ({nic_class}) come from dstack's one NIC standard
@@ -256,7 +257,7 @@ why = "deferred receive: TCP and discovery chatter leave the NIC's DPC (the NIC 
 key = 'HKLM\SYSTEM\CurrentControlSet\Services\dasiopacer\Parameters'
 name = "RxdCpu"
 computed = "rxd_cpu"
-why = "the deferred receive on the last system CPU, off dasio's and the DAW's (FOH 3, dsg 0; the CPU layout, dasio#128)"
+why = "the filter's work on other traffic: on the Dante NIC's own core beside its interrupts (FOH 3, dasio#333), else on the last system CPU (mbc 1, dsg 0; the CPU layout, dasio#128)"
 
 [[registry]]
 key = '{nic_device}\Interrupt Management\Affinity Policy'
@@ -324,7 +325,7 @@ why = "each PCI audio card's interrupts with the Dante NIC's, on the core no pro
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
 name = "ReservedCpuSets"
 computed = "reserved_cpus"
-why = "Windows keeps every thread off dasio's CPUs, and off the Dante NIC's own core where there is one (dasio#333), unless its process asks for them (CPU sets) or is pinned there (Lasso): Defender's MsMpEng, which Lasso cannot pin, ran on dsg's pump CPU 0.4-1.4 ms (dasio#120); the service takes its CPUs with SetProcessDefaultCpuSets. Read at boot. Not must-have: FOH runs it since 5.11 (its own 4-31 overrides)"
+why = "Windows keeps every thread off dasio's CPUs, and off the Dante NIC's own core where there is one (dasio#333), unless its process asks for them (CPU sets) or is pinned there (Lasso): Defender's MsMpEng, which Lasso cannot pin, ran on dsg's pump CPU 0.4-1.4 ms (dasio#120); the service takes its CPUs with SetProcessDefaultCpuSets. Read at boot. Not must-have: FOH runs it since 5.11 (its own value adds the DAW's CPUs: 2-31)"
 
 [[registry]]
 key = '{nic_class}'
