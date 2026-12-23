@@ -165,6 +165,20 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   Then it
   checks that the band Ableton is attached to its dasio instance
   (`attached=1` in the instance log) and that Lasso's affinities hold.
+- **Windows 10 swaps out a DAW's idle memory** (FOH 23.12.2026, 19044, dasio#22). Every page a program has not touched for about
+  100 s goes to the swap file, however much RAM is free: 20.3 GB of band Live became 7.7 GB in 5 minutes with 46 GB free, and
+  after hours of file reads a song's start waited for the disk (21.4 ms, 7 blocks). A working-set minimum, even a hard one, does
+  not stop it. What does: a swap file with no room, `PagingFiles` = `c:\pagefile.sys 16 32768` (it may grow when RAM really runs
+  out; no swap file at all would crash a Live that has grown to 65 GB). Crash dumps then need their own file, `DedicatedDumpFile` and
+  `DumpFileSize`. It holds from the next boot; `Win32_PageFileUsage` must then show 16 MB. The three entries are in FOH's site
+  profile, not in the baseline: FOH is the only Windows 10 PC, and Windows 11 (mbc) keeps the memory.
+- **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
+  chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
+  boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.
+  See it with `dasio cpu-clock --cpus <the DAW's CPUs> --seconds 300` beside a playing set. The cure is a highest clock a little under
+  the usual one: `powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCFREQMAX 4850`, then `/setactive SCHEME_CURRENT`, held in
+  FOH's site profile as the plan's `ACSettingIndex` (subgroup `54533251-…`, setting `75b0ae3f-…`). A lower cap (4700) made the longest
+  block at a song's end worse (6.3 instead of 5.6 ms on average), so measure both ends before choosing.
 
 ## CPU sets on a PC with a timer-waiting device (mbc)
 

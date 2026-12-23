@@ -95,6 +95,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   - `DAW turnaround` separates the two causes: `wake_*` is Windows waking
     the driver's thread late; `process_*` is the DAW's callback running
     long (dasio#22).
+  - `max_us` well over both of them is a third case: several blocks in a
+    row took longer than a period, and each waited for the one before. No
+    single block is too long, yet together they use up the reserve
+    (FOH, 23.12.2026: 7.7 ms with no block over 4.6 ms). There it was the
+    CPU's clock: `pc-profile.md`, `dasio cpu-clock`.
 - **One goal, one issue** (owner 9.11.2026). Nothing agreed lives only in a
   comment of another ticket.
 - **A task that belongs to another project is handed over at once**, not
