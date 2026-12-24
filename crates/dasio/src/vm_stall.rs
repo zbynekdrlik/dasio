@@ -34,13 +34,14 @@ pub struct Way {
     pub pump_late_us: u64,
 }
 
-/// How many of `ways` had a host gap end inside them: after the emit, up to
-/// and with the next. A gap that ended at the emit's own switch came before
-/// the impulse left (dasio#114, the rule the probe's 1 ms gap counter kept
-/// before).
+/// How many of `ways` the runner's lost CPU explains (dasio#114): a host gap
+/// ended inside the way (after the emit, up to and with the next; one that
+/// ended at the emit's own switch came before the impulse left), or the
+/// device's pump woke late and lost blocks meanwhile, as it measured itself.
+/// Time the pump lost to any other cause is not in `pump_late_us`.
 pub fn lost_to_the_runner(ways: &[Way], ends: &[u64]) -> u64 {
     ways.iter()
-        .filter(|w| ends.iter().any(|&e| w.from < e && e <= w.to))
+        .filter(|w| w.pump_late_us > 0 || ends.iter().any(|&e| w.from < e && e <= w.to))
         .count() as u64
 }
 
