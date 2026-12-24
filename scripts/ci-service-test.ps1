@@ -530,6 +530,18 @@ $oldMarker2 = Join-Path $devicesDir "dasio-ci-2.device"
 if (-not (Test-Path -LiteralPath $oldMarker2)) { throw "no expected-device file for dasio-ci-2 before the rename" }
 $renamed2 = (Get-Content $cfg2) | ForEach-Object { if ($_ -match '^name ') { 'name = "dasio-ci-2-snv"' } else { $_ } }
 Set-Content -Path $cfg2 -Value $renamed2
+# Its state as dcontroller's rename leaves it: the new name in Dante, still
+# the old config's, and a subscription. The same device (dasio#290, the keys
+# notebook 24.12.2026: the install moved the file aside, the subscription
+# was gone).
+$rxCount2 = @(($renamed2 | Where-Object { $_ -match '^\s*"RX \d+",?\s*$' })).Count
+$txNames2 = @(($renamed2 | Where-Object { $_ -match '^\s*"TX \d+",?\s*$' }) | ForEach-Object { $_.Trim().TrimEnd(',') })
+if (-not $rxCount2 -or -not $txNames2.Count) { throw "the test config's channel lists were not read ($rxCount2 RX, $($txNames2.Count) TX)" }
+$stateWin2 = $state2 -replace '/', '\'
+Set-Content -Path $stateWin2 -Value @(
+    'name = "dasio-ci-2-snv"', 'config_name = "dasio-ci-2"',
+    "rx = [$((1..$rxCount2 | ForEach-Object { "`"RX $_`"" }) -join ', ')]", "tx = [$($txNames2 -join ', ')]",
+    '', '[[subscriptions]]', 'rx = 1', 'tx_channel = "CI 1"', 'tx_device = "ci-no-such-device"')
 $first2 = Get-ServicePid
 & (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
 $renamedExe2 = Join-Path $env:ProgramFiles "dasio\dasio-ci-2-snv.exe"
@@ -541,8 +553,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $devicesDir "dasio-ci-2-snv.device")
 if ((Get-Content -LiteralPath (Join-Path $data "instance-$second\dtray-device") -Raw).Trim() -ne "dasio-ci-2-snv") { throw "dtray-device does not name the new device" }
 if (-not (Test-Path "HKLM:\SOFTWARE\ASIO\ci-asio-dante-2")) { throw "the rename changed the ASIO name" }
 if ((Get-ServicePid) -ne $first2) { throw "the second instance's rename restarted the first" }
+if (@(Get-ChildItem $work2 -Filter "state.toml.replaced-*").Count) { throw "the rename moved the device's own state aside (dasio#290)" }
+# The device saves the config's new name into the state at its start.
+$until = (Get-Date).AddSeconds(30)
+while ((Get-Content $stateWin2 -Raw) -notmatch 'config_name = "dasio-ci-2-snv"') {
+    if ((Get-Date) -gt $until) { throw "the state does not follow the renamed config: $(Get-Content $stateWin2 -Raw)" }
+    Start-Sleep -Milliseconds 500
+}
+if ((Get-Content $stateWin2 -Raw) -notmatch 'tx_device = "ci-no-such-device"') { throw "the rename lost the device's subscription (dasio#290)" }
 $own2 = $renamedExe2
-Write-Output "a renamed device: new binary and expected-device file, the old ones removed, ASIO name kept"
+Write-Output "a renamed device: new binary and expected-device file, the old ones removed, ASIO name, state and subscription kept"
 
 # A re-install given the instance's own installed config (dasio#148,
 # iem-snv 16.11: Copy-Item refused to copy the file onto itself and the
