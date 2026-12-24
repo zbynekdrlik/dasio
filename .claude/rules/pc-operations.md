@@ -148,7 +148,7 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   it came loose for 10 s after 26 min and hung again. End and restart nothing that still runs, it may not come back.
   The kernel dump of 17.12.2026 names the lock: Defender's driver KslD (dasio#351). Kernel dumps are read on the PC itself (`cdb`
   with Microsoft's symbols, SYSTEM task, idle, on the DAW's last CPUs), never copied off it.
-- **Band Live's long block at a jump (5.3 ms of 7.8) cannot be cleaned out of the set** (FOH, 24.12.2026, dasio#22, seven copies
+- **Band Live's long block at a jump (5.3 ms of 7.8) cannot be cleaned out of the set** (FOH, 24.12.2026, dasio#22, eight copies
   measured): not the tracks' 38,033 automation points, not the time signatures, not three quarters of the tempo points. Only a set
   without any tempo change is about 1 ms faster, and the songs need theirs.
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
