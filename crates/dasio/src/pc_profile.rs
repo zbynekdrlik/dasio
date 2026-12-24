@@ -409,6 +409,9 @@ pub trait Reader {
     /// through `DeviceInstanceID`) were found from the profile's GUID.
     /// Without them no entry on the NIC's keys can be read (dasio#24).
     fn nic_found(&self) -> bool;
+    /// Whether the user last seen at the console is logged on, so the keys
+    /// under [`USER_HIVE`] are there (dasio#352).
+    fn user_logged_on(&self) -> bool;
     /// What of `e`'s thing the PC has ([`absent`]): the exe's path, the
     /// service's name, each task the pattern matches by its full path;
     /// empty when there is none.
@@ -533,6 +536,16 @@ pub fn parse(text: &str) -> Result<Profile, String> {
 /// SYSTEM, so this is its HKCU: an ASIO driver loaded in dasio's process
 /// keeps its per-user settings there (dsg's SoundGrid ASIO buffer).
 pub const SYSTEM_HIVE: &str = r"HKU\S-1-5-18\";
+
+/// The hive of the user at the console, as a profile writes it (dasio#352):
+/// `{user}\Control Panel\Desktop`. There only while that user is logged on.
+pub const USER_HIVE: &str = "{user}";
+
+/// `key` as a path under HKEY_USERS when it is in [`USER_HIVE`], whose
+/// loaded hive is `sid`; `None` for any other key.
+pub fn user_key(_key: &str, _sid: Option<&str>) -> Option<Result<String, String>> {
+    None
+}
 
 /// The registry root a profile key is under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

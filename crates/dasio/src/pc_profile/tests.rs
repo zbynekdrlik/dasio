@@ -29,6 +29,7 @@ mod process_integrity;
 mod reserved;
 mod single_nic;
 mod system_hive;
+mod user_hive;
 mod wake;
 
 /// A PC as a test sets it up: the reader the check sees.
@@ -51,6 +52,8 @@ struct Pc {
     /// The Dante NIC's class key is not found (Windows then reads every
     /// entry on the NIC's keys as unreadable).
     nic_gone: bool,
+    /// Somebody is logged on at the console, so `{user}` keys are there.
+    user: bool,
     /// `ini()` fails for these files.
     ini_err: Vec<String>,
     /// Files, services and tasks (full paths) the PC has, for `[[absent]]`.
@@ -100,6 +103,9 @@ impl Reader for Pc {
     }
     fn nic_found(&self) -> bool {
         !self.nic_gone
+    }
+    fn user_logged_on(&self) -> bool {
+        self.user
     }
     fn nic_hardware_ids(&self) -> Vec<String> {
         self.hardware_ids.clone()

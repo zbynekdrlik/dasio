@@ -251,6 +251,10 @@ impl Reader for Pc {
         self.nic_class.is_some() && self.nic_device.is_some()
     }
 
+    fn user_logged_on(&self) -> bool {
+        user_hive().is_some()
+    }
+
     fn nic_hardware_ids(&self) -> Vec<String> {
         self.nic_hardware_ids.clone()
     }
@@ -856,6 +860,24 @@ pub(crate) fn nic_value(guid: &str, name: &str) -> Result<Option<Value>, String>
         Some(key) => read(&key, name),
         None => Ok(None),
     }
+}
+
+/// The SID of the user last seen at the console, while their hive is loaded
+/// (they are logged on; dasio#352).
+fn user_hive() -> Option<String> {
+    const LOGON: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI";
+    let Ok(Some(Value::String(sid))) = read(LOGON, "LastLoggedOnUserSID") else {
+        return None;
+    };
+    let mut h: HKEY = std::ptr::null_mut();
+    let k = wide(&sid);
+    // SAFETY: a valid name; the key is closed below.
+    if unsafe { RegOpenKeyExW(HKEY_USERS, k.as_ptr(), 0, KEY_READ, &mut h) } != ERROR_SUCCESS {
+        return None;
+    }
+    // SAFETY: opened above.
+    unsafe { RegCloseKey(h) };
+    Some(sid)
 }
 
 /// The net class subkey whose NetCfgInstanceId is `guid`.
