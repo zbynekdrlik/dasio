@@ -140,6 +140,12 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   waited 4 minutes on its "Do you really want to quit?" dialog, and the PC's remote agent was already gone. Arena
   starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
   ran before.
+- **A PC where every new PowerShell hangs** (the songs PC, 24.12.2026: Arena's end hung while it deleted its OpenGL
+  context, and from that second no program could end or properly start). Read it with the agent's calls that start no
+  program: ListProcesses, NetConnections, FileRead, FileList, FileDownload, RegRead, GetSystemInfo, Snapshot. Shell,
+  EventLog, ServiceList, TaskList and App each leave one more hung process and block the agent's desktop lock. dasio's
+  log shows whether its driver is in it: blocks go on = not the sound card. Never judge it over by one good second:
+  it came loose for 10 s after 26 min and hung again. End and restart nothing that still runs, it may not come back.
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
   `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
   recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline
