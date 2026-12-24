@@ -38,6 +38,7 @@ mod extras;
 pub mod keep;
 pub mod links;
 pub mod networks;
+pub mod plan;
 pub mod sound;
 
 const NET_CLASS: &str =

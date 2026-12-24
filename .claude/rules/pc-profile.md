@@ -48,7 +48,7 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
 - 711: A new PC's other two pieces (alex-nb, 25.11.2026): `install.ps1` sets dtray's autostart (HKLM Run) but does not start it, so start it once…
 - 720: A Realtek USB Dante NIC (dasio#237, alex-nb 25.11.2026): the baseline holds `*FlowControl` 0 on every Dante NIC (must-have: a PAUSE stops…
 - 731: A written `ReservedCpuSets` is not a reserved CPU until Windows boots: the check names it (dasio#237, `pc_profile/reserved.rs`): `dasio's…
-- 737: Its clock: an RTL8153 (alex-nb, drivers 1153.13 and 1153.22) hands sparse inbound frames to Windows ~1 ms late, so with PTP as its only…
+  - 737: Its clock: an RTL8153 (alex-nb) holds sparse inbound frames ~1 ms at the driver's default; `EnableRxAggregation` 0 ends it (baseline since 1.0.1). A driver install removes it.
 - 747: Before a PC's Lasso goes: Lasso's `DefaultPriorities` for exes without a `[[process]]` entry (FOH: dsend, dlisten above normal, cg below…
 - 759: `[[process]]` also takes `integrity = "low"|"medium"|"high"|"system"` (dasio#128, 0.1.126+): the token's level (`OpenProcessToken` +…
 - 768: `[[disk]]` entries (`drive = "C:"`, `min_free_gb = N`) are a floor of free space: below it, the check reports a problem.
@@ -172,6 +172,16 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   out; no swap file at all would crash a Live that has grown to 65 GB). Crash dumps then need their own file, `DedicatedDumpFile` and
   `DumpFileSize`. It holds from the next boot; `Win32_PageFileUsage` must then show 16 MB. The three entries are in FOH's site
   profile, not in the baseline: FOH is the only Windows 10 PC, and Windows 11 (mbc) keeps the memory.
+- **Every PC's site profile pins its power plan** (dasio#348): a `[[registry]]` entry for `…\Power\User\PowerSchemes`,
+  `ActivePowerScheme`, with the plan's GUID (`powercfg /list`). `apply` activates it, `dasio-pc-keep` puts it back within 2 s
+  (`pc-keep.log`: `kept the power plan`; after five times in 10 min it rests until those are over), and a profile without it, or with
+  `check_only` on it, is a problem of the check. Without it the plan is whatever the last
+  program chose: Process Lasso's gaming mode (`AutomaticGamingModeProcessPaths`) put songs-snv on Balanced when Resolume closed, and
+  the card's audio came 6 ms after sending instead of 0.6. To try another plan, change the pin and run `dasio pc-profile apply`:
+  the keeper only activates the plan, `apply` also writes the baseline's values into it.
+- **"Display off" is standby on our PCs** (S0 only, `powercfg /a`): the plan's display timeout starts Modern Standby and the lock screen
+  (System log: Kernel-Power 506 "Idle Timeout"). While a PC is locked Windows uses a second, hidden timeout of 30 to 60 s
+  (`8ec4b3a5-…`, visible with `powercfg /qh`). The baseline holds both at 0, on mains and on battery.
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.

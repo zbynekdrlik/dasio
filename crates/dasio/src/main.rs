@@ -638,7 +638,7 @@ fn pc_networks(_ip: std::net::Ipv4Addr) -> ExitCode {
 /// through an instance the DAW's CPUs (dasio#296), and every other
 /// process still on every CPU the profile's `others_affinity`, every
 /// [`keep::EVERY_MS`](dasio::pc_profile::keep::EVERY_MS), what Process
-/// Lasso did. Runs until stopped, on the system CPUs below normal; reloads
+/// Lasso did; and the power plan the profile pins stays active (dasio#348). Runs until stopped, on the system CPUs below normal; reloads
 /// the profile when its file changes; logs each change to
 /// [`keep::LOG_PATH`](dasio::pc_profile::keep::LOG_PATH).
 #[cfg(windows)]
@@ -695,6 +695,7 @@ fn pc_keep(path: &str) -> ExitCode {
     let mut last_error = None;
     let mut fights = keep::Fights::default();
     let mut failed = std::collections::HashSet::new();
+    let mut plan = dasio::pc_profile::plan_hold::PlanHold::default();
     let start = std::time::Instant::now();
     loop {
         if std::path::Path::new(keep::STOP_PATH).exists() {
@@ -728,6 +729,7 @@ fn pc_keep(path: &str) -> ExitCode {
                     // The keeper's own changes after an edit are no fight,
                     // and a failure may be gone with the new entries.
                     fights = keep::Fights::default();
+                    plan = Default::default();
                     failed.clear();
                 }
                 Err(e) => {
@@ -745,7 +747,13 @@ fn pc_keep(path: &str) -> ExitCode {
         }
         if let Some(p) = &profile {
             let now = start.elapsed().as_millis() as u64;
-            for line in pass(p, &mut fights, &mut failed, now) {
+            // The pinned power plan first: every sound on the PC needs it
+            // (dasio#348).
+            let kept = plan.pass(p, &dasio::pc_profile::windows::plan::Windows, now);
+            for line in kept
+                .into_iter()
+                .chain(pass(p, &mut fights, &mut failed, now))
+            {
                 log(&line);
             }
         }

@@ -8,7 +8,15 @@
 //! set them. This part decides and builds the commands; `windows.rs` runs
 //! them.
 
-use super::{Action, Value};
+use super::{Action, Profile, Reader, Value};
+
+/// Where Windows keeps its power plans, and in [`ACTIVE`] which one runs.
+pub const SCHEMES: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
+
+/// The value under [`SCHEMES`] naming the active plan's GUID. A profile's
+/// entry for it pins the plan (dasio#348): `apply` activates it, the keeper
+/// holds it ([`plan_hold`](super::plan_hold)).
+pub const ACTIVE: &str = "ActivePowerScheme";
 
 /// The active power plan's key as a profile writes it.
 pub const ACTIVE_SCHEME: &str =
@@ -45,6 +53,63 @@ pub fn power_setting(key: &str, name: &str) -> Option<PowerSetting> {
     })
 }
 
+/// Whether `key`\\`name` is the value naming the active plan.
+fn names_the_plan(key: &str, name: &str) -> bool {
+    key.eq_ignore_ascii_case(SCHEMES) && name.eq_ignore_ascii_case(ACTIVE)
+}
+
+/// Whether `a` activates the pinned plan.
+pub fn activates(a: &Action) -> bool {
+    matches!(a, Action::Reg { key, name, .. } if names_the_plan(key, name))
+}
+
+/// The plan the profile pins; `None` without one, or when its entry is
+/// only checked.
+pub fn pinned(p: &Profile) -> Option<&str> {
+    p.registry
+        .iter()
+        .find(|e| names_the_plan(&e.key, &e.name) && !e.check_only)?
+        .string
+        .as_deref()
+}
+
+/// Why the profile's pin is none: Windows knows a plan by its GUID.
+pub fn invalid(p: &Profile) -> Option<String> {
+    let guid = pinned(p).filter(|g| !is_guid(g))?;
+    Some(format!(
+        "registry {SCHEMES}\\{ACTIVE}: {guid} is not a power plan's GUID (powercfg /list shows them)"
+    ))
+}
+
+/// Whether the profile pins a plan and another one is active, so nothing
+/// read under [`ACTIVE_SCHEME`] says what the pinned plan holds.
+pub fn other_plan_active(p: &Profile, r: &dyn Reader) -> bool {
+    pinned(p).is_some_and(|want| {
+        !matches!(r.reg(SCHEMES, ACTIVE), Ok(Some(Value::String(s))) if s.eq_ignore_ascii_case(want))
+    })
+}
+
+/// The problem of a profile that sets values of the active plan and pins no
+/// plan, or only checks it (dasio#348): any program may then put another one
+/// in its place.
+pub fn unpinned(p: &Profile, r: &dyn Reader) -> Option<super::Problem> {
+    let sets = p.registry.iter().any(|e| e.key.starts_with(ACTIVE_SCHEME));
+    if !sets || pinned(p).is_some() {
+        return None;
+    }
+    let active = match r.reg(SCHEMES, ACTIVE) {
+        Ok(Some(Value::String(s))) => format!("{s} is active"),
+        _ => "the active one is unreadable".to_string(),
+    };
+    Some(super::Problem {
+        what: "the power plan".into(),
+        found: format!("not pinned ({active})"),
+        want: format!("a [[registry]] entry for {SCHEMES}\\{ACTIVE} with the fast plan's GUID"),
+        why: "another program may switch the plan, and the audio then comes milliseconds late (songs-snv 23.12.2026, dasio#348)".into(),
+        must: false,
+    })
+}
+
 /// A GUID without braces: 8-4-4-4-12 hex digits.
 fn is_guid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
@@ -57,8 +122,19 @@ fn is_guid(s: &str) -> bool {
 
 /// The powercfg commands (arguments) that set `a`, when it is a DWORD
 /// value of the active plan: the index, then `/setactive` so the running
-/// plan loads it. `None` for every other action (a registry or ini write).
+/// plan loads it; or when it is the pinned plan itself: `/setactive` with
+/// its GUID (dasio#348). `None` for every other action (a registry or ini
+/// write).
 pub fn powercfg_commands(a: &Action) -> Option<Vec<Vec<String>>> {
+    if let Action::Reg {
+        key,
+        name,
+        value: Value::String(guid),
+    } = a
+        && names_the_plan(key, name)
+    {
+        return Some(vec![vec!["/setactive".to_string(), guid.clone()]]);
+    }
     let Action::Reg {
         key,
         name,
