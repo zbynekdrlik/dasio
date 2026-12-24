@@ -102,11 +102,11 @@ if ($NicThreadPriority -ge 0) {
     & sc.exe stop dasiopacer | Out-Null
     $until = (Get-Date).AddSeconds(10)
     while ((Get-Service dasiopacer).Status -ne "Stopped") {
-        if ((Get-Date) -gt $until) { throw "dasiopacer is stopping but some app still has it open, and dasio cannot start until it is back: end every Dante app (dlisten, dsend), wait until 'sc query dasiopacer' says STOPPED, then 'sc start dasiopacer'" }
+        if ((Get-Date) -gt $until) { throw "dasiopacer is stopping but some app still has it open, and dasio cannot start until it is back: end every Dante app (dlisten, dsend), wait until 'sc.exe query dasiopacer' says STOPPED, then 'sc.exe start dasiopacer'" }
         Start-Sleep -Milliseconds 100
     }
     & sc.exe start dasiopacer | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "sc start dasiopacer failed ($LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe start dasiopacer failed ($LASTEXITCODE)" }
     # The filter attaches to the adapter a moment after its start.
     do {
         Start-Sleep -Milliseconds 100
