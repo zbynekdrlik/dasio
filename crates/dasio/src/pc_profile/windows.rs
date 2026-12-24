@@ -183,8 +183,12 @@ impl Pc {
 
     /// `key` (as the profile writes it) as its root and the path under it:
     /// the placeholders are HKLM keys, a plain key names its root (HKLM, or
-    /// SYSTEM's own hive under HKEY_USERS, dasio#191).
+    /// SYSTEM's own hive under HKEY_USERS, dasio#191); `{user}` is the hive
+    /// of the user at the console (dasio#352).
     fn resolve(&self, key: &str) -> Result<(HKEY, String), String> {
+        if let Some(k) = super::user_key(key, user_hive().as_deref()) {
+            return Ok((HKEY_USERS, k?));
+        }
         let k = if let Some(rest) = key.strip_prefix("{nic_class}") {
             format!(
                 "{}{rest}",

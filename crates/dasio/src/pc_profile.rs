@@ -17,6 +17,8 @@
 //!   Also under [`SYSTEM_HIVE`] (dasio#191): SYSTEM's own
 //!   hive, the HKCU of dasio's process, where a driver dasio loads keeps
 //!   its per-user settings (the SoundGrid ASIO buffer).
+//!   Also under [`USER_HIVE`] (dasio#352): the hive of the user at the
+//!   console, held only while they are logged on.
 //! - `[[ini]]`: one `key=value` line of an ini file (Process Lasso's).
 //! - `[[process]]`: what a running process must have (affinity, priority
 //!   class, I/O, memory and GPU priority, its thread priority boost), held
@@ -475,8 +477,12 @@ fn nic_unread(e: &RegEntry, r: &dyn Reader) -> bool {
 }
 
 /// Whether `e` applies on the PC `r` reads: an entry for one NIC driver
-/// family only where the Dante NIC runs that driver.
+/// family only where the Dante NIC runs that driver, one of the user's own
+/// ([`USER_HIVE`]) only while they are logged on (dasio#352).
 fn applies(e: &RegEntry, r: &dyn Reader) -> bool {
+    if e.key.starts_with(USER_HIVE) && !r.user_logged_on() {
+        return false;
+    }
     match &e.nic_service {
         None => !r
             .nic_service()
@@ -543,8 +549,14 @@ pub const USER_HIVE: &str = "{user}";
 
 /// `key` as a path under HKEY_USERS when it is in [`USER_HIVE`], whose
 /// loaded hive is `sid`; `None` for any other key.
-pub fn user_key(_key: &str, _sid: Option<&str>) -> Option<Result<String, String>> {
-    None
+pub fn user_key(key: &str, sid: Option<&str>) -> Option<Result<String, String>> {
+    let rest = key
+        .strip_prefix(USER_HIVE)
+        .filter(|r| r.starts_with('\\'))?;
+    Some(
+        sid.map(|s| format!("{s}{rest}"))
+            .ok_or_else(|| "nobody is logged on".into()),
+    )
 }
 
 /// The registry root a profile key is under.
@@ -573,7 +585,9 @@ pub fn split_root(key: &str) -> Result<(Root, &str), String> {
             "{key}: under HKU\\ only SYSTEM's own hive, written {SYSTEM_HIVE}... (another user's hive is loaded only while that user is logged on)"
         ));
     }
-    Err(format!("{key}: only HKLM\\ or {SYSTEM_HIVE} keys"))
+    Err(format!(
+        "{key}: only HKLM\\, {SYSTEM_HIVE} or {USER_HIVE}\\ keys"
+    ))
 }
 
 fn parse_with(text: &str, need_nic_guid: bool) -> Result<Profile, String> {
