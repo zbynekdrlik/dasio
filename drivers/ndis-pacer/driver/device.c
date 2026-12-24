@@ -558,7 +558,10 @@ FilterDeviceIoControl(
                 Out->NicThreads = 0;
                 for (Raised = 0; Raised < PACER_NIC_THREADS; Raised++)
                 {
-                    Out->NicThreads += pFilter->NicThread[Raised].Thread != NULL;
+                    if (pFilter->NicThread[Raised].Thread != NULL && nicThreadLives(pFilter->NicThread[Raised].Thread))
+                    {
+                        Out->NicThreads++;
+                    }
                 }
                 Out->NicThreadRxId = pFilter->NicThreadRxId;
                 Out->NicThreadTxId = pFilter->NicThreadTxId;

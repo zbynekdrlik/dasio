@@ -533,6 +533,8 @@ extern LONG RxdCpuSetting;
 // The priority the card's own threads get (Parameters NicThreadPriority:
 // PACER_NIC_PRIORITY_MIN..MAX, 0 = their own), read at load.
 extern ULONG NicThreadPriority;
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN nicThreadLives(_In_ PKTHREAD Thread);
 // The Parameters values that were there but unreadable or invalid at load (bit per
 // enum pacer_param: RxdEnable, RxdCpu, TxMaxOut, RxRingEnable, NicThreadPriority), in
 // DASIO_RXD_STATUS.ParamBad.

@@ -2265,7 +2265,7 @@ Arguments:
 // refused, also for SYSTEM), so it happens here, inside it. `Id` is the
 // status field that names the last thread raised on this path.
 //
-// A driver that works in a DPC never comes past the first check, nor does
+// A driver that works in a DPC never comes past the first checks, nor does
 // an app's thread. NicThreadPriority is for a NetAdapterCx card only:
 // rt640x64 completes sends inside the sending thread, so there a system
 // thread that sends a lot (a file server's) would be raised instead.
@@ -2291,6 +2291,19 @@ nicThreadRaise(
     return Was;
 }
 
+// Whether a raised thread still runs (a wait of zero: up to DISPATCH_LEVEL).
+_Use_decl_annotations_
+BOOLEAN
+nicThreadLives(
+    PKTHREAD Thread
+    )
+{
+    LARGE_INTEGER Zero;
+
+    Zero.QuadPart = 0;
+    return KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, &Zero) != STATUS_SUCCESS;
+}
+
 static VOID
 nicThreadSeen(
     _In_ PMS_FILTER Filter,
@@ -2298,15 +2311,15 @@ nicThreadSeen(
     )
 {
     PKTHREAD Thread = KeGetCurrentThread();
+    PKTHREAD Ended = NULL;
     PNIC_THREAD Free = NULL;
-    BOOLEAN Dispatch;
+    BOOLEAN Dispatch = KeGetCurrentIrql() == DISPATCH_LEVEL;
     ULONG i;
 
-    if (KeIsExecutingDpc() || PsGetCurrentProcess() != PsInitialSystemProcess)
+    if ((Dispatch && KeIsExecutingDpc()) || PsGetCurrentProcess() != PsInitialSystemProcess)
     {
         return;
     }
-    Dispatch = KeGetCurrentIrql() == DISPATCH_LEVEL;
     for (i = 0; i < PACER_NIC_THREADS; i++)
     {
         PNIC_THREAD Slot = &Filter->NicThread[i];
@@ -2331,15 +2344,18 @@ nicThreadSeen(
     if (Filter->State == FilterRunning &&
         pacer_nic_thread_due(&Filter->NicThreadCounts, (ULONG64)(ULONG_PTR)Thread, KeQueryInterruptTime()))
     {
+        // A thread that ended leaves its slot: a card that slept gets new
+        // threads, and NDIS need not pause the filter for that.
         for (i = 0; i < PACER_NIC_THREADS && Free == NULL; i++)
         {
-            if (Filter->NicThread[i].Thread == NULL)
+            if (Filter->NicThread[i].Thread == NULL || !nicThreadLives(Filter->NicThread[i].Thread))
             {
                 Free = &Filter->NicThread[i];
             }
         }
         if (Free != NULL)
         {
+            Ended = Free->Thread;
             ObReferenceObject(Thread);
             Free->Before = nicThreadRaise(Thread);
             Free->Calls = 0;
@@ -2348,6 +2364,11 @@ nicThreadSeen(
         }
     }
     FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
+    if (Ended != NULL)
+    {
+        // At DISPATCH_LEVEL this may not be the one that frees it.
+        ObDereferenceObjectDeferDelete(Ended);
+    }
 }
 
 // Every raised thread gets its own priority back (a pause; the restart
@@ -2357,26 +2378,25 @@ nicThreadsRestore(
     _In_ PMS_FILTER Filter
     )
 {
-    PKTHREAD Threads[PACER_NIC_THREADS];
+    NIC_THREAD Raised[PACER_NIC_THREADS];
     BOOLEAN bFalse = FALSE;
     ULONG i;
 
     FILTER_ACQUIRE_LOCK(&Filter->Lock, bFalse);
     for (i = 0; i < PACER_NIC_THREADS; i++)
     {
-        Threads[i] = Filter->NicThread[i].Thread;
-        if (Threads[i] != NULL)
-        {
-            KeSetPriorityThread(Threads[i], Filter->NicThread[i].Before);
-            Filter->NicThread[i].Thread = NULL;
-        }
+        Raised[i] = Filter->NicThread[i];
+        Filter->NicThread[i].Thread = NULL;
     }
+    Filter->NicThreadRxId = 0;
+    Filter->NicThreadTxId = 0;
     FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
     for (i = 0; i < PACER_NIC_THREADS; i++)
     {
-        if (Threads[i] != NULL)
+        if (Raised[i].Thread != NULL)
         {
-            ObDereferenceObject(Threads[i]);
+            KeSetPriorityThread(Raised[i].Thread, Raised[i].Before);
+            ObDereferenceObject(Raised[i].Thread);
         }
     }
 }

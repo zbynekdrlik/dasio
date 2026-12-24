@@ -1161,6 +1161,11 @@ static void nic_threads(void)
         CHECK(due[k] == 1);
     }
     CHECK(due[PACER_NIC_THREADS] == 0);
+    /* A due one leaves its slot at once: the ninth's last call above was
+     * its first counted one, within the same window. */
+    now = 100u * n;
+    CHECK(nic_thread_run(&s, 0x100 + PACER_NIC_THREADS, &now, 0, n - 2) == 0);
+    CHECK(pacer_nic_thread_due(&s, 0x100 + PACER_NIC_THREADS, now) == 1);
 
     /* All slots taken by threads that stopped: exactly one window after
      * their first call a new one still finds none, later it takes one. */
