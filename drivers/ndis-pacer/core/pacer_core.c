@@ -537,15 +537,33 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
 
 int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t now_100ns)
 {
-    if (thread != s->slot[0].thread || now_100ns - s->slot[0].since_100ns > PACER_NIC_THREAD_WINDOW_100NS) {
-        s->slot[0].thread = thread;
-        s->slot[0].since_100ns = now_100ns;
-        s->slot[0].count = 0;
+    uint32_t i;
+    uint32_t at = PACER_NIC_THREADS;
+
+    /* Its own slot; else the first one that is free or whose window is
+     * over. */
+    for (i = 0; i < PACER_NIC_THREADS; i++) {
+        if (s->slot[i].thread == thread) {
+            at = i;
+            break;
+        }
+        if (at == PACER_NIC_THREADS &&
+            (s->slot[i].thread == 0 || now_100ns - s->slot[i].since_100ns > PACER_NIC_THREAD_WINDOW_100NS)) {
+            at = i;
+        }
     }
-    if (++s->slot[0].count < PACER_NIC_THREAD_CALLS) {
+    if (at == PACER_NIC_THREADS) {
         return 0;
     }
-    s->slot[0].thread = 0;
+    if (s->slot[at].thread != thread || now_100ns - s->slot[at].since_100ns > PACER_NIC_THREAD_WINDOW_100NS) {
+        s->slot[at].thread = thread;
+        s->slot[at].since_100ns = now_100ns;
+        s->slot[at].count = 0;
+    }
+    if (++s->slot[at].count < PACER_NIC_THREAD_CALLS) {
+        return 0;
+    }
+    s->slot[at].thread = 0;
     return 1;
 }
 

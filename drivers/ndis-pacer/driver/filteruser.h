@@ -307,24 +307,25 @@ typedef struct _DASIO_RXD_STATUS
     // Version 3: the service's Parameters values that were there but could
     // not be read when the driver loaded (another type than REG_DWORD), or
     // were invalid (TxMaxOut 0, or 4096 and above): bit 0 RxdEnable, 1 RxdCpu,
-    // 2 TxMaxOut, 3 RxRingEnable, 4 RxThreadPriority. Each kept its
+    // 2 TxMaxOut, 3 RxRingEnable, 4 NicThreadPriority. Each kept its
     // default (TxMaxOut: 200);
     // 0 = all read or missing (or, once, nothing read for lack of memory:
     // the debug log says so).
     ULONG64         ParamBad;
-    // Version 4: the thread that brings the card's packets (dasio#24): the
-    // priority the Parameters want for it (0 = left alone), its thread id
-    // (0 = none raised: off, a driver that indicates in a DPC, or too few
-    // packets yet), the priority it had before, and how many threads were
-    // raised since the filter attached (one more after each restart of the
-    // adapter).
-    ULONG64         RxThreadWanted;
-    ULONG64         RxThreadId;
-    LONG64          RxThreadBefore;
-    ULONG64         RxThreadsRaised;
+    // Version 4: the card's own threads (dasio#24): the priority the
+    // Parameters want for them (0 = left alone), how many are raised now
+    // (0 while wanted: a driver that works in DPCs, or too few packets
+    // yet), the thread id of the last one raised in a receive and in a
+    // send completion, and how often one was found lower later and raised
+    // again.
+    ULONG64         NicThreadWanted;
+    ULONG64         NicThreads;
+    ULONG64         NicThreadRxId;
+    ULONG64         NicThreadTxId;
+    ULONG64         NicThreadsAgain;
 } DASIO_RXD_STATUS, *PDASIO_RXD_STATUS;
-// Version 2: 11 fields, version 3: 12, version 4: 16 (rxd.ps1 reads all).
-C_ASSERT(sizeof(DASIO_RXD_STATUS) == 16 * sizeof(ULONG64));
+// Version 2: 11 fields, version 3: 12, version 4: 17 (rxd.ps1 reads all).
+C_ASSERT(sizeof(DASIO_RXD_STATUS) == 17 * sizeof(ULONG64));
 
 // dasio: kernel RX. A ring of SlotCount slots (a power of 2, 64..4096) on
 // the adapter with the given IfIndex, mapped into the calling process.

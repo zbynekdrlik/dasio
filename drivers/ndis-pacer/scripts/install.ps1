@@ -13,10 +13,16 @@
 #   PC's measured value (dasio#1): with every slot (4096) out, Realtek
 #   10.79 failed frames with NDIS_STATUS_RESOURCES once ~448 were out; at
 #   200 it failed none.
+#   -NicThreadPriority <n>: the card's own threads run at priority n, 16..23
+#   (Parameters NicThreadPriority, kept across reboots); 0 leaves them alone.
+#   Only for a NetAdapterCx card, any other is refused. The filter reads it
+#   at its load, so it is stopped and started here: end dasio and every
+#   Dante app on this PC first.
 param(
     [Parameter(Mandatory)][string]$Adapter,
     [ValidateRange(-2, 1023)][int]$RxdCpu = -2,
-    [ValidateRange(1, 4095)][int]$TxMaxOut = 200
+    [ValidateRange(1, 4095)][int]$TxMaxOut = 200,
+    [ValidateSet(-1, 0, 16, 17, 18, 19, 20, 21, 22, 23)][int]$NicThreadPriority = -1
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,6 +34,15 @@ if (-not ((bcdedit /enum "{current}") -match "testsigning\s+Yes")) {
 $nic = Get-NetAdapter -Name $Adapter
 foreach ($f in "dasiopacer.sys", "dasiopacer.inf", "dasiopacer.cat") {
     if (-not (Test-Path (Join-Path $here $f))) { throw "the package lacks $f; nothing changed" }
+}
+
+if ($NicThreadPriority -gt 0) {
+    # A NetAdapterCx driver names that library in its file (UTF-16).
+    $nicSvc = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Service).Data
+    $image = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$nicSvc").ImagePath -replace "^\\SystemRoot", $env:SystemRoot
+    if (-not [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($image)).Contains("NetAdapterCx")) {
+        throw "$Adapter's driver $nicSvc is no NetAdapterCx driver: -NicThreadPriority is not for it; nothing changed"
+    }
 }
 
 # The WDK's test certificate signs the package: trust it on this PC.
@@ -70,3 +85,25 @@ if ($RxdCpu -ne -2) {
 # loads, which was before this write) and applied now.
 New-ItemProperty -Path $params -Name TxMaxOut -Value ([int32]$TxMaxOut) -PropertyType DWord -Force | Out-Null
 & (Join-Path $here "ktx.ps1") txset -MaxOut $TxMaxOut
+
+# The card's own threads: read only when the driver loads.
+if ($NicThreadPriority -ge 0) {
+    New-ItemProperty -Path $params -Name NicThreadPriority -Value $NicThreadPriority -PropertyType DWord -Force | Out-Null
+    & sc.exe stop dasiopacer | Out-Null
+    $until = (Get-Date).AddSeconds(10)
+    while ((Get-Service dasiopacer).Status -ne "Stopped") {
+        if ((Get-Date) -gt $until) { throw "dasiopacer does not stop (a Dante app still has it open?): NicThreadPriority counts from its next load" }
+        Start-Sleep -Milliseconds 100
+    }
+    & sc.exe start dasiopacer | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "sc start dasiopacer failed ($LASTEXITCODE)" }
+    # The filter attaches to the adapter a moment after its start.
+    do {
+        Start-Sleep -Milliseconds 100
+        $read = @(& (Join-Path $here "rxd.ps1") status)
+    } while (-not $read.Count -and (Get-Date) -lt $until.AddSeconds(10))
+    if (-not $read.Count -or @($read | Where-Object { $_.NicThreadWanted -ne $NicThreadPriority }).Count) {
+        throw "the filter does not report NicThreadPriority $NicThreadPriority after its start"
+    }
+    Write-Output "the card's own threads: priority $NicThreadPriority (0 = left alone)"
+}

@@ -28,8 +28,8 @@ function Throws([scriptblock]$block, [string]$want, [string]$what) {
 }
 
 # rxd.ps1's layouts: version 2 has 11 fields, version 3 adds ParamBad,
-# version 4 the card's receive thread (dasio#24).
-$rxd = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "RxThreadWanted", "RxThreadId", "RxThreadBefore", "RxThreadsRaised"
+# version 4 the card's own threads (dasio#24).
+$rxd = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain"
 $rxdLayouts = @{ 2 = $rxd[0..10]; 3 = $rxd[0..11]; 4 = $rxd }
 # A record of `version` with `count` fields: Version, then 100 + i.
 function Record([int]$version, [int]$count) {
@@ -48,15 +48,15 @@ Check ($null -eq $out[0].PSObject.Properties["ParamBad"]) "v2 has no ParamBad"
 Check ($out[1].Deferred -eq 104) "second v2 record from field 11 on"
 
 # The current filter (v4).
-$v = [Int64[]]((Record 4 16) + (Record 4 16))
+$v = [Int64[]]((Record 4 17) + (Record 4 17))
 $out = @(ConvertTo-StatusRecords -Values $v -Layouts $rxdLayouts -What "rxd")
-Check ($out.Count -eq 2 -and $out[1].ParamBad -eq 111 -and $out[1].RxThreadWanted -eq 112 -and $out[1].RxThreadsRaised -eq 115) "two v4 records"
+Check ($out.Count -eq 2 -and $out[1].ParamBad -eq 111 -and $out[1].NicThreadWanted -eq 112 -and $out[1].NicThreadsAgain -eq 116) "two v4 records"
 
-# A filter before the receive thread (v3): no such field.
+# A filter before the card's threads (v3): no such field.
 $v = [Int64[]]((Record 3 12) + (Record 3 12))
 $out = @(ConvertTo-StatusRecords -Values $v -Layouts $rxdLayouts -What "rxd")
 Check ($out.Count -eq 2 -and $out[1].ParamBad -eq 111 -and $out[1].Version -eq 3) "two v3 records"
-Check ($null -eq $out[0].PSObject.Properties["RxThreadWanted"]) "v3 has no RxThreadWanted"
+Check ($null -eq $out[0].PSObject.Properties["NicThreadWanted"]) "v3 has no NicThreadWanted"
 
 # Mixed versions in one reply, each by its own.
 $v = [Int64[]]((Record 2 11) + (Record 3 12))

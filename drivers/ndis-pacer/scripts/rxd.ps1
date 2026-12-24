@@ -55,12 +55,13 @@ switch ($Action) {
         # The fields of DASIO_RXD_STATUS (filteruser.h), in order. Version 3
         # adds ParamBad: the Parameters values that were there but
         # unreadable or invalid at load (bit 0 RxdEnable, 1 RxdCpu, 2
-        # TxMaxOut, 3 RxRingEnable, 4 RxThreadPriority). Version 4 adds the
-        # thread that brings the card's packets: the priority wanted for it,
-        # its id, its priority before and how many were raised. Each record
-        # is read by its own version, so an older filter's records read too
+        # TxMaxOut, 3 RxRingEnable, 4 NicThreadPriority). Version 4 adds the
+        # card's own threads: the priority wanted for them, how many are
+        # raised, the last one's id on the receive and on the send path, and
+        # how often one had to be raised again. Each record is read by its
+        # own version, so an older filter's records read too
         # (scripts/test_pacer_status.py ties these to filteruser.h).
-        $names = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "RxThreadWanted", "RxThreadId", "RxThreadBefore", "RxThreadsRaised"
+        $names = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain"
         $layouts = @{ 2 = $names[0..10]; 3 = $names[0..11]; 4 = $names }
         $raw = [DasioRxd]::Call([DasioRxd]::STATUS, $null, 8 * $names.Count * 16)
         ConvertTo-StatusRecords -Values (ConvertTo-StatusValues $raw "rxd") -Layouts $layouts -What "rxd"

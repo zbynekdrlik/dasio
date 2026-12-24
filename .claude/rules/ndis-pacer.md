@@ -116,11 +116,11 @@ paths:
   driver loads: a reinstall, a reboot or a reload of the
   driver (`sc stop`/`sc start dasiopacer`, below) applies it, a NIC pause does not. Off: `IOCTL_DASIO_RX_OPEN` answers
   STATUS_NOT_SUPPORTED and the receive path reads one count.
-- Every Parameters value (RxdEnable, RxdCpu, TxMaxOut, RxRingEnable) is
-  read in a query of its own (`pacer_params_read`): a value of another
+- Every Parameters value (RxdEnable, RxdCpu, TxMaxOut, RxRingEnable,
+  NicThreadPriority) is read in a query of its own (`pacer_params_read`): a value of another
   type (`reg add` without `/t` makes a REG_SZ) keeps only its own default
   (TxMaxOut 200, never unbounded; RxdCpu -1; the switches off), shows in `rxd.ps1 status` ParamBad (bit 0 RxdEnable, 1 RxdCpu,
-  2 TxMaxOut, 3 RxRingEnable; status v3) and is logged with DbgPrintEx. In one shared
+  2 TxMaxOut, 3 RxRingEnable, 4 NicThreadPriority) and is logged with DbgPrintEx. In one shared
   query it had turned rxd off and left media TX unbounded (proven fixed on
   mbc, 16.12.2026).
 - The decisions (parse, match, the ring's producer, steal or not, the port
@@ -288,6 +288,22 @@ paths:
     lines. On mbc, also ask camera-box for the stream box's holes.
 - `pacer-driver` needs `pacer-core`: an MSVC warning in a host test skips
   the driver build (C4310: a cast that truncates a constant, PR #216).
+
+## The card's own threads (NetAdapterCx, dasio#24)
+
+- A NetAdapterCx card receives and sends in System threads of priority 8.
+  Only code inside such a thread may raise it (OpenThread for a priority is
+  refused, also for SYSTEM, build 26100), and its knobs under
+  `NDIS\Parameters\Reserved` cannot even be read. So the filter does it:
+  `install.ps1 -NicThreadPriority 16`.
+- Never set it for a card on `rt640x64`: that driver completes sends inside
+  the sending thread, so a file server's system thread would be raised.
+  `install.ps1` refuses it (the driver's file must name NetAdapterCx).
+- `netcfg -u` deletes the service with all its Parameters: give every value
+  again at the next install.
+- The CI build is the only full compile of the driver. A local
+  `x86_64-w64-mingw32-gcc -fsyntax-only` with mingw's `ddk` headers has
+  ~200 errors of its own; only the difference to the version before tells.
 
 ## Changing a status struct
 

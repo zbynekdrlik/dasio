@@ -1173,8 +1173,8 @@ static void nic_threads(void)
     CHECK(nic_thread_run(&s, 0xD0, &now, 0, n - 1) == 0);
     CHECK(pacer_nic_thread_due(&s, 0xD0, now) == 1);
 
-    /* A thread that comes back late goes on in its own slot, also when an
-     * earlier one is free: no second count beside it. */
+    /* A thread goes on in its own slot when an earlier one comes free: no
+     * second count beside it. */
     memset(&s, 0, sizeof s);
     now = 10;
     CHECK(nic_thread_run(&s, 0xA0, &now, 0, n - 1) == 0);
