@@ -359,7 +359,7 @@ Remove-ItemProperty -Path $runKey -Name "dtray"
 if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dasio-tray" -ErrorAction SilentlyContinue) { throw "the former dasio-tray still starts at logon" }
 $expected = Join-Path $env:ProgramData "dstack\devices\test-device.device"
 if (-not (Test-Path $expected)) { throw "no expected-device file $expected" }
-Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min .+ dasio \d+\.\d+\.\d+" } 30 "dtray's dasio line for the instance, its version at the end (dasio#346)"
+Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
 $trayOut = & $dtrayCli --print 2>$null | Out-String
 if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
 # Windows PowerShell 5.1 turns a native program's stderr into an error
@@ -384,6 +384,12 @@ if ($flag -notmatch "TRUE") { throw "no restart after an error exit:`n$flag" }
 
 # The device drives a host on the driver: the probe through the service.
 Wait-Until { Test-Path (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") } 20 "the device's log"
+# Which dasio runs (dasio#346): the installed program says the workspace's
+# version, and the running instance logged the same one at its start.
+$saidVersion = (& (Join-Path $env:ProgramFiles "dasio\dasio.exe") --version | Out-String).Trim()
+if ($saidVersion -notmatch '^dasio \d+\.\d+\.\d+$') { throw "dasio --version says '$saidVersion'" }
+$startLine = 'dasio starts version="' + ($saidVersion -replace '^dasio ', '') + '"'
+Wait-Until { Select-String -LiteralPath (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -SimpleMatch $startLine -Quiet -ErrorAction SilentlyContinue } 20 "the log's line '$startLine'"
 # The test clock never waits for a calm Windows after a boot (dasio#28): a
 # fresh runner is minutes past its boot.
 Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match 'the wait for a calm Windows is over: the device starts its media reason="?test-clock"? waited_s=0' } 20 "the test clock's start without the boot wait"
@@ -534,13 +540,13 @@ Set-Content -Path $cfg2 -Value $renamed2
 # the old config's, and a subscription. The same device (dasio#290, the keys
 # notebook 24.12.2026: the install moved the file aside, the subscription
 # was gone).
-$rxCount2 = @(($renamed2 | Where-Object { $_ -match '^\s*"RX \d+",?\s*$' })).Count
-$txNames2 = @(($renamed2 | Where-Object { $_ -match '^\s*"TX \d+",?\s*$' }) | ForEach-Object { $_.Trim().TrimEnd(',') })
-if (-not $rxCount2 -or -not $txNames2.Count) { throw "the test config's channel lists were not read ($rxCount2 RX, $($txNames2.Count) TX)" }
+$rxNames2 = @($renamed2 | Where-Object { $_ -match '^\s*"RX \d+",?\s*$' } | ForEach-Object { $_.Trim().TrimEnd(',') })
+$txNames2 = @($renamed2 | Where-Object { $_ -match '^\s*"TX \d+",?\s*$' } | ForEach-Object { $_.Trim().TrimEnd(',') })
+if (-not $rxNames2.Count -or -not $txNames2.Count) { throw "the test config's channel lists were not read ($($rxNames2.Count) RX, $($txNames2.Count) TX)" }
 $stateWin2 = $state2 -replace '/', '\'
 Set-Content -Path $stateWin2 -Value @(
     'name = "dasio-ci-2-snv"', 'config_name = "dasio-ci-2"',
-    "rx = [$((1..$rxCount2 | ForEach-Object { "`"RX $_`"" }) -join ', ')]", "tx = [$($txNames2 -join ', ')]",
+    ('rx = [' + ($rxNames2 -join ', ') + ']'), ('tx = [' + ($txNames2 -join ', ') + ']'),
     '', '[[subscriptions]]', 'rx = 1', 'tx_channel = "CI 1"', 'tx_device = "ci-no-such-device"')
 $first2 = Get-ServicePid
 & (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
@@ -555,11 +561,8 @@ if (-not (Test-Path "HKLM:\SOFTWARE\ASIO\ci-asio-dante-2")) { throw "the rename 
 if ((Get-ServicePid) -ne $first2) { throw "the second instance's rename restarted the first" }
 if (@(Get-ChildItem $work2 -Filter "state.toml.replaced-*").Count) { throw "the rename moved the device's own state aside (dasio#290)" }
 # The device saves the config's new name into the state at its start.
-$until = (Get-Date).AddSeconds(30)
-while ((Get-Content $stateWin2 -Raw) -notmatch 'config_name = "dasio-ci-2-snv"') {
-    if ((Get-Date) -gt $until) { throw "the state does not follow the renamed config: $(Get-Content $stateWin2 -Raw)" }
-    Start-Sleep -Milliseconds 500
-}
+# It replaces the file then, so a read may find it in use.
+Wait-Until { (Get-Content $stateWin2 -Raw -ErrorAction SilentlyContinue) -match 'config_name = "dasio-ci-2-snv"' } 30 "the state following the renamed config (dasio#290)"
 if ((Get-Content $stateWin2 -Raw) -notmatch 'tx_device = "ci-no-such-device"') { throw "the rename lost the device's subscription (dasio#290)" }
 $own2 = $renamedExe2
 Write-Output "a renamed device: new binary and expected-device file, the old ones removed, ASIO name, state and subscription kept"

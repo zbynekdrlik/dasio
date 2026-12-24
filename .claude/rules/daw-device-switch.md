@@ -106,6 +106,10 @@ A switch is done only when all four steps below are checked.
   the old exe's entry still holds the instance's CPUs.
 - The install removes the old name's dtray file (`dstack\devices\<old>.device`) and the old exe once the new
   service runs (`renamed from ...`, `removed the instance's old binary ...`); a rollback puts the old name back.
+- The order: dcontroller renames the device in Dante first, then the config gets the same `name` and the install
+  runs. The device's state (`state.toml`: its own subscriptions, channel names) stays then (dasio 1.0.0 and newer,
+  dasio#290). A config-only rename, or an older `install.ps1`, moves the state aside as `state.toml.replaced-*`
+  and the device's own subscriptions are gone.
 - Every receiver of the device's TX subscribes by device name: dcontroller re-subscribes them in the same step
   (save the list first, read it back, check levels). The restart is a few seconds without the device's audio.
 - One device at a time, dcontroller's timing; log each on dcontroller#169.
