@@ -66,7 +66,8 @@
 # - registers the driver for the instance (HKLM: its COM class and its ASIO entry;
 #   not for a bridge instance, whose config has a [bridge] table),
 # - puts the device config at C:\ProgramData\dasio\instance-<n>\device.toml,
-#   and moves aside a state file another config left at its state path,
+#   and moves aside a state file another config left at its state path
+#   (kept: one that already has this config's device name),
 # - copies dasio.exe as dasio-keep.exe and (re)starts the SYSTEM task
 #   dasio-pc-keep (`dasio pc-profile keep`, dasio#185, at boot and every
 #   5 min): the [[process]] entries' affinity and priority, held by dasio
@@ -945,13 +946,15 @@ if ([string]::Equals($Config, [System.IO.Path]::GetFullPath($cfg), [System.Strin
 # subscriptions). One another config left there is another device's: it is
 # moved aside, dated, so this device does not start under that name with
 # those subscriptions. Kept: a state its own config made (a name set in
-# Dante Controller stays).
+# Dante Controller stays), and one that already has this config's name: the
+# device was renamed in Dante, its config follows now, and dstack records
+# that at the start (dasio#290).
 $configName = Get-TomlString $cfg "name"
 $stateFile = Get-TomlString $cfg "state_file"
 if ($stateFile -and (Test-Path $stateFile)) {
     $madeBy = Get-TomlString $stateFile "config_name"
     if (-not $madeBy) { $madeBy = Get-TomlString $stateFile "name" }
-    if ($madeBy -ne $configName) {
+    if ($madeBy -ne $configName -and (Get-TomlString $stateFile "name") -ne $configName) {
         $aside = "$stateFile.replaced-$(Get-Date -Format yyyyMMdd-HHmmss)"
         Move-Item $stateFile $aside
         Write-Output "moved aside the state of '$madeBy' (not this config's '$configName'): $aside"
