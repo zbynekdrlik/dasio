@@ -193,6 +193,10 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   1.0.2 is installed there: `apply` keeps no old values. Without a login by itself it also needs its own `AutoAdminLogon` entry,
   with `check_only = true` (a site entry does not take that over from the baseline).
   Not held, since none of our five PCs has them (read 24.12.2026): a screen saver with a password, `InactivityTimeoutSecs`.
+- **A program that shows the mask "all CPUs" still runs only on the CPUs that are not reserved** (`ReservedCpuSets` holds 2-31 on
+  FOH, so 0-1 are left), unless it has its own mask or asks for CPU sets. dstack's
+  trial of dsend on CPUs 0-1 (24.12.2026) therefore changed nothing: it had been there before. Late wakes of such a program come from
+  the crowd on those two CPUs, not from a DAW's threads.
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.

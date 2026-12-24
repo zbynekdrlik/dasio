@@ -146,6 +146,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   EventLog, ServiceList, TaskList and App each leave one more hung process and block the agent's desktop lock. dasio's
   log shows whether its driver is in it: blocks go on = not the sound card. Never judge it over by one good second:
   it came loose for 10 s after 26 min and hung again. End and restart nothing that still runs, it may not come back.
+  The kernel dump of 17.12.2026 names the lock: Defender's driver KslD (dasio#351). Kernel dumps are read on the PC itself (`cdb`
+  with Microsoft's symbols, SYSTEM task, idle, on the DAW's last CPUs, never while it plays to people), never copied off it.
+- **Band Live's long block at a jump (5.3 ms of 7.8) cannot be cleaned out of the set** (FOH, 24.12.2026, dasio#22, eight copies
+  measured): not the 30,000 clips of other songs, not the tracks' 38,033 automation points, not the time signatures, not three
+  quarters of the tempo points. Only a set without any tempo change is about 1 ms faster, and the songs need theirs.
 - **Quit Live before a reboot of a DAW PC** (save first only when the set must be kept, else Don't Save).
   `Restart-Computer -Force` kills a running Live, and at the next start Live asks "Live unexpectedly quit ...
   recover your work?" before it opens the device (mbc 6.12.2026: the set waited 5 min on that box). Decline
@@ -165,9 +170,6 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   - Another set in the running Live: Ctrl+O, type the path, Open, "No" at the save question; about 1.5 min.
     AbleSet's window stays on top of Live's file dialog, so read the name field (`WM_GETTEXT`) before Open.
   - `remoteos-call get` takes text of 10 MB but binary files only up to about 6.5 MB: split a trace or a set.
-- **What a jump costs band Live is the set's automation, not its clips** (dasio#22, 22.12.2026): 5 to 6 ms on
-  Live's audio thread with 40,000 automation points, 3.5 ms without them, the same with or without 30,000 clips
-  of other songs.
 - **An uninstalled instance leaves the PC's profile first** (dasio#290, 22.12.2026). FOH's `pc-profile.toml` still
   held `Services\dasio-2` (`ImagePath`, `Start`), so the next profile check wrote the removed service's key back.
   Take its `[[registry]]` and `[[process]]` entries out, uninstall, then read `Test-Path` on the key.
