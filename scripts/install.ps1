@@ -347,24 +347,30 @@ if ($deviceName -and $deviceName -match '^dasio-[A-Za-z0-9-]+$') {
     $instExeName = "dasio-$Instance.exe"
 }
 
-# A DAW has the driver loaded while it runs: the installed one, or one an
-# earlier install moved aside under it (dasio#357). Read before anything stops.
 $dll = Join-Path $bin "dasio_driver.dll"
-$dllLoaded = $false
-foreach ($file in @(Get-ChildItem $bin -Filter "dasio_driver.dll*" -ErrorAction SilentlyContinue)) {
-    try { [System.IO.File]::Open($file.FullName, "Open", "ReadWrite", "None").Close() } catch { $dllLoaded = $true }
-}
 # The shared memory's protocol between the driver and the service (shm's
 # VERSION; shm's tests check the two agree). A loaded driver of another
 # protocol would not find the new service's memory and play silence. The
 # registry names the installed file's protocol; a loaded one moved aside had
-# the same, or that install would have been refused.
+# the same, or that install would have been refused (below).
 $ShmProtocol = 6
 $protocolKey = "HKLM:\SOFTWARE\dasio"
-$loadedProtocol = (Get-ItemProperty -Path $protocolKey -Name ShmProtocol -ErrorAction SilentlyContinue).ShmProtocol
-if ($dllLoaded -and $loadedProtocol -ne $ShmProtocol) {
-    throw "a DAW has $dll loaded, which speaks shared-memory protocol $(if ($loadedProtocol) { $loadedProtocol } else { 'before 4' }); this service speaks ${ShmProtocol}: quit the DAW first; nothing changed"
+# Whether a DAW has the driver loaded: the installed file, or one an earlier
+# install moved aside under it (dasio#357). Refuses another protocol.
+function Test-DriverLoaded([string]$Then) {
+    $loaded = $false
+    foreach ($file in @(Get-ChildItem $bin -Filter "dasio_driver.dll*" -ErrorAction SilentlyContinue)) {
+        try { [System.IO.File]::Open($file.FullName, "Open", "ReadWrite", "None").Close() } catch { $loaded = $true }
+    }
+    $protocol = (Get-ItemProperty -Path $protocolKey -Name ShmProtocol -ErrorAction SilentlyContinue).ShmProtocol
+    if ($loaded -and $protocol -ne $ShmProtocol) {
+        throw "a DAW has $dll loaded, which speaks shared-memory protocol $(if ($protocol) { $protocol } else { 'before 4' }); this service speaks ${ShmProtocol}: quit the DAW first; $Then"
+    }
+    return $loaded
 }
+# Before anything stops, and again right before the new file goes in: a DAW
+# may be opened in between.
+$dllLoaded = Test-DriverLoaded "nothing changed"
 
 # dasio's data folder (configs, states, logs, the rollback copies, the PC
 # profile): only SYSTEM and administrators change what is in it, users read
@@ -666,11 +672,15 @@ function Wait-ServiceProcessExit([string]$Name, $Info) {
         Start-Sleep -Milliseconds 200
     }
 }
-# Copies over an exe/dll another process may hold a moment (a scanner, an
-# exiting process): a few tries, each failure logged, then fail loudly.
+# Copies over (or moves) an exe/dll another process may hold a moment (a
+# scanner, an exiting process): a few tries, each failure logged, then fail
+# loudly.
 function Copy-FileRetry([string]$From, [string]$To) {
+    Invoke-FileRetry "copy to $To" { Copy-Item $From $To -Force -ErrorAction Stop }
+}
+function Invoke-FileRetry([string]$What, [scriptblock]$Do) {
     for ($try = 1; ; $try++) {
-        try { Copy-Item $From $To -Force -ErrorAction Stop; return }
+        try { & $Do; return }
         catch {
             # Only a held file is worth another try; a missing source or a bad path fails at once.
             $e = $_.Exception
@@ -678,8 +688,8 @@ function Copy-FileRetry([string]$From, [string]$To) {
             $held = ($e -is [System.UnauthorizedAccessException]) -or
                 (($e -is [System.IO.IOException]) -and (($e.HResult -band 0xFFFF) -in 32, 33))
             if (-not $held) { throw }
-            if ($try -ge 10) { throw "copying $From to $To failed 10 times: $($_.Exception.Message)" }
-            Write-Warning "copy to $To failed (try $try of 10): $($_.Exception.Message)"
+            if ($try -ge 10) { throw "$What failed 10 times: $($_.Exception.Message)" }
+            Write-Warning "$What failed (try $try of 10): $($_.Exception.Message)"
             Start-Sleep -Milliseconds 500
         }
     }
@@ -691,7 +701,9 @@ function Copy-FileRetry([string]$From, [string]$To) {
 # once, a loaded one at the end of a later install.
 function Install-OverLoaded([string]$From, [string]$To) {
     $aside = "$To.old-$(Get-Date -Format yyyyMMddHHmmssfff)"
-    if (Test-Path -LiteralPath $To) { Move-Item -LiteralPath $To $aside }
+    if (Test-Path -LiteralPath $To) {
+        Invoke-FileRetry "move of $To" { Move-Item -LiteralPath $To $aside -ErrorAction Stop }
+    }
     try { Copy-FileRetry $From $To }
     catch {
         # The PC is never left without the file.
@@ -781,6 +793,7 @@ if ($changed -contains "dasio.exe") {
 # every one a failed stop may have left down (a running one starts as a no-op).
 $stopped = @()
 $sharedCopied = $false
+$driverNew = $false
 try {
     foreach ($s in $paused) {
         Write-Output "stopping $($s.Name) for the new binary"
@@ -790,11 +803,17 @@ try {
         $s.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15))
         Wait-ServiceProcessExit $s.Name $pausedProc
     }
-    if ($changed -contains "dasio.exe") { Copy-FileRetry (Join-Path $here "dasio.exe") $bin }
-    if ($changed -contains "dasio_driver.dll") { Install-OverLoaded (Join-Path $here "dasio_driver.dll") $dll }
-    $sharedCopied = $true
+    $dllLoaded = Test-DriverLoaded "the driver and dasio.exe are the old ones"
+    if ($changed -contains "dasio_driver.dll") {
+        Install-OverLoaded (Join-Path $here "dasio_driver.dll") $dll
+        $driverNew = $true
+    }
     if (-not (Test-Path $protocolKey)) { New-Item -Path $protocolKey | Out-Null }
     New-ItemProperty -Path $protocolKey -Name ShmProtocol -Value $ShmProtocol -PropertyType DWord -Force | Out-Null
+    if ($changed -contains "dasio.exe") {
+        Copy-FileRetry (Join-Path $here "dasio.exe") $bin
+        $sharedCopied = $true
+    }
 } catch {
     $copyFailure = $_.Exception.Message
     throw
@@ -894,9 +913,10 @@ foreach ($exe in "dtray.exe", "dtray-cli.exe") {
 # its session, by a one-time task with that user's own token (the install
 # runs as SYSTEM). A failure only warns: dtray starts at the next logon.
 function Restart-Dtray {
-    # Ours only: its path follows a move aside. Another dtray is not ours to end.
+    # Ours only: its path follows a move aside. Another dtray is not ours to
+    # end, nor the settings window a DAW opened (`dtray.exe --settings`).
     $ours = [regex]::Escape((Join-Path $bin "dtray.exe"))
-    foreach ($old in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'dtray.exe%'" | Where-Object { $_.ExecutablePath -match "^$ours" })) {
+    foreach ($old in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'dtray.exe%'" | Where-Object { $_.ExecutablePath -match "^$ours" -and $_.CommandLine -notmatch '--settings' })) {
         $trayTask = "dasio-dtray-$($old.SessionId)"
         try {
             $owner = Invoke-CimMethod -InputObject $old -MethodName GetOwner
@@ -905,10 +925,11 @@ function Restart-Dtray {
             $action = New-ScheduledTaskAction -Execute (Join-Path $bin "dtray.exe")
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5
-            Register-ScheduledTask -TaskName $trayTask -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+            # A module's functions do not see this script's "Stop".
+            Register-ScheduledTask -TaskName $trayTask -Action $action -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
             Stop-Process -Id $old.ProcessId -Force
             Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
-            Start-ScheduledTask -TaskName $trayTask
+            Start-ScheduledTask -TaskName $trayTask -ErrorAction Stop
             $deadline = (Get-Date).AddSeconds(10)
             while (-not (Get-Process -Name "dtray" -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $old.SessionId })) {
                 if ((Get-Date) -gt $deadline) { throw "it did not start within 10 s" }
@@ -1085,6 +1106,7 @@ Start-Service -Name $service
         if ($sharedCopied) { $mixed = "; on the new shared dasio.exe: $($onNew -join ', ')" }
         else { $mixed = "; restarted on the old shared dasio.exe: $($onNew -join ', ')" }
     }
+    if ($driverNew) { $mixed += "; the new driver stays, a DAW's next start loads it" }
     throw "install failed: $failure; instance $Instance rolled back and running as before$mixed"
 }
 Remove-Item -Recurse -Force $rollback -ErrorAction SilentlyContinue
