@@ -81,8 +81,8 @@ A switch is done only when all four steps below are checked.
   record is only read by a 0.1.194+ driver. The shm protocol is unchanged
   (VERSION 6), so the new service and an old loaded DLL still attach to each
   other. Which one a DAW runs: a `dasio_driver.dll.old-*` in the
-  program folder that cannot be opened for writing is one a DAW still has
-  loaded. Not the hash of the path in the DAW's module list: Windows keeps
+  program folder that an administrator cannot open for writing is one a DAW
+  still has loaded. Not the hash of the path in the DAW's module list: Windows keeps
   the path of the load, where the new file is by now.
 - To see which a driver used: its `getErrorMessage` (dtray's Hardware
   Setup, a host's log) starts with `free-run 54x32 block 256 (record)` or

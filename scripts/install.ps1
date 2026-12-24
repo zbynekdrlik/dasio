@@ -804,16 +804,17 @@ try {
         Wait-ServiceProcessExit $s.Name $pausedProc
     }
     $dllLoaded = Test-DriverLoaded "the driver and dasio.exe are the old ones"
+    # The driver last: a dasio.exe that stays held leaves both old.
+    if ($changed -contains "dasio.exe") {
+        Copy-FileRetry (Join-Path $here "dasio.exe") $bin
+        $sharedCopied = $true
+    }
     if ($changed -contains "dasio_driver.dll") {
         Install-OverLoaded (Join-Path $here "dasio_driver.dll") $dll
         $driverNew = $true
     }
     if (-not (Test-Path $protocolKey)) { New-Item -Path $protocolKey | Out-Null }
     New-ItemProperty -Path $protocolKey -Name ShmProtocol -Value $ShmProtocol -PropertyType DWord -Force | Out-Null
-    if ($changed -contains "dasio.exe") {
-        Copy-FileRetry (Join-Path $here "dasio.exe") $bin
-        $sharedCopied = $true
-    }
 } catch {
     $copyFailure = $_.Exception.Message
     throw
@@ -908,15 +909,20 @@ foreach ($exe in "dtray.exe", "dtray-cli.exe") {
         Write-Output "installed $exe"
     }
 }
+# The running trays of this folder (the path follows a move aside). Another
+# dtray is not ours to end, nor the settings window a DAW opened
+# (`dtray.exe --settings`).
+function Get-OurTray {
+    $ours = [regex]::Escape((Join-Path $bin "dtray.exe"))
+    Get-CimInstance Win32_Process -Filter "Name LIKE 'dtray.exe%'" |
+        Where-Object { $_.ExecutablePath -match "^$ours" -and $_.CommandLine -notmatch '--settings' }
+}
 # A running dtray goes on with its old file, which also stands in the way of
 # dstack's own installer (24.12.2026): each one is ended and started again in
 # its session, by a one-time task with that user's own token (the install
 # runs as SYSTEM). A failure only warns: dtray starts at the next logon.
 function Restart-Dtray {
-    # Ours only: its path follows a move aside. Another dtray is not ours to
-    # end, nor the settings window a DAW opened (`dtray.exe --settings`).
-    $ours = [regex]::Escape((Join-Path $bin "dtray.exe"))
-    foreach ($old in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'dtray.exe%'" | Where-Object { $_.ExecutablePath -match "^$ours" -and $_.CommandLine -notmatch '--settings' })) {
+    foreach ($old in @(Get-OurTray)) {
         $trayTask = "dasio-dtray-$($old.SessionId)"
         try {
             $owner = Invoke-CimMethod -InputObject $old -MethodName GetOwner
@@ -931,7 +937,7 @@ function Restart-Dtray {
             Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
             Start-ScheduledTask -TaskName $trayTask -ErrorAction Stop
             $deadline = (Get-Date).AddSeconds(10)
-            while (-not (Get-Process -Name "dtray" -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $old.SessionId })) {
+            while (-not (Get-OurTray | Where-Object { $_.SessionId -eq $old.SessionId -and $_.ProcessId -ne $old.ProcessId })) {
                 if ((Get-Date) -gt $deadline) { throw "it did not start within 10 s" }
                 Start-Sleep -Milliseconds 200
             }
