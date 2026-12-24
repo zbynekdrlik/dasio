@@ -23,13 +23,24 @@ pub fn overlaps(span: (u64, u64), stalls: &[(u64, u64)]) -> bool {
     stalls.iter().any(|&(s, e)| s <= span.1 && span.0 <= e)
 }
 
-/// How many of `ways` (a lost impulse's emit to the next emit) had a host
-/// gap end inside them: after the emit, up to and with the next. A gap that
-/// ended at the emit's own switch came before the impulse left (dasio#114,
-/// the rule the probe's 1 ms gap counter kept before).
-pub fn ended_within(ways: &[(u64, u64)], ends: &[u64]) -> u64 {
+/// A lost impulse's way: from its emit to the next one, µs, and the late
+/// lost time the device's pump added meanwhile, µs (its header figure at
+/// the two emits; it is written every 100 ms, so a loss just before the
+/// emit is in it too).
+#[derive(Clone, Copy, Debug)]
+pub struct Way {
+    pub from: u64,
+    pub to: u64,
+    pub pump_late_us: u64,
+}
+
+/// How many of `ways` had a host gap end inside them: after the emit, up to
+/// and with the next. A gap that ended at the emit's own switch came before
+/// the impulse left (dasio#114, the rule the probe's 1 ms gap counter kept
+/// before).
+pub fn lost_to_the_runner(ways: &[Way], ends: &[u64]) -> u64 {
     ways.iter()
-        .filter(|&&(from, to)| ends.iter().any(|&e| from < e && e <= to))
+        .filter(|w| ends.iter().any(|&e| w.from < e && e <= w.to))
         .count() as u64
 }
 
@@ -81,19 +92,41 @@ mod tests {
         assert!(!overlaps((150, 160), &[]));
     }
 
+    fn way(from: u64, to: u64, pump_late_us: u64) -> Way {
+        Way {
+            from,
+            to,
+            pump_late_us,
+        }
+    }
+
     #[test]
     fn a_gap_counts_for_a_lost_impulse_when_it_ends_on_its_way() {
-        let ways = [(1_000, 2_000), (5_000, 6_000)];
+        let ways = [way(1_000, 2_000, 0), way(5_000, 6_000, 0)];
         // Ended at the emit itself: before the impulse left.
-        assert_eq!(ended_within(&ways, &[1_000]), 0);
-        assert_eq!(ended_within(&ways, &[1_001]), 1);
+        assert_eq!(lost_to_the_runner(&ways, &[1_000]), 0);
+        assert_eq!(lost_to_the_runner(&ways, &[1_001]), 1);
         // Ended at the next emit's switch: on its way.
-        assert_eq!(ended_within(&ways, &[2_000]), 1);
-        assert_eq!(ended_within(&ways, &[2_001]), 0);
-        assert_eq!(ended_within(&ways, &[1_500, 5_500]), 2);
-        assert_eq!(ended_within(&ways, &[1_500, 1_600]), 1);
-        assert_eq!(ended_within(&ways, &[]), 0);
-        assert_eq!(ended_within(&[], &[1_500]), 0);
+        assert_eq!(lost_to_the_runner(&ways, &[2_000]), 1);
+        assert_eq!(lost_to_the_runner(&ways, &[2_001]), 0);
+        assert_eq!(lost_to_the_runner(&ways, &[1_500, 5_500]), 2);
+        assert_eq!(lost_to_the_runner(&ways, &[1_500, 1_600]), 1);
+        assert_eq!(lost_to_the_runner(&ways, &[]), 0);
+        assert_eq!(lost_to_the_runner(&[], &[1_500]), 0);
+    }
+
+    #[test]
+    fn an_impulse_in_the_pump_s_late_loss_is_the_runner_s() {
+        // CI 51652855978: the pump woke 9.5 ms late as the impulse left; the
+        // host's gap ended at the emit, the impulse came back at 1 % of its
+        // height.
+        let hit = way(2_000_000, 3_000_000, 14_333);
+        assert_eq!(lost_to_the_runner(&[hit], &[2_000_000]), 1);
+        assert_eq!(lost_to_the_runner(&[way(0, 1_000, 1)], &[]), 1);
+        // Both at once is one impulse, and nothing late is the device's.
+        assert_eq!(lost_to_the_runner(&[hit], &[2_500_000]), 1);
+        let ways = [hit, way(3_000_000, 4_000_000, 0)];
+        assert_eq!(lost_to_the_runner(&ways, &[]), 1);
     }
 
     #[test]
