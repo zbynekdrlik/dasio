@@ -31,19 +31,14 @@ fn pc(v: Option<u32>) -> Pc {
 }
 
 #[test]
-fn a_key_of_the_user_goes_to_the_hive_of_the_user_at_the_console() {
-    assert_eq!(
-        user_key(DESKTOP, Some("S-1-5-21-1-2-3-1001")),
-        Some(Ok(r"S-1-5-21-1-2-3-1001\Control Panel\Desktop".into()))
-    );
-    assert_eq!(
-        user_key(DESKTOP, None),
-        Some(Err("nobody is logged on".into()))
-    );
+fn a_key_of_the_user_is_known_by_its_first_part() {
+    assert_eq!(user_key(DESKTOP), Some(r"\Control Panel\Desktop"));
     // Any other key is not the user's; neither is one that only starts so.
-    assert_eq!(user_key(WINLOGON, Some("S")), None);
-    assert_eq!(user_key(r"{username}\X", Some("S")), None);
-    assert_eq!(user_key("{user}", Some("S")), None);
+    assert_eq!(user_key(WINLOGON), None);
+    assert_eq!(user_key(r"{username}\X"), None);
+    assert_eq!(user_key("{user}"), None);
+    assert_eq!(user_entries(&profile()), 1);
+    assert_eq!(user_entries(&parse("name = \"x\"\n").unwrap()), 0);
 }
 
 #[test]
@@ -74,6 +69,31 @@ fn with_nobody_logged_on_the_user_s_values_are_neither_checked_nor_set() {
     };
     assert!(check(&profile(), &nobody).is_empty());
     assert!(plan(&profile(), &nobody).is_empty());
+    // It says so, and only then: a PC where they were read says nothing.
+    let line = user_waits(&profile(), &nobody).unwrap();
+    assert!(
+        line.starts_with("nobody is logged on: 1 settings"),
+        "{line}"
+    );
+    assert_eq!(user_waits(&profile(), &pc(Some(900))), None);
+    assert_eq!(user_waits(&parse("name = \"x\"\n").unwrap(), &nobody), None);
+}
+
+#[test]
+fn a_user_s_setting_is_promised_for_the_next_logon() {
+    let set = |key: &str| Action::Reg {
+        key: key.into(),
+        name: "X".into(),
+        value: Value::Dword(1),
+    };
+    assert_eq!(
+        takes_effect(&set(DESKTOP)),
+        "the user's next logon at the latest"
+    );
+    assert_ne!(
+        takes_effect(&set(WINLOGON)),
+        "the user's next logon at the latest"
+    );
 }
 
 #[test]

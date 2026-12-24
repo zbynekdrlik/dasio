@@ -481,7 +481,7 @@ fn nic_unread(e: &RegEntry, r: &dyn Reader) -> bool {
 /// family only where the Dante NIC runs that driver, one of the user's own
 /// ([`USER_HIVE`]) only while they are logged on (dasio#352).
 fn applies(e: &RegEntry, r: &dyn Reader) -> bool {
-    if e.key.starts_with(USER_HIVE) && r.console_user() != Ok(true) {
+    if user_key(&e.key).is_some() && r.console_user() != Ok(true) {
         return false;
     }
     match &e.nic_service {
@@ -548,16 +548,29 @@ pub const SYSTEM_HIVE: &str = r"HKU\S-1-5-18\";
 /// `{user}\Control Panel\Desktop`. There only while that user is logged on.
 pub const USER_HIVE: &str = "{user}";
 
-/// `key` as a path under HKEY_USERS when it is in [`USER_HIVE`], whose
-/// loaded hive is `sid`; `None` for any other key.
-pub fn user_key(key: &str, sid: Option<&str>) -> Option<Result<String, String>> {
-    let rest = key
-        .strip_prefix(USER_HIVE)
-        .filter(|r| r.starts_with('\\'))?;
-    Some(
-        sid.map(|s| format!("{s}{rest}"))
-            .ok_or_else(|| "nobody is logged on".into()),
-    )
+/// What follows [`USER_HIVE`] in `key` (`\Control Panel\Desktop`); `None`
+/// for a key of no user.
+pub fn user_key(key: &str) -> Option<&str> {
+    key.strip_prefix(USER_HIVE).filter(|r| r.starts_with('\\'))
+}
+
+/// How many entries of `p` are the console user's own ([`USER_HIVE`]).
+pub fn user_entries(p: &Profile) -> usize {
+    p.registry
+        .iter()
+        .filter(|e| user_key(&e.key).is_some())
+        .count()
+}
+
+/// The line that says the console user's own entries were neither checked
+/// nor set, since nobody is logged on (dasio#352).
+pub fn user_waits(p: &Profile, r: &dyn Reader) -> Option<String> {
+    let n = user_entries(p);
+    (n > 0 && r.console_user() == Ok(false)).then(|| {
+        format!(
+            "nobody is logged on: {n} settings of the console user are neither checked nor set (run apply again after the logon)"
+        )
+    })
 }
 
 /// The registry root a profile key is under.
@@ -853,6 +866,19 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
                 .any(|e| e.must && (e.nic_service.is_some() || nic_unread(e, r))),
         });
     }
+    // The console user's own entries while it is not known who that is: one
+    // problem, not a PC as it should be (dasio#352).
+    if user_entries(p) > 0
+        && let Err(e) = r.console_user()
+    {
+        out.push(Problem {
+            what: "the user at the console".into(),
+            found: format!("unreadable ({e})"),
+            want: "known, for their own settings".into(),
+            why: "whether the PC asks for a password is that user's setting (dasio#352)".into(),
+            must: false,
+        });
+    }
     // Each `{device:...}` entry as one entry per matching device
     // (dasio#26); an unreadable device list is one problem.
     let (registry, unread) = device_keys::expand(&p.registry, r);
@@ -1142,6 +1168,8 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
 pub fn takes_effect(a: &Action) -> &'static str {
     match a {
         Action::Reg { key, .. } if key.starts_with("{nic_") => "a restart of the Dante NIC",
+        // Which of them Windows reads at once is not proven (dasio#352).
+        Action::Reg { key, .. } if user_key(key).is_some() => "the user's next logon at the latest",
         // A device's own parameters (its interrupt pin, `{device:...}`,
         // dasio#26) are read when its driver starts.
         Action::Reg { key, .. }

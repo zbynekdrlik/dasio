@@ -265,8 +265,8 @@ dword = 0
 why = "nor while the PC is locked on battery (dasio#348)"
 
 # dasio#352 (24.12.2026): our PCs never stand at the password screen (owner). Values of the user at the
-# console, held while they are logged on. Somebody's private notebook keeps its lock: its own site profile
-# gives these keys its own values.
+# console: set by `apply` (the install runs it) and checked, both only while they are logged on. Somebody's
+# private notebook keeps its lock: its own site profile gives these keys its own values, before the install.
 [[registry]]
 key = '{user}\Control Panel\Desktop'
 name = "DelayLockInterval"
@@ -277,7 +277,7 @@ why = "never the password after the display was off; Windows 11 sets 900 s on a 
 key = '{user}\Software\Microsoft\Windows\CurrentVersion\Policies\System'
 name = "DisableLockWorkstation"
 dword = 1
-why = "nothing locks the PC, a remote desktop program at the end of its session included (dasio#352)"
+why = "no program and no key locks the PC, e.g. a remote control program at the end of its session (dasio#352)"
 
 [[registry]]
 key = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'

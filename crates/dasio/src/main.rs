@@ -480,6 +480,9 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool, reuse: bool) -> ExitCode
             Err(e) => println!("disk {} free: unreadable ({e})", d.drive),
         }
     }
+    if let Some(line) = dasio::pc_profile::user_waits(&p, &pc) {
+        println!("{line}");
+    }
     let entries = p.entries();
     if problems.is_empty() {
         println!("PC profile {}: as it should be ({entries} entries)", p.name);

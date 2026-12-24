@@ -32,6 +32,7 @@ use windows_sys::Win32::System::Threading::{
 use super::absent::{self, AbsentEntry, Fallback, Removal, Step, Target};
 use super::{Action, Devices, ProcEntry, ProcState, Profile, Reader, Value, get_ini, set_ini};
 
+pub mod console_user;
 mod device;
 mod exe;
 mod extras;
@@ -134,6 +135,9 @@ pub struct Pc {
     /// The Dante NIC's device instance path, then its parents' (empty when
     /// not read: `[[device]]` then disables nothing).
     nic_chain: Vec<String>,
+    /// The SID of the user at the console, whose hive the `{user}` keys are
+    /// in; asked once, only for a profile with such keys (dasio#352).
+    user: Result<Option<String>, String>,
 }
 
 impl Pc {
@@ -178,6 +182,11 @@ impl Pc {
                 Some(id) if !p.device.is_empty() => device::chain(id),
                 _ => Vec::new(),
             },
+            user: if super::user_entries(p) == 0 {
+                Ok(None)
+            } else {
+                console_user::sid()
+            },
         }
     }
 
@@ -186,8 +195,9 @@ impl Pc {
     /// SYSTEM's own hive under HKEY_USERS, dasio#191); `{user}` is the hive
     /// of the user at the console (dasio#352).
     fn resolve(&self, key: &str) -> Result<(HKEY, String), String> {
-        if let Some(k) = super::user_key(key, user_hive().as_deref()) {
-            return Ok((HKEY_USERS, k?));
+        if let Some(rest) = super::user_key(key) {
+            let sid = self.user.clone()?.ok_or("nobody is logged on")?;
+            return Ok((HKEY_USERS, format!("{sid}{rest}")));
         }
         let k = if let Some(rest) = key.strip_prefix("{nic_class}") {
             format!(
@@ -256,7 +266,10 @@ impl Reader for Pc {
     }
 
     fn console_user(&self) -> Result<bool, String> {
-        Ok(user_hive().is_some())
+        self.user
+            .as_ref()
+            .map(Option::is_some)
+            .map_err(Clone::clone)
     }
 
     fn nic_hardware_ids(&self) -> Vec<String> {
@@ -864,24 +877,6 @@ pub(crate) fn nic_value(guid: &str, name: &str) -> Result<Option<Value>, String>
         Some(key) => read(&key, name),
         None => Ok(None),
     }
-}
-
-/// The SID of the user last seen at the console, while their hive is loaded
-/// (they are logged on; dasio#352).
-fn user_hive() -> Option<String> {
-    const LOGON: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI";
-    let Ok(Some(Value::String(sid))) = read(LOGON, "LastLoggedOnUserSID") else {
-        return None;
-    };
-    let mut h: HKEY = std::ptr::null_mut();
-    let k = wide(&sid);
-    // SAFETY: a valid name; the key is closed below.
-    if unsafe { RegOpenKeyExW(HKEY_USERS, k.as_ptr(), 0, KEY_READ, &mut h) } != ERROR_SUCCESS {
-        return None;
-    }
-    // SAFETY: opened above.
-    unsafe { RegCloseKey(h) };
-    Some(sid)
 }
 
 /// The net class subkey whose NetCfgInstanceId is `guid`.
