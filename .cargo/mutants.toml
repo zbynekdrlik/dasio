@@ -24,6 +24,7 @@ exclude_globs = [
   "crates/dasio/src/pc_profile/windows/keep.rs",
   "crates/dasio/src/pc_profile/windows/links.rs",
   "crates/dasio/src/pc_profile/windows/networks.rs",
+  "crates/dasio/src/pc_profile/windows/plan.rs",
   "crates/dasio/src/pc_profile/windows/sound.rs",
   "crates/dasio/src/pc_profile/hold/windows.rs",
   "crates/dasio/src/main.rs",

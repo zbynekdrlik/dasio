@@ -734,16 +734,16 @@
   now: it reads the value at boot, so a reboot is pending`. It reads the
   `Allocated` CPU sets, as the service's start does. alex-nb ran 4 h after
   `apply` with nothing reserved and its TX thread oversleeping 5-10 ms.
-- Its clock: an RTL8153 (alex-nb, drivers 1153.13 and 1153.22) hands
-  sparse inbound frames to Windows ~1 ms late, so with PTP as its only
-  inbound traffic the PC's PTP follower settles ~0.9-1.0 ms behind the
-  network, and its own packets arrive that much late at every receiver
-  (1.3 ms at iem-mixer against 0.25 ms for band-asio-dante). A/B: an RX flow
-  on gives the follower `PhaseLost { error_ns: -952837 }` within 6 s; the
-  flow off gives +1019325. Until dsync/dstack handle it, such a PC keeps
-  a silent RX flow: alex-klavir RX 1 <- `Null L@foh-abl-yamaha-accelerator`.
-  Read it as the device's RX arrival mean: ~0.00 ms on a lagging PC
-  against 0.2-0.3 ms on mbc and FOH.
+- Its clock: an RTL8153 (alex-nb, drivers 1153.13 and 1153.22) holds
+  sparse inbound frames ~1 ms at the driver's default, so with PTP as its
+  only inbound traffic the PC's clock settled ~1 ms behind the network and
+  its packets arrived that much late (1.3 ms instead of 0.3 at the in-ear
+  mixer). `EnableRxAggregation` 0 ends it (dstack issue 498, NIC standard
+  16, in the baseline since dasio 1.0.1): a hidden value the driver reads
+  at the card's start, as a string like a DWORD (both measured
+  24.12.2026). A driver install removes it: run `apply`, restart the card.
+  A silent RX flow, the remedy before, is not needed with it. Without it
+  the RX arrival mean reads ~0.00 ms against 0.2-0.3 ms on mbc and FOH.
 - Before a PC's Lasso goes: Lasso's `DefaultPriorities` for exes without
   a `[[process]]` entry (FOH: dsend, dlisten above normal, cg below
   normal, dvs_service high) and its I/O, GPU and memory priorities become

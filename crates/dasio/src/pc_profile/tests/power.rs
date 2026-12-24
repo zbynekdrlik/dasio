@@ -254,6 +254,27 @@ fn a_profile_with_values_of_the_active_plan_names_the_plan() {
     assert_eq!(check(&without, &on(PINNED, 100)), Vec::new());
 }
 
+/// The pin is one value: neither another value beside it nor the same name
+/// under another key is a plan to activate.
+#[test]
+fn only_the_active_plan_s_own_value_is_the_pin() {
+    const GUID: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+    for (key, name, pins) in [
+        (power::SCHEMES, power::ACTIVE, true),
+        (power::SCHEMES, "ActiveOverlayAcPowerScheme", false),
+        (r"HKLM\SOFTWARE\Vendor", power::ACTIVE, false),
+    ] {
+        let p = parse(&format!(
+            "name = \"pc\"\n[[registry]]\nkey = '{key}'\nname = \"{name}\"\nstring = \"{GUID}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(power::pinned(&p), pins.then_some(GUID), "{key}\\{name}");
+        let a = reg(key, name, Value::String(GUID.into()));
+        assert_eq!(power::activates(&a), pins, "{key}\\{name}");
+        assert_eq!(powercfg_commands(&a).is_some(), pins, "{key}\\{name}");
+    }
+}
+
 #[test]
 fn a_pinned_plan_is_a_guid() {
     let e = parse(&format!(

@@ -735,6 +735,7 @@ Set-Content -Path $site -Value @(
 )
 Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the keeper to activate the pinned power plan"
 powercfg /setactive $planBefore
+if ($LASTEXITCODE -ne 0) { throw "powercfg /setactive: $LASTEXITCODE" }
 Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the keeper to put the pinned power plan back"
 Remove-Item $site
 Start-Sleep -Seconds 5
