@@ -3,6 +3,7 @@
 //! 16.11.2026: processor max, ASPM and hibernate).
 
 use super::super::*;
+use super::Pc;
 
 const SCHEME: &str =
     r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\{active_scheme}";
@@ -174,4 +175,123 @@ fn every_power_value_of_the_baseline_goes_through_powercfg() {
         };
         assert!(powercfg_commands(&a).is_some(), "{} {}", e.key, e.name);
     }
+}
+
+/// The plan a profile pins in the tests, and Windows' Balanced.
+const PINNED: &str = "13bb38d3-5d86-4d51-8a7b-60281a094ef0";
+const BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+const SCHEMES: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
+
+/// One value of the active plan, wanted as 100, and the plan pinned.
+fn pinning() -> Profile {
+    parse(&format!(
+        "name = \"pc\"\n[[registry]]\nkey = '{SCHEME}\\{SUB}\\{SET}'\nname = \"ACSettingIndex\"\ndword = 100\n[[registry]]\nkey = '{SCHEMES}'\nname = \"ActivePowerScheme\"\nstring = \"{PINNED}\"\n"
+    ))
+    .unwrap()
+}
+
+/// A PC on `plan` whose active plan holds the value as `index`.
+fn on(plan: &str, index: u32) -> Pc {
+    let mut pc = Pc::default();
+    pc.reg.insert(
+        (SCHEMES.into(), "ActivePowerScheme".into()),
+        Value::String(plan.into()),
+    );
+    pc.reg.insert(
+        (format!(r"{SCHEME}\{SUB}\{SET}"), "ACSettingIndex".into()),
+        Value::Dword(index),
+    );
+    pc
+}
+
+#[test]
+fn apply_activates_the_pinned_plan_before_it_sets_the_plan_s_values() {
+    // dasio#348: a registry write of ActivePowerScheme activates nothing,
+    // and values read right on another plan say nothing about the pinned.
+    let p = pinning();
+    let steps: Vec<_> = plan(&p, &on(BALANCED, 100))
+        .iter()
+        .flat_map(|a| powercfg_commands(a).expect("a power step goes through powercfg"))
+        .collect();
+    assert_eq!(
+        steps,
+        vec![
+            argv(&["/setactive", PINNED]),
+            argv(&["/setacvalueindex", "scheme_current", SUB, SET, "100"]),
+            argv(&["/setactive", "scheme_current"]),
+        ]
+    );
+    // On the pinned plan (Windows may write its GUID in capitals) only a
+    // wrong value is set.
+    assert_eq!(plan(&p, &on(&PINNED.to_uppercase(), 100)), Vec::new());
+    assert_eq!(plan(&p, &on(PINNED, 5)).len(), 1);
+}
+
+#[test]
+fn a_profile_with_values_of_the_active_plan_names_the_plan() {
+    // dasio#348: a new PC without a pin reads as a problem, so the keeper
+    // has a plan to hold everywhere.
+    let p = pinning();
+    assert_eq!(check(&p, &on(PINNED, 100)), Vec::new());
+    let other = check(&p, &on(BALANCED, 100));
+    assert_eq!(other.len(), 1, "{other:?}");
+    assert!(other[0].found.contains(BALANCED), "{other:?}");
+    let mut without = p;
+    without.registry.pop();
+    let found = check(&without, &on(PINNED, 100));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].what, "the power plan");
+    assert!(found[0].found.contains(PINNED), "{found:?}");
+    assert!(!found[0].must);
+    // A profile without such values needs none.
+    without.registry.clear();
+    assert_eq!(check(&without, &on(PINNED, 100)), Vec::new());
+}
+
+#[test]
+fn a_pinned_plan_is_a_guid() {
+    let e = parse(&format!(
+        "name = \"pc\"\n[[registry]]\nkey = '{SCHEMES}'\nname = \"ActivePowerScheme\"\nstring = \"Bitsum\"\n"
+    ))
+    .unwrap_err();
+    assert!(e.contains("Bitsum") && e.contains("GUID"), "{e}");
+}
+
+#[test]
+fn the_baseline_never_turns_the_display_off_nor_sleeps() {
+    // dasio#348: every dasio PC knows only Modern Standby (S0), which the
+    // display's timeout starts: songs-snv 24.12.2026 01:41, four hours
+    // after Balanced came back. A locked PC has a timeout of its own (30 to
+    // 60 s), and a notebook without mains a third set.
+    let b = baseline().unwrap();
+    let video = "7516b95f-f776-4464-8c53-06167f40cc99";
+    let sleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
+    for (sub, set) in [
+        (video, "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e"),
+        (video, "8ec4b3a5-6868-48c2-be75-4f3044be88a7"),
+        (sleep, "29f6c1db-86da-48c5-9fdb-f2b67b1f44da"),
+    ] {
+        for index in ["ACSettingIndex", "DCSettingIndex"] {
+            let key = format!(r"{SCHEME}\{sub}\{set}");
+            let e = b
+                .registry
+                .iter()
+                .find(|e| e.key == key && e.name == index)
+                .unwrap_or_else(|| panic!("no {key} {index}"));
+            assert_eq!(e.dword, Some(0), "{key} {index}");
+        }
+    }
+}
+
+#[test]
+fn the_baseline_s_lasso_never_switches_the_plan() {
+    // dasio#348: `true` with a gaming-mode program (songs-snv: arena.exe)
+    // put Balanced back each time the program closed.
+    let b = baseline().unwrap();
+    let e = b
+        .ini
+        .iter()
+        .find(|e| e.key == "GamingChangePowerPlan")
+        .unwrap();
+    assert_eq!(e.value, "false");
 }
