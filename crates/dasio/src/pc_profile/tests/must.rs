@@ -396,6 +396,46 @@ fn the_baseline_holds_flow_control_off_and_the_usb_nic_values_on_every_dante_nic
     assert_eq!(texts(&check(&only, &pcie)).len(), 1);
 }
 
+/// The RTL8153 hands each received frame over at once: `EnableRxAggregation`
+/// 0, a value its driver reads and does not show (dstack issue 498, its NIC
+/// standard from version 16). A driver install removes the value, and the
+/// chip then holds the clock's packets for a millisecond again: an absent
+/// value is a problem, and `apply` writes it.
+#[test]
+fn the_rtl8153_s_receive_aggregation_is_off_and_an_absent_value_is_a_problem() {
+    const NAME: &str = "EnableRxAggregation";
+    let mut b = baseline().unwrap();
+    b.registry.retain(|e| e.name == NAME);
+    assert_eq!(b.registry.len(), 1, "one chip: {:?}", b.registry);
+    let only = Profile {
+        registry: b.registry,
+        ..parse("name = \"pc\"\nnic_guid = \"{G}\"\n").unwrap()
+    };
+    let mut usb = Pc {
+        nic_service: Some("rtu53cx22x64".into()),
+        ..Pc::default()
+    };
+    let absent = texts(&check(&only, &usb));
+    assert_eq!(absent.len(), 1, "{absent:?}");
+    assert!(
+        absent[0].starts_with(&format!(
+            "registry {{nic_class}}\\{NAME}: absent (the profile wants \"0\")"
+        )),
+        "{absent:?}"
+    );
+    assert_eq!(plan(&only, &usb).len(), 1);
+    // As dstack's trial wrote it (a DWORD), and as `apply` does.
+    for v in [Value::Dword(0), Value::String("0".into())] {
+        usb.reg.insert(("{nic_class}".into(), NAME.into()), v);
+        assert_eq!(texts(&check(&only, &usb)), Vec::<String>::new());
+    }
+    usb.reg
+        .insert(("{nic_class}".into(), NAME.into()), Value::Dword(1));
+    assert_eq!(check(&only, &usb).len(), 1);
+    // Another chip's driver has no such row.
+    assert_eq!(texts(&check(&only, &realtek())), Vec::<String>::new());
+}
+
 /// A Dante NIC the PC does not have is ONE must-have problem: the entries
 /// on its keys are neither read one by one (Windows reads each as
 /// unreadable, the driver-free LSO entries too) nor written (dasio#24).
