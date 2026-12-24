@@ -89,9 +89,11 @@ mod tests {
         // fades in after the gap (CI 51652855978: back at 1 % of its height).
         assert_eq!(ended_within(&ways, &[999]), 0);
         assert_eq!(ended_within(&ways, &[1_000]), 1);
-        // Ended at the next emit's switch: on its way.
-        assert_eq!(ended_within(&ways, &[2_000]), 1);
-        assert_eq!(ended_within(&ways, &[2_001]), 0);
+        // Ended at the next emit's switch: that one's impulse, and one gap
+        // never excuses two.
+        assert_eq!(ended_within(&ways, &[1_999]), 1);
+        assert_eq!(ended_within(&ways, &[2_000]), 0);
+        assert_eq!(ended_within(&[(1_000, 2_000), (2_000, 3_000)], &[2_000]), 1);
         assert_eq!(ended_within(&ways, &[1_500, 5_500]), 2);
         assert_eq!(ended_within(&ways, &[1_500, 1_600]), 1);
         assert_eq!(ended_within(&ways, &[]), 0);
