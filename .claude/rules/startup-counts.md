@@ -2,6 +2,8 @@
 paths:
   - "crates/dasio/src/startup.rs"
   - "crates/dasio/src/startup/**"
+  - "crates/dasio/src/losses.rs"
+  - "crates/dasio/src/losses/**"
   - "crates/dasio/src/boot_calm.rs"
   - "crates/dasio/src/boot_calm/**"
   - "crates/dasio/src/service/windows.rs"
@@ -181,3 +183,11 @@ the start-up counts.
     `late_bins = ?c.late_bins,` right before `late_max_us = s.late_max_us,`;
   - `app_status/tests/bridge_figures.rs`: `late_bins = ?c.late_bins,`
     inside the tick.
+
+## The device's losses over the network (dstack issue 673, 0.1.247)
+
+- Any PC on the Dante network reads them with dstack's `info::client::loss_figures`, twice, and takes the difference. dasio's part (`losses.rs`): `app_missed` = `driver_missed`, `app_late` = late + stale, `app_startup_missed` = all three of every start-up window.
+- dasio hands them over at the 10 s counts tick: read the second time at least 12 s after the window's end.
+- A rise of `app_startup_missed`, or a new `run_start_unix_ms`, means a DAW (or the device) started inside the window: it proves nothing then.
+- A DAW that is stopped loses nothing in any count, its output is plain silence: only a check of the sound itself sees that.
+- The bridge kind hands nothing over; its underruns are in its bridge figures.

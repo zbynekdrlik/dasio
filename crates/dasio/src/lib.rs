@@ -27,6 +27,7 @@ pub mod jitter;
 pub mod kernel_tx;
 pub mod kind;
 pub mod logfile;
+pub mod losses;
 pub mod minutes;
 pub mod miss_watch;
 pub mod pc_profile;
