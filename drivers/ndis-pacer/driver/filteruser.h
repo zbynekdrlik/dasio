@@ -290,7 +290,7 @@ typedef struct _DASIO_RXD_SET
     LONG            Cpu;
 } DASIO_RXD_SET, *PDASIO_RXD_SET;
 
-#define DASIO_RXD_STATUS_VERSION            3
+#define DASIO_RXD_STATUS_VERSION            4
 typedef struct _DASIO_RXD_STATUS
 {
     ULONG64         Version;
@@ -307,13 +307,24 @@ typedef struct _DASIO_RXD_STATUS
     // Version 3: the service's Parameters values that were there but could
     // not be read when the driver loaded (another type than REG_DWORD), or
     // were invalid (TxMaxOut 0, or 4096 and above): bit 0 RxdEnable, 1 RxdCpu,
-    // 2 TxMaxOut, 3 RxRingEnable. Each kept its default (TxMaxOut: 200);
+    // 2 TxMaxOut, 3 RxRingEnable, 4 RxThreadPriority. Each kept its
+    // default (TxMaxOut: 200);
     // 0 = all read or missing (or, once, nothing read for lack of memory:
     // the debug log says so).
     ULONG64         ParamBad;
+    // Version 4: the thread that brings the card's packets (dasio#24): the
+    // priority the Parameters want for it (0 = left alone), its thread id
+    // (0 = none raised: off, a driver that indicates in a DPC, or too few
+    // packets yet), the priority it had before, and how many threads were
+    // raised since the filter attached (one more after each restart of the
+    // adapter).
+    ULONG64         RxThreadWanted;
+    ULONG64         RxThreadId;
+    LONG64          RxThreadBefore;
+    ULONG64         RxThreadsRaised;
 } DASIO_RXD_STATUS, *PDASIO_RXD_STATUS;
-// Version 2: 11 fields, version 3: 12 (rxd.ps1 reads both).
-C_ASSERT(sizeof(DASIO_RXD_STATUS) == 12 * sizeof(ULONG64));
+// Version 2: 11 fields, version 3: 12, version 4: 16 (rxd.ps1 reads all).
+C_ASSERT(sizeof(DASIO_RXD_STATUS) == 16 * sizeof(ULONG64));
 
 // dasio: kernel RX. A ring of SlotCount slots (a power of 2, 64..4096) on
 // the adapter with the given IfIndex, mapped into the calling process.

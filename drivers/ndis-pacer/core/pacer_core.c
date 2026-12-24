@@ -525,6 +525,11 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
             out->rx_ring_enable = v != 0;
             break;
         default:
+            if (v == 0 || (v >= PACER_RX_THREAD_MIN && v <= PACER_RX_THREAD_MAX)) {
+                out->rx_thread_priority = v;
+            } else {
+                out->bad |= 1u << which;
+            }
             break;
         }
     }
@@ -532,10 +537,17 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
 
 int pacer_rx_thread_due(struct pacer_rx_thread *s, uint64_t thread, uint64_t now_100ns)
 {
-    (void)s;
-    (void)thread;
-    (void)now_100ns;
-    return 0;
+    if (thread != s->thread || now_100ns < s->since_100ns ||
+        now_100ns - s->since_100ns > PACER_RX_THREAD_WINDOW_100NS) {
+        s->thread = thread;
+        s->since_100ns = now_100ns;
+        s->count = 0;
+    }
+    if (++s->count < PACER_RX_THREAD_INDICATIONS) {
+        return 0;
+    }
+    s->thread = 0;
+    return 1;
 }
 
 int32_t pacer_tx_tag(uint32_t word)

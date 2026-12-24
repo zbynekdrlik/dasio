@@ -30,6 +30,15 @@ the frame from tcpip. The service's `Parameters\RxRingEnable` (REG_DWORD)
 turns it on; `scripts/rxring.ps1 status` shows each open ring. The ring's
 layout is in `core/rx_ring.h`.
 
+**The card's receive thread (dasio#24, off by default).** A NetAdapterCx
+driver hands its packets up from a worker thread of Windows at priority 8,
+which an app's audio threads push off its CPU. The service's
+`Parameters\RxThreadPriority` (REG_DWORD, 16 to 23; 0 or missing leaves the
+thread alone) is the priority the filter gives that thread, from inside it:
+nothing outside may. A driver that receives in a DPC is not touched.
+`scripts/rxd.ps1 status` shows the thread, its priority before and how many
+were raised.
+
 **Layout.**
 - `core/` the decisions (classifier, budget queue, kernel RX's parser,
   match and ring producer), plain C with no kernel types; `tests/` their

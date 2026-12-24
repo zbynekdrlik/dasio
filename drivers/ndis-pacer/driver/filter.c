@@ -104,7 +104,7 @@ Return Value:
 
     // Deferred receive from the service's Parameters key (RxdEnable,
     // RxdCpu), before any attach applies it; media TX's TxMaxOut and
-    // kernel RX's RxRingEnable from the same key.
+    // kernel RX's RxRingEnable and RxThreadPriority from the same key.
     rxdReadRegistry(RegistryPath);
 
     FilterDriverObject = DriverObject;
@@ -828,6 +828,7 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
     }
     // Kernel RX: no ring stays attached (pause detached them already).
     rxRingFilterTeardown(pFilter);
+    rxThreadRestore(pFilter);
 
     // The timer goes first, at PASSIVE: deleting it waits for a running
     // callback, which is not allowed under a spin lock.
@@ -2247,6 +2248,65 @@ Arguments:
 }
 
 
+// The thread that brings the card's packets goes before every app thread
+// (dasio#24). A NetAdapterCx driver indicates from a worker thread of the
+// System process, at PASSIVE_LEVEL and priority 8: an app's audio threads
+// push it off its CPU and the card's few ms of buffers run full meanwhile.
+// Nothing outside the thread may change it (OpenThread is refused, also for
+// SYSTEM), so it happens here, inside it. A driver that indicates in a DPC
+// never comes here, nor does an app's thread (loopback). One thread at a
+// time: a new one (the adapter was restarted) gives the old one its own
+// priority back. KeSetPriorityThread at 16 and more stays: Windows lowers
+// only priorities below 16 again.
+static VOID
+rxThreadSeen(
+    _In_ PMS_FILTER Filter
+    )
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKTHREAD Old = NULL;
+    KPRIORITY OldBefore = 0;
+    BOOLEAN bFalse = FALSE;
+
+    if (Thread == Filter->RxThread || PsGetCurrentProcess() != PsInitialSystemProcess)
+    {
+        return;
+    }
+    FILTER_ACQUIRE_LOCK(&Filter->Lock, bFalse);
+    if (Filter->State == FilterRunning && Thread != Filter->RxThread &&
+        pacer_rx_thread_due(&Filter->RxThreadCount, (ULONG64)(ULONG_PTR)Thread, KeQueryInterruptTime()))
+    {
+        Old = Filter->RxThread;
+        OldBefore = Filter->RxThreadBefore;
+        ObReferenceObject(Thread);
+        Filter->RxThread = Thread;
+        Filter->RxThreadBefore = KeSetPriorityThread(Thread, (KPRIORITY)RxThreadPriority);
+        Filter->RxThreadId = (ULONG64)(ULONG_PTR)PsGetCurrentThreadId();
+        Filter->RxThreadsRaised++;
+    }
+    FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
+    if (Old != NULL)
+    {
+        KeSetPriorityThread(Old, OldBefore);
+        ObDereferenceObject(Old);
+    }
+}
+
+// The raised thread gets its own priority back when the filter goes (a
+// detach: paused, so no receive runs). PASSIVE_LEVEL.
+static VOID
+rxThreadRestore(
+    _In_ PMS_FILTER Filter
+    )
+{
+    if (Filter->RxThread != NULL)
+    {
+        KeSetPriorityThread(Filter->RxThread, Filter->RxThreadBefore);
+        ObDereferenceObject(Filter->RxThread);
+        Filter->RxThread = NULL;
+    }
+}
+
 _Use_decl_annotations_
 VOID
 FilterReceiveNetBufferLists(
@@ -2297,6 +2357,10 @@ N.B.: It is important to check the ReceiveFlags in NDIS_TEST_RECEIVE_CANNOT_PEND
     {
 
         DispatchLevel = NDIS_TEST_RECEIVE_AT_DISPATCH_LEVEL(ReceiveFlags);
+        if (RxThreadPriority != 0 && !DispatchLevel && KeGetCurrentIrql() == PASSIVE_LEVEL)
+        {
+            rxThreadSeen(pFilter);
+        }
 #if DBG
         FILTER_ACQUIRE_LOCK(&pFilter->Lock, DispatchLevel);
 
@@ -3240,6 +3304,7 @@ ktxDone(
 
 ULONG RxdEnable = 0;
 LONG RxdCpuSetting = -1;
+ULONG RxThreadPriority = 0;
 ULONG ParamBadSetting = 0;
 
 // Points a DPC at a CPU; FALSE when the PC has no such CPU.
@@ -3382,7 +3447,8 @@ paramRead(
     _Out_ ULONG *Value
     )
 {
-    static const PCWSTR Names[PACER_PARAM_COUNT] = { L"RxdEnable", L"RxdCpu", L"TxMaxOut", L"RxRingEnable" };
+    static const PCWSTR Names[PACER_PARAM_COUNT] = { L"RxdEnable", L"RxdCpu", L"TxMaxOut", L"RxRingEnable",
+                                                      L"RxThreadPriority" };
     RTL_QUERY_REGISTRY_TABLE Table[3];
     ULONG Read = 0;
     NTSTATUS Status;
@@ -3412,9 +3478,10 @@ paramRead(
     return PACER_PARAM_BAD;
 }
 
-// RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut and
-// RxRingEnable from <service>\Parameters, each read on its own. Missing
-// key or values: rxd and the RX ring off, RxdCpu -1, TxMaxOut 200; an
+// RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut,
+// RxRingEnable and RxThreadPriority from <service>\Parameters, each read on
+// its own. Missing key or values: rxd and the RX ring off, RxdCpu -1,
+// TxMaxOut 200, the receive thread left at its own priority; an
 // unreadable or invalid value keeps only its own default and is logged.
 static VOID
 rxdReadRegistry(
@@ -3446,6 +3513,8 @@ rxdReadRegistry(
     TxMaxOutSetting = Params.tx_max_out;
     // Kernel RX (rxring.c): off while 0 or missing (any other value is on).
     RxRingEnable = Params.rx_ring_enable;
+    // The card's receive thread (rxThreadSeen): 0 leaves it alone.
+    RxThreadPriority = Params.rx_thread_priority;
     // What could not be read or was invalid, for rxd.ps1 status (ParamBad),
     // and in the debug log (an unreadable type is also logged by paramRead).
     ParamBadSetting = Params.bad;

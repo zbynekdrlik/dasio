@@ -553,6 +553,10 @@ FilterDeviceIoControl(
                 Out->Dropped = pFilter->RxdDropped;
                 Out->Priority = pFilter->RxdPriority;
                 Out->ParamBad = ParamBadSetting;
+                Out->RxThreadWanted = RxThreadPriority;
+                Out->RxThreadId = pFilter->RxThreadId;
+                Out->RxThreadBefore = pFilter->RxThreadBefore;
+                Out->RxThreadsRaised = pFilter->RxThreadsRaised;
                 FILTER_RELEASE_LOCK(&pFilter->Lock, bTrue);
                 InfoLength += (ULONG)sizeof(DASIO_RXD_STATUS);
             }

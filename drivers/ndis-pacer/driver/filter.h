@@ -463,6 +463,15 @@ typedef struct _MS_FILTER
     ULONG64                         RxdDpcRuns;
     ULONG64                         RxdMaxBatch;
     ULONG64                         RxdDropped;
+    // The card's receive thread (dasio#24, rxThreadSeen): the candidate's
+    // count, the thread raised to RxThreadPriority (referenced; NULL = none
+    // yet), the priority it had before, its id and how many were raised.
+    // Written under Lock; RxThread is also compared without it.
+    struct pacer_rx_thread          RxThreadCount;
+    PKTHREAD                        RxThread;
+    KPRIORITY                       RxThreadBefore;
+    ULONG64                         RxThreadId;
+    ULONG64                         RxThreadsRaised;
 
     // dasio kernel RX (rxring.c): the rings attached to this adapter,
     // under their own lock.
@@ -510,8 +519,11 @@ NTSTATUS txSendAtDispatch(_In_ PMS_FILTER Filter, _In_ ULONG Tag, _In_reads_byte
 // each filter's Lock; the DPC's target CPU is set outside any lock.
 extern ULONG RxdEnable;
 extern LONG RxdCpuSetting;
+// The priority the thread that brings the card's packets gets (Parameters
+// RxThreadPriority: PACER_RX_THREAD_MIN..MAX, 0 = its own), read at load.
+extern ULONG RxThreadPriority;
 // The Parameters values that were there but unreadable or invalid at load (bit per
-// enum pacer_param: RxdEnable, RxdCpu, TxMaxOut, RxRingEnable), in
+// enum pacer_param: RxdEnable, RxdCpu, TxMaxOut, RxRingEnable, RxThreadPriority), in
 // DASIO_RXD_STATUS.ParamBad.
 extern ULONG ParamBadSetting;
 VOID rxdApply(_In_ PMS_FILTER Filter);
