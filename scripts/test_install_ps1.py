@@ -43,7 +43,7 @@ class InstallCopies(unittest.TestCase):
                 )
 
     def test_the_known_targets_go_through_the_retry(self):
-        for needle in (r"Copy-FileRetry .*\$bin\b", r"Copy-FileRetry .*\$instExe", r"Copy-FileRetry \$Saved \$Path", r"Copy-FileRetry .*\$keepExe", r"Copy-FileRetry \$from \$to"):
+        for needle in (r"Copy-FileRetry .*\$bin\b", r"Copy-FileRetry .*\$instExe", r"Copy-FileRetry \$Saved \$Path", r"Copy-FileRetry .*\$keepExe", r"Copy-FileRetry \$From \$To"):
             self.assertRegex(CODE, needle)
 
 
@@ -107,7 +107,7 @@ class RollbackNamesMixedState(unittest.TestCase):
     def test_a_rollback_names_the_instances_left_on_the_new_shared_exe(self):
         # the shared dasio.exe is not rolled back: the paused instances it restarted run it
         # only after the shared copy finished; a failed copy left them on the old exe
-        self.assertRegex(INSTALL, r"foreach \(\$file in \$changed\) \{ Copy-FileRetry \(Join-Path \$here \$file\) \$bin \}\s*\n\s*\$sharedCopied = \$true")
+        self.assertRegex(INSTALL, r"Copy-FileRetry \(Join-Path \$here \"dasio\.exe\"\) \$bin \}\s*\n.*Install-OverLoaded .*\n\s*\$sharedCopied = \$true")
         self.assertIn("$sharedCopied = $false", INSTALL)
         self.assertRegex(INSTALL, r"if \(\$sharedCopied\) \{ \$mixed = ")
         self.assertIn('"; on the new shared dasio.exe: $($onNew -join \', \')"', INSTALL)
@@ -422,16 +422,40 @@ class NicDriverGuard(unittest.TestCase):
 
 
 class DriverFixDelivery(unittest.TestCase):
-    """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
+    """A driver fix reaches a DAW at its next start, also from an install run with the DAW open (dasio#357)."""
 
-    def test_a_kept_driver_says_the_old_dll_stays_loaded_and_the_fix_waits(self):
-        warn = re.search(r'Write-Warning "kept the OLD installed driver [^"]*"', INSTALL)
-        self.assertIsNotNone(warn)
-        self.assertIn("the OLD dasio_driver.dll stays loaded", warn.group(0))
-        self.assertIn("only after an install run with every DAW closed", warn.group(0))
-        # ... and the install's last line says it again, after the service started.
+    def test_a_loaded_file_is_moved_aside_and_put_back_when_the_copy_fails(self):
+        b = body("Install-OverLoaded")
+        self.assertLess(b.index("Move-Item -LiteralPath $To"), b.index("Copy-FileRetry $From $To"))
+        # A failed copy never leaves the PC without the file, and the failure is still told.
+        self.assertRegex(b, r"catch \{[^}]*Move-Item -LiteralPath \$aside[^}]*\}[^}]*throw")
+        # Used for the driver and for dtray's two programs, and for nothing else.
+        self.assertEqual(CODE.count("Install-OverLoaded "), 3)  # the function and its two uses
+
+    def test_a_driver_an_earlier_install_moved_aside_counts_as_loaded(self):
+        # The installed file is free then; a new protocol would leave that DAW silent.
+        held = CODE[CODE.index("$dllLoaded = ") : CODE.index("$ShmProtocol = ")]
+        self.assertIn('"dasio_driver.dll*"', held)
+        self.assertRegex(CODE, r"if \(\$dllLoaded -and \$loadedProtocol -ne \$ShmProtocol\) \{\s*throw")
+
+    def test_no_install_leaves_the_old_driver_file(self):
+        self.assertNotIn("KeepHeldDriver", INSTALL)
+        self.assertNotIn("NOT updated", INSTALL)
         end = INSTALL[INSTALL.index('installed and started ($instExeName)"') :]
-        self.assertRegex(end, r"if \(\$dllHeld\) \{\s*\n\s*Write-Output \"the driver is NOT updated: the OLD dasio_driver\.dll stays loaded")
+        self.assertRegex(end, r"if \(\$dllLoaded\) \{\s*\n\s*Write-Output \"[^\"]*its next start loads the new one")
+
+    def test_a_running_dtray_is_started_anew_from_its_new_file(self):
+        b = body("Restart-Dtray")
+        # In its own session with its own user's token: the install runs as SYSTEM.
+        self.assertIn("-LogonType Interactive", b)
+        self.assertIn("GetOwner", b)
+        # A task left at its defaults ends the program on battery and after three days.
+        for needle in ("-DontStopIfGoingOnBatteries", "-AllowStartIfOnBatteries", "-ExecutionTimeLimit ([TimeSpan]::Zero)"):
+            self.assertIn(needle, b)
+        self.assertRegex(b, r"finally \{[^}]*Unregister-ScheduledTask")
+        # After the new file is in place; a failure only warns.
+        self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('"dtray.exe", "dtray-cli.exe"'))
+        self.assertIn("Write-Warning", b)
 
     def test_an_uninstall_removes_the_shape_record_of_the_instance_number(self):
         # A reused instance number must not show a DAW the last device's shape.
