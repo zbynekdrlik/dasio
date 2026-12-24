@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::pc_profile::keep::{
-    NEVER, app_line, app_wanted, apps, sound_gave_up_line, sound_held, sound_line, sound_low,
+    NEVER, app_line, app_wanted, apps, sound_held, sound_line, sound_low, sound_rests_line,
 };
 
 /// The songs PC: 12 CPUs, 1 instance (system 0-1, dasio 2-3, DAW 4-11).
@@ -43,7 +43,7 @@ fn an_app_the_catch_all_had_first_still_goes_to_the_daw_s() {
     assert_eq!(app_wanted(&p, "Arena.exe", 0x7, ALL), None);
     assert_eq!(app_wanted(&p, "Arena.exe", 0xFF0, ALL), None);
     // The catch-all on the DAW's CPUs themselves: there already, so nothing
-    // is set (or it would be set again every pass, then given up).
+    // is set (or it would be set again every pass until it rests).
     let p = pc("others_affinity = \"{daw}\"\n", 12);
     assert_eq!(app_wanted(&p, "Arena.exe", 0xFF0, ALL), None);
     assert_eq!(app_wanted(&p, "Arena.exe", ALL, ALL), Some(0xFF0));
@@ -155,9 +155,9 @@ fn the_sound_line_names_the_app_the_thread_and_the_instance() {
 }
 
 #[test]
-fn a_sound_thread_given_up_names_the_thread_and_its_app() {
+fn a_sound_thread_that_rests_names_the_thread_and_its_app() {
     assert_eq!(
-        sound_gave_up_line("Arena.exe", 16740, 17220),
-        "gave up the sound thread 17220 of Arena.exe (pid 16740): something else set its priority back 5 times in 10 min; it stays as it is until the app starts its sound again"
+        sound_rests_line("Arena.exe", 16740, 17220),
+        "the sound thread 17220 of Arena.exe (pid 16740) rests: something else set its priority back 5 times within 10 min, the next try is after that time"
     );
 }

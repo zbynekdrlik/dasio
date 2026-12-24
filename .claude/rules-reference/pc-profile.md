@@ -357,14 +357,17 @@
   state (`on`, `off until the next boot`, `not connected, on when
   connected`). `apply` runs `CM_Disable_DevNode(PERSIST)` and sets the flag
   (a vetoed stop is a FAILED line).
-  - **A firmware TPM can stop every CPU** (mbc's AMD fTPM, dasio#24): Windows
-    sends it a command once an hour, and all senders lost packets in the same
-    instant at the same second of every hour. 9 hourly losses on 22.12.2026,
-    none in the 24 h after the TPM went off (a `[[device]]` entry; Windows
-    refuses to stop it while it runs, so it counts from the next boot). Test a
-    PC before switching it off: ask the TPM for random numbers and watch two
-    CPUs for a common pause at a fixed time after the command. FOH's fTPM has
-    none and stays on. Off only without BitLocker, PIN or a key in it.
+  - **A firmware TPM can stop every CPU** (mbc's AMD fTPM, dasio#24): all
+    senders lost packets in the same instant at the same second of an hour,
+    and a trace showed a TPM command at the pause. That Windows sends one
+    every hour is read from those times. Losses in that minute: 9 on
+    22.12.2026, 4 on 23.12. with the card's bigger receive buffers
+    (`PendingReceives` 64), none in the 24 h with the TPM off as well (a
+    `[[device]]` entry; Windows refuses to stop it while it runs, so it counts
+    from the next boot). Test a PC before switching it off: ask the TPM for
+    random numbers and watch two CPUs for a common pause at a fixed time after
+    the command. FOH's fTPM has none and stays on. Off only without BitLocker,
+    PIN or a key in it.
   - **The guard** (`device::judge`, one judge for check and plan): an entry
     that would be disabled (on, off only until the boot, unplugged without
     the flag, or unreadable) is refused, never planned, when disabling it
@@ -625,6 +628,12 @@
   remote shells running in both (block 64 at 96 kHz), and 98 late blocks in
   3 min against 3 in 2 min; with no remote shell 1.1 ms and 0 late. Judge
   such a PC by its `counters-<date>.csv` minutes without a remote command.
+  - **Resolume is back on every CPU at each new NDI receiver** of one of its
+    outputs (songs PC, 24.12.2026, dasio#356; read from the times, not from a
+    trace). The keeper sets it back within 2 s, at most 5 times in 10 min,
+    then rests until those 10 min are over (`Fights::rests`). Up to 1.0.3 it
+    gave the process up until its next start: 0.38 lost blocks a minute
+    against 0.11 while held.
 - **The sound thread of an app on an instance goes before the app's other
   threads** (dasio#296, 0.1.234+, `keep::sound_held`, `windows/sound.rs`):
   the thread the driver names `dasio` gets base priority 24 while it runs at
