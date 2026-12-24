@@ -130,7 +130,7 @@ fn a_process_set_back_again_and_again_rests() {
 #[test]
 fn a_process_that_rests_is_held_again_after_its_window() {
     // Resolume, 24.12.2026 (dasio#356): five new NDI receivers within ten
-    // minutes, and it stayed on every CPU for days.
+    // minutes, and it stayed on every CPU for the rest of the evening.
     let mut f = Fights::default();
     for n in 0..FIGHT_LIMIT {
         f.note(5, 1_000 + u64::from(n) * 2_000);

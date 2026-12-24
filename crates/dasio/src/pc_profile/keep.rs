@@ -123,7 +123,7 @@ pub fn line(exe: &str, pid: u32, s: &ProcState, set: &Set) -> String {
 /// that window ends: something else sets it (ProBalance, a second rule), and
 /// an answer every pass helps nobody. The hold never ends for good: an app
 /// that sets itself back at an event of its own (Resolume at each new NDI
-/// receiver, dasio#356) does it a few times and then not for days. The
+/// receiver, dasio#356) does it a few times and then not for hours. The
 /// 10-min profile check shows what is left.
 pub const FIGHT_LIMIT: u32 = 5;
 

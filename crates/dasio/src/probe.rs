@@ -363,8 +363,8 @@ unsafe fn switch_body(half: i32, entered: Instant, pos: Option<u64>) {
         }
     }
     if s.next_emit >= s.position && s.next_emit < s.position + n as u64 {
-        // The impulse before never came back: its way, for the watchdog's
-        // stalls to explain or not (at the end).
+        // The impulse before never came back: its way, for the host's
+        // gaps to explain or not (at the end).
         let now = since_start(entered);
         if s.last_emit.is_some() {
             s.lost.push((s.last_emit_us, now));

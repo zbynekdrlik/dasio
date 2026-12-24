@@ -600,7 +600,7 @@
   touched), affinity first (a mask naming a CPU the PC lacks is refused)
   and the priority after it, each read back; below normal on the system CPUs,
   outside the media process. A process something sets back 5 times in
-  10 min is given up with one line (the 10-min check shows the rest).
+  10 min rests until they are over, with one line (dasio#356).
   Log: `C:\ProgramData\dasio\pc-keep.log` (1 MB, then `.log.1`).
   `integrity` stays check-only.
 - The keeper also holds Lasso's other per-process settings (dasio#185,
