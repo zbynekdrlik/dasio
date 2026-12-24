@@ -443,6 +443,7 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool, reuse: bool) -> ExitCode
         }
     };
     let pc = Pc::new(&p);
+    let waits = dasio::pc_profile::user_waits(&p, &pc);
     if apply {
         let actions = plan(&p, &pc);
         for a in &actions {
@@ -462,6 +463,9 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool, reuse: bool) -> ExitCode
             println!("nothing to set");
         }
         if plan_only {
+            if let Some(line) = &waits {
+                println!("{line}");
+            }
             return ExitCode::SUCCESS;
         }
     }
@@ -479,6 +483,9 @@ fn pc_profile(path: &str, apply: bool, plan_only: bool, reuse: bool) -> ExitCode
             ),
             Err(e) => println!("disk {} free: unreadable ({e})", d.drive),
         }
+    }
+    if let Some(line) = &waits {
+        println!("{line}");
     }
     let entries = p.entries();
     if problems.is_empty() {

@@ -18,6 +18,7 @@ exclude_globs = [
   "crates/dasio/src/jitter.rs",
   "crates/dasio/src/kernel_tx/windows.rs",
   "crates/dasio/src/pc_profile/windows.rs",
+  "crates/dasio/src/pc_profile/windows/console_user.rs",
   "crates/dasio/src/pc_profile/windows/device.rs",
   "crates/dasio/src/pc_profile/windows/exe.rs",
   "crates/dasio/src/pc_profile/windows/extras.rs",

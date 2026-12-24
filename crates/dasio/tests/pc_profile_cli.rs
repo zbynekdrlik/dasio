@@ -852,6 +852,69 @@ fn a_value_in_system_s_own_hive_is_set_and_read_back_there() {
     );
 }
 
+#[test]
+fn the_console_user_s_own_key_is_set_and_read_back_in_their_hive() {
+    on_the_runner();
+    // dasio#352: who is at the console comes from Windows (`console_user`),
+    // checked here against `whoami` and `query user`, so a wrong answer is
+    // seen on either kind of runner: with a user at the console or without.
+    use dasio::pc_profile::{Action, Reader, Value, parse, windows::Pc, windows::console_user};
+    let run = |exe: &str, args: &[&str]| {
+        let out = Command::new(exe).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    // This process's own account: "domain\\name","S-1-5-21-..."
+    let me = run("whoami", &["/user", "/fo", "csv", "/nh"]);
+    let me: Vec<&str> = me.trim().split(',').map(|s| s.trim_matches('"')).collect();
+    let (domain, name) = me[0].split_once('\\').unwrap();
+    assert_eq!(
+        console_user::account_sid(domain, name).as_deref(),
+        Ok(me[1]),
+        "{me:?}"
+    );
+    assert!(console_user::account_sid(domain, "dasio-ci-nobody").is_err());
+
+    let sessions = run("query", &["user"]);
+    let at_console = sessions
+        .lines()
+        .any(|l| l.split_whitespace().any(|w| w == "console"));
+    let sid = console_user::sid().unwrap();
+    println!("console user: {sid:?}, query user:\n{sessions}");
+    assert_eq!(sid.is_some(), at_console, "{sessions}");
+
+    let sub = format!(r"Software\dasio-ci-user-{}", std::process::id());
+    let key = format!(r"{{user}}\{sub}");
+    let p = parse(&format!(
+        "name = \"ci\"\n[[registry]]\nkey = '{key}'\nname = \"X\"\ndword = 7\n"
+    ))
+    .unwrap();
+    let pc = Pc::new(&p);
+    assert_eq!(pc.console_user(), Ok(at_console));
+    let Some(sid) = sid else {
+        assert_eq!(pc.reg(&key, "X"), Err("nobody is logged on".into()));
+        return;
+    };
+    let real = format!(r"HKU\{sid}\{sub}");
+    // Removed also when an assert below fails.
+    struct Remove(String);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = Command::new("reg").args(["delete", &self.0, "/f"]).status();
+        }
+    }
+    let _remove = Remove(real.clone());
+    assert_eq!(pc.reg(&key, "X"), Ok(None));
+    pc.apply(&Action::Reg {
+        key: key.clone(),
+        name: "X".into(),
+        value: Value::Dword(7),
+    })
+    .unwrap();
+    assert_eq!(pc.reg(&key, "X"), Ok(Some(Value::Dword(7))));
+    let q = run("reg", &["query", &real, "/v", "X"]);
+    assert!(q.contains("REG_DWORD    0x7"), "{q}");
+}
+
 /// Windows' own answer for `pid`'s GPU scheduling class, read apart from
 /// dasio (PowerShell's P/Invoke, a handle with query + set rights):
 /// `Ok(class)` or `Err(NTSTATUS)`.

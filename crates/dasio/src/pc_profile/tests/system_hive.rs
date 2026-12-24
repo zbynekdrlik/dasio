@@ -46,7 +46,7 @@ fn another_user_s_hive_or_another_root_is_refused_naming_why() {
     }
     assert_eq!(
         split_root(r"HKCU\Software\X"),
-        Err(r"HKCU\Software\X: only HKLM\ or HKU\S-1-5-18\ keys".into())
+        Err(r"HKCU\Software\X: only HKLM\, HKU\S-1-5-18\ or {user}\ keys".into())
     );
 }
 

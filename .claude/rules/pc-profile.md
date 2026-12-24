@@ -182,6 +182,17 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
 - **"Display off" is standby on our PCs** (S0 only, `powercfg /a`): the plan's display timeout starts Modern Standby and the lock screen
   (System log: Kernel-Power 506 "Idle Timeout"). While a PC is locked Windows uses a second, hidden timeout of 30 to 60 s
   (`8ec4b3a5-…`, visible with `powercfg /qh`). The baseline holds both at 0, on mains and on battery.
+  In that standby songs-snv's network receive also stood still for 5.4 ms every 5 s, 5-6 late packets each time (23. and
+  24.12.2026, dasio#351; started and ended to the second with the display; what runs then is not traced yet).
+- **Our PCs never stand at the password screen** (owner, 24.12.2026, dasio#352): the baseline holds the console user's
+  `DelayLockInterval` at 0xFFFFFFFF (Windows 11 sets 900 s where there is Modern Standby) and `DisableLockWorkstation` at 1, and
+  checks `AutoAdminLogon`. A key under `{user}\` (from 1.0.2 on; older versions report it as unreadable) is the hive of the user at
+  the console: `apply` sets it and the check reads it only while somebody is logged on there. Both commands say so when nobody is;
+  the service's own 10-minute check does not. Windows answers who that is with `TermService` stopped too, as on all our PCs.
+  Somebody's private notebook (alex-nb) keeps its lock only if its site profile has its own entries for these two keys **before**
+  1.0.2 is installed there: `apply` keeps no old values. Without a login by itself it also needs its own `AutoAdminLogon` entry,
+  with `check_only = true` (a site entry does not take that over from the baseline).
+  Not held, since none of our five PCs has them (read 24.12.2026): a screen saver with a password, `InactivityTimeoutSecs`.
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.

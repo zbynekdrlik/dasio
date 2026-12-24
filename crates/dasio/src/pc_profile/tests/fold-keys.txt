@@ -218,3 +218,6 @@ registry|HKLM\SOFTWARE\Microsoft\Windows Defender\Scan|ScheduleDay
 nic_driver|PCI\VEN_10EC&DEV_8125
 registry|HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard|EnableVirtualizationBasedSecurity
 registry|HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity|Enabled
+registry|HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|AutoAdminLogon
+registry|{user}\Control Panel\Desktop|DelayLockInterval
+registry|{user}\Software\Microsoft\Windows\CurrentVersion\Policies\System|DisableLockWorkstation
