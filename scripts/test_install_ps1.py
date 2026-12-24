@@ -430,7 +430,7 @@ class DriverFixDelivery(unittest.TestCase):
         # A failed copy never leaves the PC without the file, and the failure is still told.
         self.assertRegex(b, r"catch \{[^}]*Move-Item -LiteralPath \$aside[^}]*\}[^}]*throw")
         # Used for the driver and for dtray's two programs, and for nothing else.
-        self.assertEqual(CODE.count("Install-OverLoaded "), 3)  # the function and its two uses
+        self.assertEqual(CODE.count("Install-OverLoaded "), 2)
 
     def test_a_driver_an_earlier_install_moved_aside_counts_as_loaded(self):
         # The installed file is free then; a new protocol would leave that DAW silent.
@@ -442,7 +442,7 @@ class DriverFixDelivery(unittest.TestCase):
         self.assertNotIn("KeepHeldDriver", INSTALL)
         self.assertNotIn("NOT updated", INSTALL)
         end = INSTALL[INSTALL.index('installed and started ($instExeName)"') :]
-        self.assertRegex(end, r"if \(\$dllLoaded\) \{\s*\n\s*Write-Output \"[^\"]*its next start loads the new one")
+        self.assertRegex(end, r"if \(\$dllLoaded\) \{\s*\n\s*Write-Output \"[^\"]*its next start loads the installed one")
 
     def test_a_running_dtray_is_started_anew_from_its_new_file(self):
         b = body("Restart-Dtray")
@@ -453,7 +453,8 @@ class DriverFixDelivery(unittest.TestCase):
         for needle in ("-DontStopIfGoingOnBatteries", "-AllowStartIfOnBatteries", "-ExecutionTimeLimit ([TimeSpan]::Zero)"):
             self.assertIn(needle, b)
         self.assertRegex(b, r"finally \{[^}]*Unregister-ScheduledTask")
-        # After the new file is in place; a failure only warns.
+        # After the new file is in place and the instance runs again (a stopped one would show as a fault); a failure only warns.
+        self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('installed and started ($instExeName)"'))
         self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('"dtray.exe", "dtray-cli.exe"'))
         self.assertIn("Write-Warning", b)
 

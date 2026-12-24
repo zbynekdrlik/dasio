@@ -49,12 +49,11 @@
 #   a running instance is stopped first (its service, or the logon task an
 #   older install made, which is removed); unchanged files stay, and other
 #   instances keep running their own binaries,
-# - refuses, before anything changes, a new dasio_driver.dll while a DAW
-#   holds the installed one (a DAW keeps the driver loaded until it quits),
-#   unless -KeepHeldDriver leaves that one in place: the OLD driver DLL then
-#   stays loaded (a DAW restart alone loads it again), so a driver fix, such
-#   as the device's real channel count while it is not up (dasio#269), takes
-#   effect only after an install with every DAW closed; the install says so,
+# - installs a new dasio_driver.dll also while a DAW has the old one loaded
+#   (dasio#357): the old file is moved aside, the DAW goes on with it and
+#   loads the new one at its next start. Refused, before anything changes,
+#   when the two speak different shared-memory protocols: that DAW would play
+#   silence with the new service,
 # - adds no address: -Ip is one the PC already has, or -Iface names the
 #   interface (its alias, as Get-NetIPAddress lists it) whose one IPv4
 #   address the device takes at each start (exactly one of the two).
@@ -96,11 +95,6 @@ param(
     # CI only: the stack's test clock (this machine's clock, no dantesync).
     # Never on a real Dante network.
     [switch]$TestClock,
-    # Leave an installed driver a DAW holds as it is (the new one comes with
-    # the next install after the DAWs quit); without it such an install is
-    # refused. The OLD dasio_driver.dll stays loaded: the service and dasio.exe
-    # are new, the driver fixes (dasio#269) are not, until that later install.
-    [switch]$KeepHeldDriver,
     # Block periods the DAW gets beyond the first (0 or 1): a heavy set's
     # late blocks still play, its outputs that many blocks later.
     [ValidateRange(0, 1)][int]$SpareBlocks = 0,
@@ -353,25 +347,23 @@ if ($deviceName -and $deviceName -match '^dasio-[A-Za-z0-9-]+$') {
     $instExeName = "dasio-$Instance.exe"
 }
 
-# A DAW holds the installed driver while it runs: a new one cannot replace
-# it. Found before anything stops.
+# A DAW has the driver loaded while it runs: the installed one, or one an
+# earlier install moved aside under it (dasio#357). Read before anything stops.
 $dll = Join-Path $bin "dasio_driver.dll"
-$newDll = -not (Test-Path $dll) -or (Get-FileHash $dll).Hash -ne (Get-FileHash (Join-Path $here "dasio_driver.dll")).Hash
-$dllHeld = $false
-if ($newDll -and (Test-Path $dll)) {
-    try { [System.IO.File]::Open($dll, "Open", "ReadWrite", "None").Close() } catch { $dllHeld = $true }
-}
-if ($dllHeld -and -not $KeepHeldDriver) {
-    throw "a DAW holds $dll (quit it, or pass -KeepHeldDriver to keep that driver for now); nothing changed"
+$dllLoaded = $false
+foreach ($file in @(Get-ChildItem $bin -Filter "dasio_driver.dll*" -ErrorAction SilentlyContinue)) {
+    try { [System.IO.File]::Open($file.FullName, "Open", "ReadWrite", "None").Close() } catch { $dllLoaded = $true }
 }
 # The shared memory's protocol between the driver and the service (shm's
-# VERSION; shm's tests check the two agree). A held driver of another
-# protocol would not find the new service's memory and play silence.
+# VERSION; shm's tests check the two agree). A loaded driver of another
+# protocol would not find the new service's memory and play silence. The
+# registry names the installed file's protocol; a loaded one moved aside had
+# the same, or that install would have been refused.
 $ShmProtocol = 6
 $protocolKey = "HKLM:\SOFTWARE\dasio"
-$heldProtocol = (Get-ItemProperty -Path $protocolKey -Name ShmProtocol -ErrorAction SilentlyContinue).ShmProtocol
-if ($dllHeld -and $heldProtocol -ne $ShmProtocol) {
-    throw "a DAW holds $dll, which speaks shared-memory protocol $(if ($heldProtocol) { $heldProtocol } else { 'before 4' }); this service speaks ${ShmProtocol}: quit the DAW first; nothing changed"
+$loadedProtocol = (Get-ItemProperty -Path $protocolKey -Name ShmProtocol -ErrorAction SilentlyContinue).ShmProtocol
+if ($dllLoaded -and $loadedProtocol -ne $ShmProtocol) {
+    throw "a DAW has $dll loaded, which speaks shared-memory protocol $(if ($loadedProtocol) { $loadedProtocol } else { 'before 4' }); this service speaks ${ShmProtocol}: quit the DAW first; nothing changed"
 }
 
 # dasio's data folder (configs, states, logs, the rollback copies, the PC
@@ -693,6 +685,22 @@ function Copy-FileRetry([string]$From, [string]$To) {
     }
 }
 
+# A new file in the place of one a program may have loaded: Windows refuses
+# to write into it and lets it be moved. The program goes on with the one
+# moved aside and loads the new one at its next start; one nobody runs goes at
+# once, a loaded one at the end of a later install.
+function Install-OverLoaded([string]$From, [string]$To) {
+    $aside = "$To.old-$(Get-Date -Format yyyyMMddHHmmssfff)"
+    if (Test-Path -LiteralPath $To) { Move-Item -LiteralPath $To $aside }
+    try { Copy-FileRetry $From $To }
+    catch {
+        # The PC is never left without the file.
+        if (Test-Path -LiteralPath $aside) { Move-Item -LiteralPath $aside $To -Force }
+        throw
+    }
+    Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
+}
+
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
     # The SCM's Stop: the device ends within its stop's 7 s.
@@ -762,10 +770,6 @@ $changed = @("dasio.exe", "dasio_driver.dll") | Where-Object {
     $there = Join-Path $bin $_
     -not (Test-Path $there) -or (Get-FileHash $there).Hash -ne (Get-FileHash (Join-Path $here $_)).Hash
 }
-if ($dllHeld) {
-    $changed = @($changed | Where-Object { $_ -ne "dasio_driver.dll" })
-    Write-Warning "kept the OLD installed driver ${dll}: a DAW holds it, so the OLD dasio_driver.dll stays loaded (a DAW restart alone loads it again) and a driver fix, such as dasio#269's real channel count while the device is not up, takes effect only after an install run with every DAW closed"
-}
 $paused = @()
 if ($changed -contains "dasio.exe") {
     $shared = [regex]::Escape((Join-Path $bin "dasio.exe"))
@@ -786,12 +790,11 @@ try {
         $s.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15))
         Wait-ServiceProcessExit $s.Name $pausedProc
     }
-    foreach ($file in $changed) { Copy-FileRetry (Join-Path $here $file) $bin }
+    if ($changed -contains "dasio.exe") { Copy-FileRetry (Join-Path $here "dasio.exe") $bin }
+    if ($changed -contains "dasio_driver.dll") { Install-OverLoaded (Join-Path $here "dasio_driver.dll") $dll }
     $sharedCopied = $true
-    if (-not $dllHeld) {
-        if (-not (Test-Path $protocolKey)) { New-Item -Path $protocolKey | Out-Null }
-        New-ItemProperty -Path $protocolKey -Name ShmProtocol -Value $ShmProtocol -PropertyType DWord -Force | Out-Null
-    }
+    if (-not (Test-Path $protocolKey)) { New-Item -Path $protocolKey | Out-Null }
+    New-ItemProperty -Path $protocolKey -Name ShmProtocol -Value $ShmProtocol -PropertyType DWord -Force | Out-Null
 } catch {
     $copyFailure = $_.Exception.Message
     throw
@@ -873,22 +876,50 @@ if (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) {
 }
 
 # dtray, dstack's tray for every local dstack device (dasio's line per
-# instance comes from its device's status). A running one holds its binary,
-# which Windows lets move but not overwrite; moved-aside copies go once
-# nothing runs them. It starts at every user's logon (below).
+# instance comes from its device's status). It starts at every user's logon
+# (below); one that runs is started anew once the instance runs again.
 $dtrayCli = Join-Path $bin "dtray-cli.exe"
-Get-ChildItem $bin -Filter "*.exe.old-*" -ErrorAction SilentlyContinue | ForEach-Object {
-    Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
-}
 # dtray-cli (dstack#218) has dtray's command-line modes as a console
 # program, so `&` waits for it and sets $LASTEXITCODE; scripts call it.
 foreach ($exe in "dtray.exe", "dtray-cli.exe") {
     $to = Join-Path $bin $exe
     $from = Join-Path $here $exe
     if (-not (Test-Path $to) -or (Get-FileHash $to).Hash -ne (Get-FileHash $from).Hash) {
-        if (Test-Path $to) { Move-Item $to "$to.old-$(Get-Date -Format yyyyMMddHHmmss)" -Force }
-        Copy-FileRetry $from $to
+        Install-OverLoaded $from $to
         Write-Output "installed $exe"
+    }
+}
+# A running dtray goes on with its old file, which also stands in the way of
+# dstack's own installer (24.12.2026): each one is ended and started again in
+# its session, by a one-time task with that user's own token (the install
+# runs as SYSTEM). A failure only warns: dtray starts at the next logon.
+function Restart-Dtray {
+    # Ours only: its path follows a move aside. Another dtray is not ours to end.
+    $ours = [regex]::Escape((Join-Path $bin "dtray.exe"))
+    foreach ($old in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'dtray.exe%'" | Where-Object { $_.ExecutablePath -match "^$ours" })) {
+        $trayTask = "dasio-dtray-$($old.SessionId)"
+        try {
+            $owner = Invoke-CimMethod -InputObject $old -MethodName GetOwner
+            if (-not $owner.User) { throw "its user could not be read" }
+            $user = "$($owner.Domain)\$($owner.User)"
+            $action = New-ScheduledTaskAction -Execute (Join-Path $bin "dtray.exe")
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5
+            Register-ScheduledTask -TaskName $trayTask -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+            Stop-Process -Id $old.ProcessId -Force
+            Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+            Start-ScheduledTask -TaskName $trayTask
+            $deadline = (Get-Date).AddSeconds(10)
+            while (-not (Get-Process -Name "dtray" -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $old.SessionId })) {
+                if ((Get-Date) -gt $deadline) { throw "it did not start within 10 s" }
+                Start-Sleep -Milliseconds 200
+            }
+            Write-Output "dtray started anew in session $($old.SessionId)"
+        } catch {
+            Write-Warning "dtray in session $($old.SessionId) was not started anew (it starts at the next logon): $($_.Exception.Message)"
+        } finally {
+            Unregister-ScheduledTask -TaskName $trayTask -Confirm:$false -ErrorAction SilentlyContinue
+        }
     }
 }
 # dtray itself starts at every user's next logon (dasio#211): one machine-wide
@@ -1092,6 +1123,11 @@ if ($beforeExe -and ($beforeExe -ne $instExe) -and (Test-Path -LiteralPath $befo
 }
 
 Write-Output "dasio instance $Instance installed and started ($instExeName)"
-if ($dllHeld) {
-    Write-Output "the driver is NOT updated: the OLD dasio_driver.dll stays loaded in the DAW that holds it; install again with the DAWs closed for the new one (dasio#269)"
+Restart-Dtray
+# The files this and earlier installs moved aside go once nothing runs them.
+Get-ChildItem $bin -Filter "*.old-*" -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+}
+if ($dllLoaded) {
+    Write-Output "a DAW is open: it goes on with the driver it has loaded, its next start loads the installed one"
 }
