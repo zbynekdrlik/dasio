@@ -10,6 +10,10 @@
 // block as a real-time context (dasio#28 E13, tests/rtsan.rs).
 #![cfg_attr(dasio_rtsan, feature(sanitize))]
 
+/// dasio's own version: `dasio --version`, the log's start line and the
+/// device's status say it (dasio#346).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod app_rate;
 pub mod app_status;
 pub mod asrc_seed;

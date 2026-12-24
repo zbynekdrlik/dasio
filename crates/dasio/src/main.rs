@@ -24,7 +24,8 @@ fn usage() -> ExitCode {
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
          dasio pc-profile networks --ip <address>\n       \
          dasio pc-profile nic-driver [--profile <file>] --hardware-id <id>... --file <name>=<sha256>... --signature <status> --signer <subject>\n       \
-         dasio unregister --instance <n> [--name <shown to DAWs>]"
+         dasio unregister --instance <n> [--name <shown to DAWs>]\n       \
+         dasio --version"
     );
     ExitCode::from(2)
 }
@@ -48,6 +49,10 @@ fn tx_nic(_ip: std::net::Ipv4Addr) -> Result<String, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--version") {
+        println!("dasio {}", dasio::VERSION);
+        return ExitCode::SUCCESS;
+    }
     let filter =
         || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     // `--log <path>`: appended to that file (the service has no console),
@@ -179,6 +184,7 @@ fn main() -> ExitCode {
             Err(e) => Err(e),
         },
         "run" | "service" => {
+            tracing::info!(version = dasio::VERSION, instance, "dasio starts");
             quiet_crashes();
             // A panic in any thread reaches the instance log (dasio#28 E17).
             dasio::health::log_panics();

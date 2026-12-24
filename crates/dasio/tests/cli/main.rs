@@ -13,3 +13,4 @@ mod pinned_dstack;
 mod single_nic;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod test_limit;
+mod version;
