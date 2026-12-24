@@ -1141,7 +1141,7 @@ static void nic_threads(void)
     for (i = 0; i < n; i++) {
         due[0] += (uint32_t)pacer_nic_thread_due(&s, 0xA0, 530u * i);
         due[1] += (uint32_t)pacer_nic_thread_due(&s, 0xB0, 530u * i + 1);
-        CHECK(due[0] == (i == n - 1) && due[1] == (i == n - 1));
+        CHECK(i == n - 1 ? due[0] == 1 && due[1] == 1 : due[0] == 0 && due[1] == 0);
         if (i % 20 == 0) {
             due[2] += (uint32_t)pacer_nic_thread_due(&s, 0xC0, 530u * i + 2);
         }
