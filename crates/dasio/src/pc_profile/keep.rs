@@ -145,8 +145,8 @@ pub struct Fights {
 }
 
 impl Fights {
-    /// Whether the keeper gave `pid` up.
-    pub fn gave_up(&self, pid: u32) -> bool {
+    /// Whether the keeper gave `pid` up, as of `now_ms`.
+    pub fn gave_up(&self, pid: u32, _now_ms: u64) -> bool {
         self.gave_up.contains(&pid)
     }
 

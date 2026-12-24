@@ -115,16 +115,36 @@ fn a_process_set_back_again_and_again_is_given_up() {
     for n in 1..FIGHT_LIMIT {
         assert_eq!(f.note(5, u64::from(n) * 2_000), Note::Changed, "change {n}");
     }
-    assert!(!f.gave_up(5));
+    assert!(!f.gave_up(5, 20_000));
     assert_eq!(f.note(5, 20_000), Note::GiveUp);
-    assert!(f.gave_up(5));
+    assert!(f.gave_up(5, 20_000));
     // Another process is its own.
-    assert!(!f.gave_up(6));
+    assert!(!f.gave_up(6, 20_000));
     assert_eq!(f.note(6, 20_000), Note::Changed);
     // A process gone is forgotten: its id is held again when it comes back.
     f.keep_only(&[6]);
-    assert!(!f.gave_up(5));
+    assert!(!f.gave_up(5, 22_000));
     assert_eq!(f.note(5, 22_000), Note::Changed);
+}
+
+#[test]
+fn a_process_given_up_is_held_again_after_its_window() {
+    // Resolume, 24.12.2026 (dasio#356): five new NDI receivers within ten
+    // minutes, and it stayed on every CPU for days.
+    let mut f = Fights::default();
+    for n in 0..FIGHT_LIMIT {
+        f.note(5, 1_000 + u64::from(n) * 2_000);
+    }
+    assert!(f.gave_up(5, 1_000 + FIGHT_WINDOW_MS - 1));
+    assert!(!f.gave_up(5, 1_000 + FIGHT_WINDOW_MS));
+    // A new window: the full count again, then the next rest.
+    let again = 1_000 + FIGHT_WINDOW_MS;
+    for n in 1..FIGHT_LIMIT {
+        assert_eq!(f.note(5, again), Note::Changed, "change {n}");
+    }
+    assert_eq!(f.note(5, again), Note::GiveUp);
+    assert!(f.gave_up(5, again + FIGHT_WINDOW_MS - 1));
+    assert!(!f.gave_up(5, again + FIGHT_WINDOW_MS));
 }
 
 #[test]
@@ -141,7 +161,7 @@ fn the_count_starts_over_with_each_window() {
             "change {n}"
         );
     }
-    assert!(!f.gave_up(9));
+    assert!(!f.gave_up(9, 2 * FIGHT_WINDOW_MS));
 }
 
 #[test]

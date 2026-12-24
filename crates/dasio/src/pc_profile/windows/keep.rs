@@ -247,7 +247,7 @@ impl Pass<'_> {
     /// as the check does) or its image is another one now (a reused id).
     fn open(&mut self, pid: u32, exe: &str, say_denied: bool) -> Option<Proc> {
         self.alive.push(pid);
-        if self.fights.gave_up(pid) {
+        if self.fights.gave_up(pid, self.now_ms) {
             return None;
         }
         let h = match Proc::open(pid) {
@@ -310,7 +310,7 @@ impl Pass<'_> {
             let Some((instance, pid, exe)) = apps.iter().find(|(_, pid, _)| *pid == t.pid) else {
                 continue;
             };
-            if self.fights.gave_up(t.tid) {
+            if self.fights.gave_up(t.tid, self.now_ms) {
                 continue;
             }
             let Some(thread) = sound::Sound::open(t) else {
