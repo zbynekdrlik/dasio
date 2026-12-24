@@ -296,6 +296,10 @@ paths:
   refused, also for SYSTEM, build 26100), and its knobs under
   `NDIS\Parameters\Reserved` cannot even be read. So the filter does it:
   `install.ps1 -NicThreadPriority 16`.
+- Measured on mbc (24.12.2026, Live with its set, 3.5 s traces): the longest
+  wait of the receive thread went from 802 to 120 us, of the send thread from
+  703 to 52 us. The swap costs 5 s of sound (`dasio-1` stopped, filter out and
+  in); Live stays open.
 - Never set it for a card on `rt640x64`: that driver completes sends inside
   the sending thread, so a file server's system thread would be raised.
   `install.ps1` refuses it (the driver's file must name NetAdapterCx).

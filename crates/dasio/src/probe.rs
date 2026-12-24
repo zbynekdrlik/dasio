@@ -51,8 +51,8 @@ pub struct Report {
     /// the second (the impulses' arrivals, whatever their level).
     pub rx_peaks: Vec<(i32, u64)>,
     /// Impulses that never came back while the host itself lost its CPU
-    /// on their way (a switch over 1 ms late between their emit and the
-    /// next): a shared runner's VM, not the device (dasio#114). Any other
+    /// on their way (a switch over 1 ms late from their own emit's to the
+    /// next's): a shared runner's VM, not the device (dasio#114). Any other
     /// lost impulse is the device's.
     pub lost_in_host_gap: u64,
     /// Diagnostics, not a rule (dasio#114): the watchdog's stalls (wakes
@@ -259,21 +259,21 @@ fn since_start(t: Instant) -> u64 {
 unsafe extern "C" fn switch_time(
     time: *mut ASIOTime,
     half: i32,
-    direct: ASIOBool,
+    _direct: ASIOBool,
 ) -> *mut ASIOTime {
     // SAFETY: the driver's ASIOTime for this callback.
     let pos = unsafe { (*time).timeInfo.samplePosition }.get();
     // SAFETY: the same callback, timed.
-    unsafe { timed(half, direct, Some(pos)) };
+    unsafe { timed(half, Some(pos)) };
     core::ptr::null_mut()
 }
 
-unsafe extern "C" fn switch(half: i32, direct: ASIOBool) {
+unsafe extern "C" fn switch(half: i32, _direct: ASIOBool) {
     // SAFETY: the same callback, timed.
-    unsafe { timed(half, direct, None) };
+    unsafe { timed(half, None) };
 }
 
-unsafe fn timed(half: i32, direct: ASIOBool, pos: Option<u64>) {
+unsafe fn timed(half: i32, pos: Option<u64>) {
     let entered = Instant::now();
     {
         let mut last = LAST_SWITCH.lock().unwrap();
@@ -296,7 +296,7 @@ unsafe fn timed(half: i32, direct: ASIOBool, pos: Option<u64>) {
         *last = Some(entered);
     }
     // SAFETY: the same callback, timed.
-    unsafe { switch_body(half, direct, pos) };
+    unsafe { switch_body(half, entered, pos) };
     MAX_SWITCH_US.fetch_max(entered.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
@@ -311,7 +311,9 @@ pub fn blocks_in_gap(gap_us: u64, block_us: u64) -> u64 {
     }
 }
 
-unsafe fn switch_body(half: i32, _direct: ASIOBool, pos: Option<u64>) {
+/// `entered` is when the switch came: an impulse leaves at that time, the
+/// clock a host gap's end is taken from ([`OVER_1MS_ENDS`]).
+unsafe fn switch_body(half: i32, entered: Instant, pos: Option<u64>) {
     let mut guard = STATE.lock().unwrap();
     let Some(s) = guard.as_mut() else { return };
     let h = half as usize;
@@ -361,9 +363,9 @@ unsafe fn switch_body(half: i32, _direct: ASIOBool, pos: Option<u64>) {
         }
     }
     if s.next_emit >= s.position && s.next_emit < s.position + n as u64 {
-        // The impulse before never came back: its way, for the watchdog's
-        // stalls to explain or not (at the end).
-        let now = since_start(Instant::now());
+        // The impulse before never came back: its way, for the host's
+        // gaps to explain or not (at the end).
+        let now = since_start(entered);
         if s.last_emit.is_some() {
             s.lost.push((s.last_emit_us, now));
         }
@@ -495,6 +497,7 @@ pub fn probe_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> Result
         };
         let e = (v.createBuffers)(d, infos.as_mut_ptr(), infos.len() as i32, pref, &cb);
         if e != ASE_OK {
+            (v.Release)(d);
             return Err(format!("createBuffers {e}"));
         }
         // This run's counters only: a process may probe several instances.
@@ -828,7 +831,7 @@ mod samples_tests {
         for k in 0..3 {
             // SAFETY: the two halves above, `block` samples each, live
             // through the calls.
-            unsafe { switch_body(k % 2, 0, None) };
+            unsafe { switch_body(k % 2, Instant::now(), None) };
         }
         let s = STATE.lock().unwrap().take().unwrap();
         assert_eq!(samples_run(&s), 3 * block as u64);

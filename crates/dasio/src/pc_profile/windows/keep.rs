@@ -23,9 +23,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::super::keep::{
-    Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
-    gave_up_line, held, line, mask_outside, others, others_line, others_wanted, sound_gave_up_line,
-    sound_held, sound_line, wanted,
+    Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes, held,
+    line, mask_outside, others, others_line, others_wanted, rests_line, sound_held, sound_line,
+    sound_rests_line, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide, sound};
@@ -241,13 +241,13 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// `pid`, opened to be kept as `exe`: `None` when the keeper gave it
-    /// up, it is gone, it refuses the open (said once when `say_denied`:
+    /// `pid`, opened to be kept as `exe`: `None` when it rests
+    /// ([`Fights`]), it is gone, it refuses the open (said once when `say_denied`:
     /// an entry's process; the catch-all skips a protected one silently,
     /// as the check does) or its image is another one now (a reused id).
     fn open(&mut self, pid: u32, exe: &str, say_denied: bool) -> Option<Proc> {
         self.alive.push(pid);
-        if self.fights.gave_up(pid) {
+        if self.fights.rests(pid, self.now_ms) {
             return None;
         }
         let h = match Proc::open(pid) {
@@ -273,8 +273,8 @@ impl Pass<'_> {
     fn record(&mut self, exe: &str, pid: u32, changed: Option<String>, err: Option<String>) {
         if let Some(l) = changed {
             self.lines.push(l);
-            if self.fights.note(pid, self.now_ms) == Note::GiveUp {
-                self.lines.push(gave_up_line(exe, pid));
+            if self.fights.note(pid, self.now_ms) == Note::Rests {
+                self.lines.push(rests_line(exe, pid));
             }
         }
         if let Some(err) = err
@@ -310,7 +310,7 @@ impl Pass<'_> {
             let Some((instance, pid, exe)) = apps.iter().find(|(_, pid, _)| *pid == t.pid) else {
                 continue;
             };
-            if self.fights.gave_up(t.tid) {
+            if self.fights.rests(t.tid, self.now_ms) {
                 continue;
             }
             let Some(thread) = sound::Sound::open(t) else {
@@ -320,8 +320,8 @@ impl Pass<'_> {
                 Ok(()) => {
                     self.lines
                         .push(sound_line(exe, *pid, *instance, t.tid, t.base));
-                    if self.fights.note(t.tid, self.now_ms) == Note::GiveUp {
-                        self.lines.push(sound_gave_up_line(exe, *pid, t.tid));
+                    if self.fights.note(t.tid, self.now_ms) == Note::Rests {
+                        self.lines.push(sound_rests_line(exe, *pid, t.tid));
                     }
                 }
                 Err(e) => self.record(exe, *pid, None, Some(e)),
@@ -358,7 +358,7 @@ pub fn pass(
 /// ([`sound_held`]); then, with `others_affinity`, every process the
 /// catch-all takes that still runs on every CPU gets that affinity, read
 /// back. Returns the log lines: each change (also a partial one beside a
-/// failure), each process given up ([`Fights`]) and each new failure (once
+/// failure), each process that rests ([`Fights`]) and each new failure (once
 /// per process and error in `failed`).
 pub fn pass_over(
     p: &Profile,

@@ -119,9 +119,12 @@ pub fn line(exe: &str, pid: u32, s: &ProcState, set: &Set) -> String {
     format!("kept {exe} (pid {pid}): {}", parts.join(", "))
 }
 
-/// A process set back this many times within [`FIGHT_WINDOW_MS`] is given
-/// up: something else sets it (ProBalance, a second rule), and an endless
-/// fight helps nobody. The 10-min profile check shows what is left.
+/// A process set back this many times within [`FIGHT_WINDOW_MS`] rests until
+/// that window ends: something else sets it (ProBalance, a second rule), and
+/// an answer every pass helps nobody. The hold never ends for good: an app
+/// that sets itself back at an event of its own (Resolume at each new NDI
+/// receiver, dasio#356) does it a few times and then not for hours. The
+/// 10-min profile check shows what is left.
 pub const FIGHT_LIMIT: u32 = 5;
 
 /// The window [`FIGHT_LIMIT`] counts in, in ms.
@@ -132,22 +135,24 @@ pub const FIGHT_WINDOW_MS: u64 = 600_000;
 pub enum Note {
     /// Logged and kept on holding it.
     Changed,
-    /// The [`FIGHT_LIMIT`]-th change in its window: logged, then given up.
-    GiveUp,
+    /// The [`FIGHT_LIMIT`]-th change in its window: logged, then a rest.
+    Rests,
 }
 
-/// The changes made per process id, to give up a fight.
+/// The changes made per process id (or sound thread id), to rest in a fight.
 #[derive(Debug, Default)]
 pub struct Fights {
     /// Per pid: when its window began, and the changes in it.
     seen: std::collections::HashMap<u32, (u64, u32)>,
-    gave_up: std::collections::HashSet<u32>,
 }
 
 impl Fights {
-    /// Whether the keeper gave `pid` up.
-    pub fn gave_up(&self, pid: u32) -> bool {
-        self.gave_up.contains(&pid)
+    /// Whether `pid` is left alone at `now_ms`: it had its changes and its
+    /// window still runs.
+    pub fn rests(&self, pid: u32, now_ms: u64) -> bool {
+        self.seen.get(&pid).is_some_and(|(start, n)| {
+            *n >= FIGHT_LIMIT && now_ms.saturating_sub(*start) < FIGHT_WINDOW_MS
+        })
     }
 
     /// A change was made to `pid` at `now_ms`.
@@ -159,8 +164,7 @@ impl Fights {
         }
         *n += 1;
         if *n >= FIGHT_LIMIT {
-            self.gave_up.insert(pid);
-            Note::GiveUp
+            Note::Rests
         } else {
             Note::Changed
         }
@@ -169,14 +173,13 @@ impl Fights {
     /// Forgets processes that are gone (their ids come back for others).
     pub fn keep_only(&mut self, alive: &[u32]) {
         self.seen.retain(|pid, _| alive.contains(pid));
-        self.gave_up.retain(|pid| alive.contains(pid));
     }
 }
 
-/// The log line of a process given up.
-pub fn gave_up_line(exe: &str, pid: u32) -> String {
+/// The log line of a process that rests.
+pub fn rests_line(exe: &str, pid: u32) -> String {
     format!(
-        "gave up keeping {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times in {} min; it stays as it is until it starts again (what differs from an entry shows in the PC profile check)",
+        "{exe} (pid {pid}) rests: something else set it back {FIGHT_LIMIT} times within {} min, the next try is after that time (what differs from an entry shows in the PC profile check)",
         FIGHT_WINDOW_MS / 60_000
     )
 }
@@ -327,10 +330,10 @@ pub fn sound_line(exe: &str, pid: u32, instance: u32, tid: u32, from: i32) -> St
     )
 }
 
-/// The log line of an app's sound thread given up.
-pub fn sound_gave_up_line(exe: &str, pid: u32, tid: u32) -> String {
+/// The log line of an app's sound thread that rests.
+pub fn sound_rests_line(exe: &str, pid: u32, tid: u32) -> String {
     format!(
-        "gave up the sound thread {tid} of {exe} (pid {pid}): something else set its priority back {FIGHT_LIMIT} times in {} min; it stays as it is until the app starts its sound again",
+        "the sound thread {tid} of {exe} (pid {pid}) rests: something else set its priority back {FIGHT_LIMIT} times within {} min, the next try is after that time",
         FIGHT_WINDOW_MS / 60_000
     )
 }

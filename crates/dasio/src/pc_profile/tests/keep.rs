@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::pc_profile::keep::{
-    FIGHT_LIMIT, FIGHT_WINDOW_MS, Fights, Note, Set, gave_up_line, held, line, mask_outside,
+    FIGHT_LIMIT, FIGHT_WINDOW_MS, Fights, Note, Set, held, line, mask_outside, rests_line,
     utc_stamp, wanted,
 };
 
@@ -110,21 +110,41 @@ fn a_change_logs_what_moved_from_what() {
 }
 
 #[test]
-fn a_process_set_back_again_and_again_is_given_up() {
+fn a_process_set_back_again_and_again_rests() {
     let mut f = Fights::default();
     for n in 1..FIGHT_LIMIT {
         assert_eq!(f.note(5, u64::from(n) * 2_000), Note::Changed, "change {n}");
     }
-    assert!(!f.gave_up(5));
-    assert_eq!(f.note(5, 20_000), Note::GiveUp);
-    assert!(f.gave_up(5));
+    assert!(!f.rests(5, 20_000));
+    assert_eq!(f.note(5, 20_000), Note::Rests);
+    assert!(f.rests(5, 20_000));
     // Another process is its own.
-    assert!(!f.gave_up(6));
+    assert!(!f.rests(6, 20_000));
     assert_eq!(f.note(6, 20_000), Note::Changed);
     // A process gone is forgotten: its id is held again when it comes back.
     f.keep_only(&[6]);
-    assert!(!f.gave_up(5));
+    assert!(!f.rests(5, 22_000));
     assert_eq!(f.note(5, 22_000), Note::Changed);
+}
+
+#[test]
+fn a_process_that_rests_is_held_again_after_its_window() {
+    // Resolume, 24.12.2026 (dasio#356): five new NDI receivers within ten
+    // minutes, and it stayed on every CPU for the rest of the evening.
+    let mut f = Fights::default();
+    for n in 0..FIGHT_LIMIT {
+        f.note(5, 1_000 + u64::from(n) * 2_000);
+    }
+    assert!(f.rests(5, 1_000 + FIGHT_WINDOW_MS - 1));
+    assert!(!f.rests(5, 1_000 + FIGHT_WINDOW_MS));
+    // A new window: the full count again, then the next rest.
+    let again = 1_000 + FIGHT_WINDOW_MS;
+    for n in 1..FIGHT_LIMIT {
+        assert_eq!(f.note(5, again), Note::Changed, "change {n}");
+    }
+    assert_eq!(f.note(5, again), Note::Rests);
+    assert!(f.rests(5, again + FIGHT_WINDOW_MS - 1));
+    assert!(!f.rests(5, again + FIGHT_WINDOW_MS));
 }
 
 #[test]
@@ -141,14 +161,14 @@ fn the_count_starts_over_with_each_window() {
             "change {n}"
         );
     }
-    assert!(!f.gave_up(9));
+    assert!(!f.rests(9, 2 * FIGHT_WINDOW_MS));
 }
 
 #[test]
-fn a_given_up_process_names_why() {
+fn a_process_that_rests_names_why() {
     assert_eq!(
-        gave_up_line("AbletonLiveMaster.exe", 12),
-        "gave up keeping AbletonLiveMaster.exe (pid 12): something else set it back 5 times in 10 min; it stays as it is until it starts again (what differs from an entry shows in the PC profile check)"
+        rests_line("AbletonLiveMaster.exe", 12),
+        "AbletonLiveMaster.exe (pid 12) rests: something else set it back 5 times within 10 min, the next try is after that time (what differs from an entry shows in the PC profile check)"
     );
 }
 

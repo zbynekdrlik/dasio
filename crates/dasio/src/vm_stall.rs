@@ -24,12 +24,13 @@ pub fn overlaps(span: (u64, u64), stalls: &[(u64, u64)]) -> bool {
 }
 
 /// How many of `ways` (a lost impulse's emit to the next emit) had a host
-/// gap end inside them: after the emit, up to and with the next. A gap that
-/// ended at the emit's own switch came before the impulse left (dasio#114,
-/// the rule the probe's 1 ms gap counter kept before).
+/// gap end inside them: from the emit's own switch up to, not with, the
+/// next emit's. A gap that ended at the emit's own switch took the impulse too:
+/// it is in the first block after the gap, which the device fades in from
+/// nothing (`bridge::Conceal`, dasio#114).
 pub fn ended_within(ways: &[(u64, u64)], ends: &[u64]) -> u64 {
     ways.iter()
-        .filter(|&&(from, to)| ends.iter().any(|&e| from < e && e <= to))
+        .filter(|&&(from, to)| ends.iter().any(|&e| from <= e && e < to))
         .count() as u64
 }
 
@@ -84,12 +85,15 @@ mod tests {
     #[test]
     fn a_gap_counts_for_a_lost_impulse_when_it_ends_on_its_way() {
         let ways = [(1_000, 2_000), (5_000, 6_000)];
-        // Ended at the emit itself: before the impulse left.
-        assert_eq!(ended_within(&ways, &[1_000]), 0);
-        assert_eq!(ended_within(&ways, &[1_001]), 1);
-        // Ended at the next emit's switch: on its way.
-        assert_eq!(ended_within(&ways, &[2_000]), 1);
-        assert_eq!(ended_within(&ways, &[2_001]), 0);
+        // Ended at the emit's own switch: the impulse is in the block that
+        // fades in after the gap (CI 51652855978: back at 1 % of its height).
+        assert_eq!(ended_within(&ways, &[999]), 0);
+        assert_eq!(ended_within(&ways, &[1_000]), 1);
+        // Ended at the next emit's switch: that one's impulse, and one gap
+        // never excuses two.
+        assert_eq!(ended_within(&ways, &[1_999]), 1);
+        assert_eq!(ended_within(&ways, &[2_000]), 0);
+        assert_eq!(ended_within(&[(1_000, 2_000), (2_000, 3_000)], &[2_000]), 1);
         assert_eq!(ended_within(&ways, &[1_500, 5_500]), 2);
         assert_eq!(ended_within(&ways, &[1_500, 1_600]), 1);
         assert_eq!(ended_within(&ways, &[]), 0);
