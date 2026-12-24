@@ -658,7 +658,7 @@ function Set-BundleSums([string]$Dir) {
 $newest = Join-Path $bundles "ci-newest"
 New-AdminOnlyFolder $newest
 Copy-Item -Force (Join-Path $newer "*") $newest
-[System.IO.File]::AppendAllText((Join-Path $newest "dasio_driver.dll"), " ")
+foreach ($file in "dasio_driver.dll", "dtray.exe") { [System.IO.File]::AppendAllText((Join-Path $newest $file), " ") }
 Set-BundleSums $newest
 $binDir = Join-Path $env:ProgramFiles "dasio"
 $dll = Join-Path $binDir "dasio_driver.dll"
@@ -689,6 +689,8 @@ try {
     if (-not $tray.HasExited) { throw "the update left the old dtray running (pid $($tray.Id), dasio#357)" }
     Wait-Until { @(Get-Process dtray -ErrorAction SilentlyContinue).Count -eq 1 } 20 "dtray running again after the update"
     $trayNow = Get-Process dtray
+    if ((Get-FileHash $trayNow.Path).Hash -ne (Get-FileHash (Join-Path $newest "dtray.exe")).Hash) { throw "dtray runs from $($trayNow.Path), which is not the update's" }
+    if (Get-ChildItem $binDir -Filter "dtray*.old-*") { throw "the update left the dtray it moved aside" }
     if ($trayNow.SessionId -ne $daw.SessionId) { throw "dtray came back in session $($trayNow.SessionId), not $($daw.SessionId)" }
     if (Get-ScheduledTask -TaskName "dasio-dtray-*" -ErrorAction SilentlyContinue) { throw "the update left the task it started dtray with" }
     # A loaded driver of another shared-memory protocol would not find the
