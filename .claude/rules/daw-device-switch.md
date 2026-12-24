@@ -71,18 +71,19 @@ A switch is done only when all four steps below are checked.
   (`startup-counts.md`, "What a DAW sees before its device is up"). The DAW
   still gets one reset request when the device comes up; its channel
   count is the same, so it keeps its config.
-- Safe start order for a PC that still has an OLDER driver DLL loaded or
-  installed (`install.ps1 -KeepHeldDriver` kept the old file): start the PC,
+- Safe start order for a PC that still has an OLDER driver DLL installed
+  (before 0.1.194): start the PC,
   wait until dtray shows the instance running, only then start the DAW, and
   check the driver shows its real channel count before changing any
   input. Never save the set or change Input Config if the DAW opened 8 x 8;
   keep a copy of `Preferences.cfg` first.
 - A PC with the NEW service and an OLD driver DLL gets no protection: the
   record is only read by a 0.1.194+ driver. The shm protocol is unchanged
-  (VERSION 6), so the new service and an old held DLL still attach to each
-  other; `install.ps1` now says "the OLD dasio_driver.dll stays loaded" when
-  it keeps one. Read the loaded DLL's hash in the DAW process before
-  trusting a boot.
+  (VERSION 6), so the new service and an old loaded DLL still attach to each
+  other. Which one a DAW runs: a `dasio_driver.dll.old-*` in the
+  program folder that an administrator cannot open for writing is one a DAW
+  still has loaded. Not the hash of the path in the DAW's module list: Windows keeps
+  the path of the load, where the new file is by now.
 - To see which a driver used: its `getErrorMessage` (dtray's Hardware
   Setup, a host's log) starts with `free-run 54x32 block 256 (record)` or
   `free-run 8x8 block 32 (no record|record refused)`.
@@ -118,16 +119,13 @@ A switch is done only when all four steps below are checked.
 
 - After a DAW restart or an Audio Engine toggle, check the instance log for
   `attached=1`, and Ableton's own Start line, before the next step.
-- A new driver DLL reaches a DAW only through an install that runs while
-  no DAW holds the DLL. `install.ps1 -KeepHeldDriver` leaves the OLD file
-  in place, so a later DAW restart alone loads the old DLL again (FOH,
-  11.11.2026: one wasted band Live restart).
-- To deliver it: arm a script that waits for the DLL to be free and then
-  runs `install.ps1` without `-KeepHeldDriver`. It writes `ok` to a done
-  file. The DAW owner (fohmixer on FOH) closes the DAW and starts it again
-  only after `ok`. Then check the loaded DLL's hash in the DAW process
-  against the bundle's (bundles\b0160\deploy-foh-driver.ps1 is the
-  pattern).
+- A new driver DLL reaches a DAW at the DAW's next start, also when the
+  install ran with the DAW open (dasio 1.0.5, dasio#357: the installer moves
+  the loaded file aside and puts the new one in its place). An install with
+  1.0.4 or older and `-KeepHeldDriver` left the OLD file: a DAW restart
+  loaded the old one again (FOH 11.11.2026, the keys notebook 24.12.2026).
+  Compare the installed file's hash with the bundle's before you say that a
+  PC has the new driver.
 - An Audio Engine off/on does not load a new driver. Live keeps
   `dasio_driver.dll` loaded with its engine off (FOH, 10.11.2026). COM
   also keeps a loaded DLL per CLSID, so re-registering another file name

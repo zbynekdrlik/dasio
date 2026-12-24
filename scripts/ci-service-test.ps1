@@ -644,46 +644,84 @@ foreach ($n in $instance, $second) {
     if ((Get-Service "dasio-$n").Status -ne "Running") { throw "dasio-$n is not running after the updates" }
 }
 Write-Output "six updates in turn: no instance ended on its own"
-# A DAW holds the installed driver (it keeps it loaded until it quits): a
-# new driver is refused before anything stops, or kept out with
-# -KeepHeldDriver.
+# A DAW holds the installed driver (it keeps it loaded until it quits). An
+# update with the DAW open (dasio#357, the keys notebook 24.12.2026: three
+# updates, still the driver of the first) puts the new driver in place: the
+# DAW goes on with the one it loaded, its next start loads the new one.
+function Set-BundleSums([string]$Dir) {
+    $sums = Get-Content (Join-Path $Dir "SHA256SUMS") | ForEach-Object {
+        $hash, $file = $_ -split "  ", 2
+        "$((Get-FileHash (Join-Path $Dir $file) -Algorithm SHA256).Hash.ToLower())  $file"
+    }
+    Set-Content -Path (Join-Path $Dir "SHA256SUMS") -Value $sums
+}
 $newest = Join-Path $bundles "ci-newest"
 New-AdminOnlyFolder $newest
 Copy-Item -Force (Join-Path $newer "*") $newest
-[System.IO.File]::AppendAllText((Join-Path $newest "dasio_driver.dll"), " ")
-$sums = Get-Content (Join-Path $newest "SHA256SUMS") | ForEach-Object {
-    $hash, $file = $_ -split "  ", 2
-    "$((Get-FileHash (Join-Path $newest $file) -Algorithm SHA256).Hash.ToLower())  $file"
-}
-Set-Content -Path (Join-Path $newest "SHA256SUMS") -Value $sums
-$dll = Join-Path $env:ProgramFiles "dasio\dasio_driver.dll"
-$held = [System.IO.File]::Open($dll, "Open", "Read", "Read")
+foreach ($file in "dasio_driver.dll", "dtray.exe") { [System.IO.File]::AppendAllText((Join-Path $newest $file), " ") }
+Set-BundleSums $newest
+$binDir = Join-Path $env:ProgramFiles "dasio"
+$dll = Join-Path $binDir "dasio_driver.dll"
+function Get-AsideDrivers { Get-ChildItem $binDir -Filter "dasio_driver.dll.old-*" }
+# The DAW of this test: a process with the installed driver loaded.
+$loaded = Join-Path $work2 "driver-loaded.txt"
+$holder = Join-Path $work2 "hold-driver.ps1"
+Set-Content -Path $holder -Value @'
+param([string]$Dll, [string]$Ready)
+$ErrorActionPreference = "Stop"
+Add-Type -Namespace CI -Name Load -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryW(string path);'
+if ([CI.Load]::LoadLibraryW($Dll) -eq [IntPtr]::Zero) { throw "LoadLibrary: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+Set-Content -Path $Ready -Value "loaded"
+Start-Sleep -Seconds 600
+'@
+$daw = Start-Process powershell.exe -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$holder`" -Dll `"$dll`" -Ready `"$loaded`""
+# dtray runs in the session, as from a user's logon: an update starts it
+# anew from its new file (24.12.2026: it ran on from the file moved aside).
+$tray = Start-Process $dtray -PassThru
 try {
+    Wait-Until { Test-Path $loaded } 60 "the driver loaded in a process"
+    Start-Sleep -Seconds 3
+    if ($tray.HasExited) { throw "dtray does not stay in this session (exit $($tray.ExitCode))" }
+    & (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
+    if ((Get-FileHash $dll).Hash -ne (Get-FileHash (Join-Path $newest "dasio_driver.dll")).Hash) { throw "an update with the driver loaded left the old driver file (dasio#357)" }
+    if ($daw.HasExited) { throw "the update ended the process that has the driver loaded" }
+    if (@(Get-AsideDrivers).Count -ne 1) { throw "$(@(Get-AsideDrivers).Count) drivers moved aside, not the loaded one" }
+    if (-not $tray.HasExited) { throw "the update left the old dtray running (pid $($tray.Id), dasio#357)" }
+    Wait-Until { @(Get-Process dtray -ErrorAction SilentlyContinue).Count -eq 1 } 20 "dtray running again after the update"
+    $trayNow = Get-Process dtray
+    if ((Get-FileHash $trayNow.Path).Hash -ne (Get-FileHash (Join-Path $newest "dtray.exe")).Hash) { throw "dtray runs from $($trayNow.Path), which is not the update's" }
+    if (Get-ChildItem $binDir -Filter "dtray*.old-*") { throw "the update left the dtray it moved aside" }
+    if ($trayNow.SessionId -ne $daw.SessionId) { throw "dtray came back in session $($trayNow.SessionId), not $($daw.SessionId)" }
+    if (Get-ScheduledTask -TaskName "dasio-dtray-*" -ErrorAction SilentlyContinue) { throw "the update left the task it started dtray with" }
+    # A loaded driver of another shared-memory protocol would not find the
+    # new service's memory: refused, also when it is one an EARLIER update
+    # moved aside, so that the installed file itself is free.
+    $other = Join-Path $bundles "ci-protocol"
+    New-AdminOnlyFolder $other
+    Copy-Item -Force (Join-Path $newest "*") $other
+    [System.IO.File]::AppendAllText((Join-Path $other "dasio_driver.dll"), " ")
+    $script99 = Join-Path $other "install.ps1"
+    $text99 = [System.IO.File]::ReadAllText($script99) -replace '(?m)^\$ShmProtocol = \d+', '$$ShmProtocol = 99'
+    if ($text99 -notmatch '(?m)^\$ShmProtocol = 99') { throw "install.ps1's protocol line was not found" }
+    [System.IO.File]::WriteAllText($script99, $text99)
+    Set-BundleSums $other
     $pid2 = (Get-CimInstance Win32_Service -Filter "Name='dasio-$second'").ProcessId
     $refused = $false
-    try { & (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock } catch { $refused = $_.Exception.Message -match "holds" }
-    if (-not $refused) { throw "a new driver over a held one was not refused" }
+    try { & $script99 -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock } catch { $refused = $_.Exception.Message -match "speaks shared-memory protocol \d+; this service speaks 99"; Write-Output "refused: $($_.Exception.Message)" }
+    if (-not $refused) { throw "a new protocol beside a loaded driver was not refused" }
     if ((Get-CimInstance Win32_Service -Filter "Name='dasio-$second'").ProcessId -ne $pid2) { throw "the refused install stopped dasio-$second" }
-    & (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock -KeepHeldDriver
-    if ((Get-FileHash $dll).Hash -ne (Get-FileHash (Join-Path $newer "dasio_driver.dll")).Hash) { throw "the held driver was replaced" }
-    # A held driver of an older shared-memory protocol would not find the new
-    # service's memory: -KeepHeldDriver is refused then.
-    $key = "HKLM:\SOFTWARE\dasio"
-    $proto = (Get-ItemProperty -Path $key -Name ShmProtocol).ShmProtocol
-    Set-ItemProperty -Path $key -Name ShmProtocol -Value 3
-    try {
-        $refused = $false
-        try { & (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock -KeepHeldDriver } catch { $refused = $_.Exception.Message -match "protocol 3" }
-        if (-not $refused) { throw "a held driver of another protocol was kept" }
-    } finally {
-        Set-ItemProperty -Path $key -Name ShmProtocol -Value $proto
-    }
 } finally {
-    $held.Close()
+    Stop-Process -Id $daw.Id -Force -ErrorAction SilentlyContinue
+    Get-Process dtray -ErrorAction SilentlyContinue | Stop-Process -Force
 }
+Wait-Until { $daw.HasExited } 15 "the end of the process that had the driver loaded"
+# The DAW has quit: the next update clears the file it held.
+& (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
+if (@(Get-AsideDrivers).Count) { throw "a later update left the old driver nobody runs" }
+if (Get-Process dtray -ErrorAction SilentlyContinue) { throw "an update started dtray where none ran" }
 $legInstalled = Join-Path $env:ProgramFiles "dasio\dante-leg.ps1"
 if ((Get-FileHash $legInstalled).Hash -ne (Get-FileHash (Join-Path $Bundle "dante-leg.ps1")).Hash) { throw "the install did not put dante-leg.ps1 beside dasio.exe (dasio#298)" }
-Write-Output "a held driver: refused, kept with -KeepHeldDriver, refused across a protocol change"
+Write-Output "an update with the driver loaded: the new driver in place, the process alive, dtray anew, another protocol refused, the old file gone later"
 
 # An install that fails after it stopped the instance (dasio#28 A37/E20):
 # the instance runs again as it was (its binary, config and service

@@ -22,7 +22,7 @@ def body(name):
 
 class InstallCopies(unittest.TestCase):
     def test_retry_is_bounded_logged_fails_loudly_and_retries_only_io(self):
-        b = body("Copy-FileRetry")
+        b = body("Invoke-FileRetry")
         self.assertRegex(b, r"-ge \d+")
         self.assertIn("Write-Warning", b)
         self.assertIn("IOException", b)
@@ -31,7 +31,7 @@ class InstallCopies(unittest.TestCase):
         # Only a sharing or lock violation is a held file: 32 and 33 of the low HResult word.
         self.assertRegex(b, r"HResult -band 0xFFFF")
         self.assertRegex(b, r"-in 32, ?33|-eq 32 -or .* -eq 33")
-        self.assertRegex(b, r'throw "copying ')
+        self.assertRegex(b, r'throw "\$What failed 10 times')
 
     def test_every_other_copy_item_is_a_listed_bare_one(self):
         inside = body("Copy-FileRetry")
@@ -43,7 +43,7 @@ class InstallCopies(unittest.TestCase):
                 )
 
     def test_the_known_targets_go_through_the_retry(self):
-        for needle in (r"Copy-FileRetry .*\$bin\b", r"Copy-FileRetry .*\$instExe", r"Copy-FileRetry \$Saved \$Path", r"Copy-FileRetry .*\$keepExe", r"Copy-FileRetry \$from \$to"):
+        for needle in (r"Copy-FileRetry .*\$bin\b", r"Copy-FileRetry .*\$instExe", r"Copy-FileRetry \$Saved \$Path", r"Copy-FileRetry .*\$keepExe", r"Copy-FileRetry \$From \$To"):
             self.assertRegex(CODE, needle)
 
 
@@ -107,8 +107,10 @@ class RollbackNamesMixedState(unittest.TestCase):
     def test_a_rollback_names_the_instances_left_on_the_new_shared_exe(self):
         # the shared dasio.exe is not rolled back: the paused instances it restarted run it
         # only after the shared copy finished; a failed copy left them on the old exe
-        self.assertRegex(INSTALL, r"foreach \(\$file in \$changed\) \{ Copy-FileRetry \(Join-Path \$here \$file\) \$bin \}\s*\n\s*\$sharedCopied = \$true")
+        self.assertRegex(INSTALL, r"Copy-FileRetry \(Join-Path \$here \"dasio\.exe\"\) \$bin\s*\n\s*\$sharedCopied = \$true")
         self.assertIn("$sharedCopied = $false", INSTALL)
+        # dasio.exe first: one that stays held must not leave a new driver beside the old service.
+        self.assertLess(CODE.index("$sharedCopied = $true"), CODE.index('Install-OverLoaded (Join-Path $here "dasio_driver.dll")'))
         self.assertRegex(INSTALL, r"if \(\$sharedCopied\) \{ \$mixed = ")
         self.assertIn('"; on the new shared dasio.exe: $($onNew -join \', \')"', INSTALL)
         self.assertIn('"; restarted on the old shared dasio.exe: $($onNew -join \', \')"', INSTALL)
@@ -422,16 +424,61 @@ class NicDriverGuard(unittest.TestCase):
 
 
 class DriverFixDelivery(unittest.TestCase):
-    """dasio#269: a driver fix reaches a DAW only through an install run with the DAW closed."""
+    """A driver fix reaches a DAW at its next start, also from an install run with the DAW open (dasio#357)."""
 
-    def test_a_kept_driver_says_the_old_dll_stays_loaded_and_the_fix_waits(self):
-        warn = re.search(r'Write-Warning "kept the OLD installed driver [^"]*"', INSTALL)
-        self.assertIsNotNone(warn)
-        self.assertIn("the OLD dasio_driver.dll stays loaded", warn.group(0))
-        self.assertIn("only after an install run with every DAW closed", warn.group(0))
-        # ... and the install's last line says it again, after the service started.
+    def test_a_loaded_file_is_moved_aside_and_put_back_when_the_copy_fails(self):
+        b = body("Install-OverLoaded")
+        self.assertLess(b.index("Move-Item -LiteralPath $To"), b.index("Copy-FileRetry $From $To"))
+        # A failed copy never leaves the PC without the file, and the failure is still told.
+        self.assertRegex(b, r"catch \{[^}]*Move-Item -LiteralPath \$aside[^}]*\}[^}]*throw")
+        # A file held for a moment (a scanner, a hash) gets the same ten tries as a copy.
+        self.assertRegex(b, r"Invoke-FileRetry \"[^\"]*\" \{ Move-Item -LiteralPath \$To \$aside -ErrorAction Stop \}")
+        # Used for the driver and for dtray's two programs, and for nothing else.
+        self.assertEqual(CODE.count("Install-OverLoaded "), 2)
+
+    def test_a_driver_an_earlier_install_moved_aside_counts_as_loaded(self):
+        # The installed file is free then; a new protocol would leave that DAW silent.
+        b = body("Test-DriverLoaded")
+        self.assertIn('"dasio_driver.dll*"', b)
+        self.assertRegex(b, r"if \(\$loaded -and \$protocol -ne \$ShmProtocol\) \{\s*throw")
+        # Before anything stops, and again before the swap: a DAW may have been opened in between.
+        first, second = [m.start() for m in re.finditer(r"\$dllLoaded = Test-DriverLoaded ", CODE)]
+        self.assertLess(first, CODE.index("Stop-Service"))
+        self.assertLess(second, CODE.index('Install-OverLoaded (Join-Path $here "dasio_driver.dll")'))
+        self.assertGreater(second, CODE.index("Stop-Service"))
+
+    def test_a_failed_install_says_that_the_new_driver_stays(self):
+        self.assertRegex(CODE, r"if \(\$driverNew\) \{ \$mixed \+= ")
+
+    def test_no_install_leaves_the_old_driver_file(self):
+        self.assertNotIn("KeepHeldDriver", INSTALL)
+        self.assertNotIn("NOT updated", INSTALL)
         end = INSTALL[INSTALL.index('installed and started ($instExeName)"') :]
-        self.assertRegex(end, r"if \(\$dllHeld\) \{\s*\n\s*Write-Output \"the driver is NOT updated: the OLD dasio_driver\.dll stays loaded")
+        self.assertRegex(end, r"if \(\$dllLoaded\) \{\s*\n\s*Write-Output \"[^\"]*its next start loads the installed one")
+
+    def test_a_running_dtray_is_started_anew_from_its_new_file(self):
+        b = body("Restart-Dtray")
+        # In its own session with its own user's token: the install runs as SYSTEM.
+        self.assertIn("-LogonType Interactive", b)
+        self.assertIn("GetOwner", b)
+        # A task left at its defaults ends the program on battery and after three days.
+        for needle in ("-DontStopIfGoingOnBatteries", "-AllowStartIfOnBatteries", "-ExecutionTimeLimit ([TimeSpan]::Zero)"):
+            self.assertIn(needle, b)
+        self.assertRegex(b, r"finally \{[^}]*Unregister-ScheduledTask")
+        # These are functions of a module, which do not see this script's "Stop": without it a failed
+        # registration would end dtray and not bring it back.
+        self.assertRegex(b, r"Register-ScheduledTask [^\n]*-ErrorAction Stop")
+        self.assertRegex(b, r"Start-ScheduledTask [^\n]*-ErrorAction Stop")
+        # The settings window a DAW opened is a dtray process too: it is not ours to end, and it must not
+        # pass for the new tray in the wait either (one reader for both).
+        self.assertIn("-notmatch '--settings'", body("Get-OurTray"))
+        self.assertEqual(b.count("Get-OurTray"), 2)
+        self.assertRegex(b, r"\$_\.SessionId -eq \$old\.SessionId -and \$_\.ProcessId -ne \$old\.ProcessId")
+        self.assertNotIn("Get-Process", b)
+        # After the new file is in place and the instance runs again (a stopped one would show as a fault); a failure only warns.
+        self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('installed and started ($instExeName)"'))
+        self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('"dtray.exe", "dtray-cli.exe"'))
+        self.assertIn("Write-Warning", b)
 
     def test_an_uninstall_removes_the_shape_record_of_the_instance_number(self):
         # A reused instance number must not show a DAW the last device's shape.
