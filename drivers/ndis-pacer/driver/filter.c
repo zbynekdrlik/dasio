@@ -30,6 +30,8 @@ static EXT_CALLBACK ktxTimer;
 static KDEFERRED_ROUTINE rxdDpc;
 static VOID rxdDrop(_In_ PMS_FILTER Filter);
 static VOID rxdReadRegistry(_In_ PUNICODE_STRING RegistryPath);
+static VOID nicThreadSeen(_In_ PMS_FILTER Filter, _Inout_ PULONG64 Id);
+static VOID nicThreadsRestore(_In_ PMS_FILTER Filter);
 static VOID ktxSetup(_In_ PMS_FILTER Filter, _In_ PNDIS_FILTER_ATTACH_PARAMETERS AttachParameters);
 static VOID ktxTeardown(_In_ PMS_FILTER Filter);
 static VOID ktxDone(_In_ PMS_FILTER Filter, _In_ PNET_BUFFER_LIST Nbl, _In_ BOOLEAN DispatchLevel);
@@ -104,7 +106,7 @@ Return Value:
 
     // Deferred receive from the service's Parameters key (RxdEnable,
     // RxdCpu), before any attach applies it; media TX's TxMaxOut and
-    // kernel RX's RxRingEnable from the same key.
+    // kernel RX's RxRingEnable and NicThreadPriority from the same key.
     rxdReadRegistry(RegistryPath);
 
     FilterDriverObject = DriverObject;
@@ -508,6 +510,9 @@ N.B.: When the filter is in Pausing state, it can still process OID requests,
     // Kernel RX: every ring is detached (Pausing is set: none attaches
     // again); dasio reopens after the restart.
     rxRingDetachAll(pFilter);
+    // The card's threads get their own priority back (Pausing is set: none
+    // is raised again before the restart).
+    nicThreadsRestore(pFilter);
 
     //
     // Do whatever work is required to bring the filter into the Paused state.
@@ -2030,6 +2035,11 @@ Routine Description:
     PNET_BUFFER_LIST   Own;
     PNET_BUFFER_LIST   Others;
 
+    // First: once the last own frame is home the context may go.
+    if (NicThreadPriority != 0)
+    {
+        nicThreadSeen(pFilter, &pFilter->NicThreadTxId);
+    }
     Ctx.Filter = pFilter;
     Ctx.DispatchLevel = NDIS_TEST_SEND_COMPLETE_AT_DISPATCH_LEVEL(SendCompleteFlags) ? TRUE : FALSE;
     Ctx.UpFlags = SendCompleteFlags & ~NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL;
@@ -2247,6 +2257,150 @@ Arguments:
 }
 
 
+// The threads that move the card's packets go before every app thread
+// (dasio#24). A NetAdapterCx driver indicates receives and completes sends
+// from worker threads of the System process, at priority 8: an app's audio
+// threads push them off their CPU, and the card's few ms of buffers run
+// full meanwhile. Nothing outside such a thread may change it (OpenThread is
+// refused, also for SYSTEM), so it happens here, inside it. `Id` is the
+// status field that names the last thread raised on this path.
+//
+// A driver that works in a DPC never comes past the first checks, nor does
+// an app's thread. NicThreadPriority is for a NetAdapterCx card only:
+// rt640x64 completes sends inside the sending thread, so there a system
+// thread that sends a lot (a file server's) would be raised instead.
+//
+// KeSetPriorityThread (up to DISPATCH_LEVEL by its header) sets the running
+// priority, not the thread's base. Windows is not documented to leave it,
+// so each raised thread sets it again every NIC_THREAD_CHECK calls, and
+// NicThreadsAgain counts when it was needed.
+#define NIC_THREAD_CHECK            1024u
+
+// At least NicThreadPriority; one above it keeps its own. Returns what it
+// was. For the current thread.
+static KPRIORITY
+nicThreadRaise(
+    _In_ PKTHREAD Thread
+    )
+{
+    KPRIORITY Was = KeSetPriorityThread(Thread, (KPRIORITY)NicThreadPriority);
+    if (Was > (KPRIORITY)NicThreadPriority)
+    {
+        KeSetPriorityThread(Thread, Was);
+    }
+    return Was;
+}
+
+// Whether a raised thread still runs (a wait of zero: up to DISPATCH_LEVEL).
+_Use_decl_annotations_
+BOOLEAN
+nicThreadLives(
+    PKTHREAD Thread
+    )
+{
+    LARGE_INTEGER Zero;
+
+    Zero.QuadPart = 0;
+    return KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, &Zero) != STATUS_SUCCESS;
+}
+
+static VOID
+nicThreadSeen(
+    _In_ PMS_FILTER Filter,
+    _Inout_ PULONG64 Id
+    )
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKTHREAD Ended = NULL;
+    PNIC_THREAD Free = NULL;
+    BOOLEAN Dispatch = KeGetCurrentIrql() == DISPATCH_LEVEL;
+    ULONG i;
+
+    if ((Dispatch && KeIsExecutingDpc()) || PsGetCurrentProcess() != PsInitialSystemProcess)
+    {
+        return;
+    }
+    for (i = 0; i < PACER_NIC_THREADS; i++)
+    {
+        PNIC_THREAD Slot = &Filter->NicThread[i];
+        if (Slot->Thread != Thread)
+        {
+            continue;
+        }
+        if (++Slot->Calls % NIC_THREAD_CHECK == 0)
+        {
+            FILTER_ACQUIRE_LOCK(&Filter->Lock, Dispatch);
+            // Not after a pause gave it its own priority back.
+            if (Slot->Thread == Thread && nicThreadRaise(Thread) < (KPRIORITY)NicThreadPriority)
+            {
+                Filter->NicThreadsAgain++;
+            }
+            FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
+        }
+        return;
+    }
+
+    FILTER_ACQUIRE_LOCK(&Filter->Lock, Dispatch);
+    if (Filter->State == FilterRunning &&
+        pacer_nic_thread_due(&Filter->NicThreadCounts, (ULONG64)(ULONG_PTR)Thread, KeQueryInterruptTime()))
+    {
+        // A thread that ended leaves its slot: a card that slept gets new
+        // threads, and NDIS need not pause the filter for that.
+        for (i = 0; i < PACER_NIC_THREADS && Free == NULL; i++)
+        {
+            if (Filter->NicThread[i].Thread == NULL || !nicThreadLives(Filter->NicThread[i].Thread))
+            {
+                Free = &Filter->NicThread[i];
+            }
+        }
+        if (Free != NULL)
+        {
+            Ended = Free->Thread;
+            ObReferenceObject(Thread);
+            Free->Before = nicThreadRaise(Thread);
+            Free->Calls = 0;
+            Free->Thread = Thread;
+            *Id = (ULONG64)(ULONG_PTR)PsGetCurrentThreadId();
+        }
+    }
+    FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
+    if (Ended != NULL)
+    {
+        // At DISPATCH_LEVEL this may not be the one that frees it.
+        ObDereferenceObjectDeferDelete(Ended);
+    }
+}
+
+// Every raised thread gets its own priority back (a pause; the restart
+// counts and raises anew). PASSIVE_LEVEL.
+static VOID
+nicThreadsRestore(
+    _In_ PMS_FILTER Filter
+    )
+{
+    NIC_THREAD Raised[PACER_NIC_THREADS];
+    BOOLEAN bFalse = FALSE;
+    ULONG i;
+
+    FILTER_ACQUIRE_LOCK(&Filter->Lock, bFalse);
+    for (i = 0; i < PACER_NIC_THREADS; i++)
+    {
+        Raised[i] = Filter->NicThread[i];
+        Filter->NicThread[i].Thread = NULL;
+    }
+    Filter->NicThreadRxId = 0;
+    Filter->NicThreadTxId = 0;
+    FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
+    for (i = 0; i < PACER_NIC_THREADS; i++)
+    {
+        if (Raised[i].Thread != NULL)
+        {
+            KeSetPriorityThread(Raised[i].Thread, Raised[i].Before);
+            ObDereferenceObject(Raised[i].Thread);
+        }
+    }
+}
+
 _Use_decl_annotations_
 VOID
 FilterReceiveNetBufferLists(
@@ -2297,6 +2451,10 @@ N.B.: It is important to check the ReceiveFlags in NDIS_TEST_RECEIVE_CANNOT_PEND
     {
 
         DispatchLevel = NDIS_TEST_RECEIVE_AT_DISPATCH_LEVEL(ReceiveFlags);
+        if (NicThreadPriority != 0)
+        {
+            nicThreadSeen(pFilter, &pFilter->NicThreadRxId);
+        }
 #if DBG
         FILTER_ACQUIRE_LOCK(&pFilter->Lock, DispatchLevel);
 
@@ -3240,6 +3398,7 @@ ktxDone(
 
 ULONG RxdEnable = 0;
 LONG RxdCpuSetting = -1;
+ULONG NicThreadPriority = 0;
 ULONG ParamBadSetting = 0;
 
 // Points a DPC at a CPU; FALSE when the PC has no such CPU.
@@ -3382,7 +3541,8 @@ paramRead(
     _Out_ ULONG *Value
     )
 {
-    static const PCWSTR Names[PACER_PARAM_COUNT] = { L"RxdEnable", L"RxdCpu", L"TxMaxOut", L"RxRingEnable" };
+    static const PCWSTR Names[PACER_PARAM_COUNT] = { L"RxdEnable", L"RxdCpu", L"TxMaxOut", L"RxRingEnable",
+                                                      L"NicThreadPriority" };
     RTL_QUERY_REGISTRY_TABLE Table[3];
     ULONG Read = 0;
     NTSTATUS Status;
@@ -3412,9 +3572,10 @@ paramRead(
     return PACER_PARAM_BAD;
 }
 
-// RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut and
-// RxRingEnable from <service>\Parameters, each read on its own. Missing
-// key or values: rxd and the RX ring off, RxdCpu -1, TxMaxOut 200; an
+// RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut,
+// RxRingEnable and NicThreadPriority from <service>\Parameters, each read on
+// its own. Missing key or values: rxd and the RX ring off, RxdCpu -1,
+// TxMaxOut 200, the card's threads left at their own priority; an
 // unreadable or invalid value keeps only its own default and is logged.
 static VOID
 rxdReadRegistry(
@@ -3446,6 +3607,8 @@ rxdReadRegistry(
     TxMaxOutSetting = Params.tx_max_out;
     // Kernel RX (rxring.c): off while 0 or missing (any other value is on).
     RxRingEnable = Params.rx_ring_enable;
+    // The card's own threads (nicThreadSeen): 0 leaves them alone.
+    NicThreadPriority = Params.nic_thread_priority;
     // What could not be read or was invalid, for rxd.ps1 status (ParamBad),
     // and in the debug log (an unreadable type is also logged by paramRead).
     ParamBadSetting = Params.bad;

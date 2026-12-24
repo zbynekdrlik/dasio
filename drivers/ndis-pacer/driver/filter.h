@@ -325,6 +325,15 @@ typedef struct _PACER_ENTRY
 // Waiting sends at most; with a full ring a send goes down unpaced.
 #define PACER_RING_SIZE             4096u
 
+// One of the card's own threads, raised (filter.c, nicThreadSeen): it holds
+// a reference, the priority it had, and its calls since.
+typedef struct _NIC_THREAD
+{
+    PKTHREAD    Thread;
+    KPRIORITY   Before;
+    ULONG       Calls;
+} NIC_THREAD, *PNIC_THREAD;
+
 typedef struct _MS_FILTER
 {
     LIST_ENTRY                     FilterModuleLink;
@@ -463,6 +472,17 @@ typedef struct _MS_FILTER
     ULONG64                         RxdDpcRuns;
     ULONG64                         RxdMaxBatch;
     ULONG64                         RxdDropped;
+    // The card's own threads (dasio#24, nicThreadSeen): the counts of the
+    // candidates, the ones raised to NicThreadPriority (Thread NULL = free),
+    // the last one raised in a receive and in a send completion, and how
+    // often one was found below that priority later and raised again.
+    // Written under Lock; Thread is also compared, and Calls counted, by
+    // the thread itself without it.
+    struct pacer_nic_threads        NicThreadCounts;
+    NIC_THREAD                      NicThread[PACER_NIC_THREADS];
+    ULONG64                         NicThreadRxId;
+    ULONG64                         NicThreadTxId;
+    ULONG64                         NicThreadsAgain;
 
     // dasio kernel RX (rxring.c): the rings attached to this adapter,
     // under their own lock.
@@ -510,8 +530,13 @@ NTSTATUS txSendAtDispatch(_In_ PMS_FILTER Filter, _In_ ULONG Tag, _In_reads_byte
 // each filter's Lock; the DPC's target CPU is set outside any lock.
 extern ULONG RxdEnable;
 extern LONG RxdCpuSetting;
+// The priority the card's own threads get (Parameters NicThreadPriority:
+// PACER_NIC_PRIORITY_MIN..MAX, 0 = their own), read at load.
+extern ULONG NicThreadPriority;
+_IRQL_requires_max_(DISPATCH_LEVEL)
+BOOLEAN nicThreadLives(_In_ PKTHREAD Thread);
 // The Parameters values that were there but unreadable or invalid at load (bit per
-// enum pacer_param: RxdEnable, RxdCpu, TxMaxOut, RxRingEnable), in
+// enum pacer_param: RxdEnable, RxdCpu, TxMaxOut, RxRingEnable, NicThreadPriority), in
 // DASIO_RXD_STATUS.ParamBad.
 extern ULONG ParamBadSetting;
 VOID rxdApply(_In_ PMS_FILTER Filter);

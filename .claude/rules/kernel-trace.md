@@ -25,6 +25,11 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - Not tracerpt: 3.8 MB/s of CSV (14 min for 231 MB). `etl-cut.ps1` uses the ETW consumer API from PowerShell
   (the offsets of EVENT_TRACE_LOGFILEW it uses: callback at 424, mode at 28). Verified by the header read-back in
   the summary: cpus, pointer size, perf_freq. If these look wrong, the offsets are wrong; do not trust the rows.
+- A trace that ran for hours has its own clock: it does not follow the corrections of the system clock (mbc, 24.12.2026:
+  1.37 s behind after 4 h 53 min, dasio#24; the first cut at the log's time showed the wrong moment and a wrong cause).
+  Tie it down before you read: cut 2-3 s, take the bursts of dasio's 100 ms loop (the thread that wakes every ~100.4 ms)
+  and match them to its log lines; the first run of `wpr.exe` = the save, just after the trigger's logged time.
+- Whose loss is it: a flow of another sender that arrives on time at the same card proves PC, card and port innocent.
 - Stack profile `dasio-csw-stk.wprp`: 1.5 GB ring, heavy, seconds only. `etl-cut.ps1` writes K rows only for
   threads whose last wait was WrResource.
 

@@ -495,6 +495,7 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
     out->rxd_cpu = -1;
     out->tx_max_out = fallback;
     out->rx_ring_enable = 0;
+    out->nic_thread_priority = 0;
     out->bad = 0;
     for (which = 0; which < PACER_PARAM_COUNT; which++) {
         uint32_t v = 0;
@@ -520,11 +521,50 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
                 out->tx_max_out = v;
             }
             break;
-        default:
+        case PACER_PARAM_RX_RING_ENABLE:
             out->rx_ring_enable = v != 0;
+            break;
+        default:
+            if (v == 0 || (v >= PACER_NIC_PRIORITY_MIN && v <= PACER_NIC_PRIORITY_MAX)) {
+                out->nic_thread_priority = v;
+            } else {
+                out->bad |= 1u << which;
+            }
             break;
         }
     }
+}
+
+int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t now_100ns)
+{
+    uint32_t i;
+    uint32_t at = PACER_NIC_THREADS;
+
+    /* Its own slot; else the first one that is free or whose window is
+     * over. */
+    for (i = 0; i < PACER_NIC_THREADS; i++) {
+        if (s->slot[i].thread == thread) {
+            at = i;
+            break;
+        }
+        if (at == PACER_NIC_THREADS &&
+            (s->slot[i].thread == 0 || now_100ns - s->slot[i].since_100ns > PACER_NIC_THREAD_WINDOW_100NS)) {
+            at = i;
+        }
+    }
+    if (at == PACER_NIC_THREADS) {
+        return 0;
+    }
+    if (s->slot[at].thread != thread || now_100ns - s->slot[at].since_100ns > PACER_NIC_THREAD_WINDOW_100NS) {
+        s->slot[at].thread = thread;
+        s->slot[at].since_100ns = now_100ns;
+        s->slot[at].count = 0;
+    }
+    if (++s->slot[at].count < PACER_NIC_THREAD_CALLS) {
+        return 0;
+    }
+    s->slot[at].thread = 0;
+    return 1;
 }
 
 int32_t pacer_tx_tag(uint32_t word)

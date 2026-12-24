@@ -533,6 +533,7 @@ FilterDeviceIoControl(
             {
                 PDASIO_RXD_STATUS Out;
                 BOOLEAN bTrue = TRUE;
+                ULONG Raised;
                 pFilter = CONTAINING_RECORD(Link, MS_FILTER, FilterModuleLink);
                 if (InfoLength + (ULONG)sizeof(DASIO_RXD_STATUS) > OutputBufferLength)
                 {
@@ -553,6 +554,18 @@ FilterDeviceIoControl(
                 Out->Dropped = pFilter->RxdDropped;
                 Out->Priority = pFilter->RxdPriority;
                 Out->ParamBad = ParamBadSetting;
+                Out->NicThreadWanted = NicThreadPriority;
+                Out->NicThreads = 0;
+                for (Raised = 0; Raised < PACER_NIC_THREADS; Raised++)
+                {
+                    if (pFilter->NicThread[Raised].Thread != NULL && nicThreadLives(pFilter->NicThread[Raised].Thread))
+                    {
+                        Out->NicThreads++;
+                    }
+                }
+                Out->NicThreadRxId = pFilter->NicThreadRxId;
+                Out->NicThreadTxId = pFilter->NicThreadTxId;
+                Out->NicThreadsAgain = pFilter->NicThreadsAgain;
                 FILTER_RELEASE_LOCK(&pFilter->Lock, bTrue);
                 InfoLength += (ULONG)sizeof(DASIO_RXD_STATUS);
             }
