@@ -109,6 +109,8 @@ class RollbackNamesMixedState(unittest.TestCase):
         # only after the shared copy finished; a failed copy left them on the old exe
         self.assertRegex(INSTALL, r"Copy-FileRetry \(Join-Path \$here \"dasio\.exe\"\) \$bin\s*\n\s*\$sharedCopied = \$true")
         self.assertIn("$sharedCopied = $false", INSTALL)
+        # dasio.exe first: one that stays held must not leave a new driver beside the old service.
+        self.assertLess(CODE.index("$sharedCopied = $true"), CODE.index('Install-OverLoaded (Join-Path $here "dasio_driver.dll")'))
         self.assertRegex(INSTALL, r"if \(\$sharedCopied\) \{ \$mixed = ")
         self.assertIn('"; on the new shared dasio.exe: $($onNew -join \', \')"', INSTALL)
         self.assertIn('"; restarted on the old shared dasio.exe: $($onNew -join \', \')"', INSTALL)
@@ -467,8 +469,12 @@ class DriverFixDelivery(unittest.TestCase):
         # registration would end dtray and not bring it back.
         self.assertRegex(b, r"Register-ScheduledTask [^\n]*-ErrorAction Stop")
         self.assertRegex(b, r"Start-ScheduledTask [^\n]*-ErrorAction Stop")
-        # The settings window a DAW opened is a dtray process too: it is not ours to end.
-        self.assertIn("-notmatch '--settings'", b)
+        # The settings window a DAW opened is a dtray process too: it is not ours to end, and it must not
+        # pass for the new tray in the wait either (one reader for both).
+        self.assertIn("-notmatch '--settings'", body("Get-OurTray"))
+        self.assertEqual(b.count("Get-OurTray"), 2)
+        self.assertRegex(b, r"\$_\.SessionId -eq \$old\.SessionId -and \$_\.ProcessId -ne \$old\.ProcessId")
+        self.assertNotIn("Get-Process", b)
         # After the new file is in place and the instance runs again (a stopped one would show as a fault); a failure only warns.
         self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('installed and started ($instExeName)"'))
         self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('"dtray.exe", "dtray-cli.exe"'))
