@@ -1250,3 +1250,48 @@ fn check_names_the_processes_the_catch_all_does_not_hold_in_one_line() {
         "{text}"
     );
 }
+
+/// `powercfg <args>` of the runner; its output.
+fn powercfg(args: &[&str]) -> String {
+    let out = Command::new("powercfg").args(args).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "powercfg {args:?}: {text}");
+    text
+}
+
+#[test]
+fn the_keeper_puts_the_pinned_power_plan_back() {
+    // dasio#348: Process Lasso switched the songs PC to Balanced when
+    // Resolume closed. A copy of the runner's own plan is the pinned one.
+    use dasio::pc_profile::{
+        parse,
+        plan_hold::{PlanHold, Plans},
+        windows::plan::Windows,
+    };
+    let before = Windows.active().unwrap();
+    let copy = "da510348-0000-4000-8000-000000000348";
+    powercfg(&["/duplicatescheme", &before, copy]);
+    let p = parse(&format!(
+        "name = \"ci\"\n[[registry]]\nkey = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes'\nname = \"ActivePowerScheme\"\nstring = \"{copy}\"\n"
+    ))
+    .unwrap();
+    let mut hold = PlanHold::default();
+    let line = hold.pass(&p, &Windows, 0);
+    let (active, shown) = (Windows.active(), powercfg(&["/getactivescheme"]));
+    let again = hold.pass(&p, &Windows, 2_000);
+    powercfg(&["/setactive", &before]);
+    powercfg(&["/delete", copy]);
+    let gone = hold.pass(&p, &Windows, 4_000);
+    let left = Windows.active();
+    assert_eq!(
+        line,
+        Some(format!("kept the power plan: {before} -> {copy}"))
+    );
+    assert_eq!(active, Ok(copy.to_string()));
+    assert!(shown.contains(copy), "{shown}");
+    assert_eq!(again, None);
+    // A plan that is not there is said, and the PC stays on the one it has.
+    let gone = gone.expect("a pinned plan that is gone is said");
+    assert!(gone.contains("is not active"), "{gone}");
+    assert_eq!(left, Ok(before));
+}

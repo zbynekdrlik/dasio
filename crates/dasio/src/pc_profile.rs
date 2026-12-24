@@ -86,6 +86,7 @@ pub mod nic_driver;
 pub mod nic_restart;
 pub mod nic_standard;
 mod os_text;
+pub mod plan_hold;
 pub(crate) mod power;
 mod process;
 pub mod reserved;
@@ -640,7 +641,7 @@ fn parse_with(text: &str, need_nic_guid: bool) -> Result<Profile, String> {
             }
         }
     }
-    if let Some(why) = keep::others_invalid(&p) {
+    if let Some(why) = keep::others_invalid(&p).or_else(|| power::invalid(&p)) {
         return Err(why);
     }
     for d in &p.disk {
@@ -736,6 +737,10 @@ fn holds(key: &str, found: &Value, want: &Value) -> bool {
     match (found, want) {
         (Value::Dword(d), Value::String(s)) => {
             key.eq_ignore_ascii_case("{nic_class}") && *s == d.to_string()
+        }
+        // The active power plan's GUID, in either case (dasio#348).
+        (Value::String(f), Value::String(w)) => {
+            key.eq_ignore_ascii_case(power::SCHEMES) && f.eq_ignore_ascii_case(w)
         }
         _ => false,
     }
@@ -846,6 +851,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
             must: e.must,
         });
     }
+    out.extend(power::unpinned(p, r));
     // A file that cannot be read is one problem, not one per key: a PC
     // without Process Lasso shows it once (dasio#128).
     let mut unreadable: Vec<&str> = Vec::new();
@@ -1053,6 +1059,9 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
     // A device list that cannot be read plans nothing for its entries (the
     // check names it).
     let (registry, _) = device_keys::expand(&p.registry, r);
+    // With another plan active, every value of the plan is set again once
+    // the pinned one is (dasio#348).
+    let switch = power::other_plan_active(p, r);
     for e in &registry {
         let Some(want) = want_reg(e) else { continue };
         if !applies(e, r) || e.check_only || driver_owned(&e.key, &e.name) || nic_unread(e, r) {
@@ -1063,7 +1072,7 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
             Ok(None) => e.absent_ok,
             Err(_) => false,
         };
-        if !fine {
+        if !fine || (switch && power_setting(&e.key, &e.name).is_some()) {
             out.push(Action::Reg {
                 key: e.key.clone(),
                 name: e.name.clone(),
@@ -1071,6 +1080,8 @@ pub fn plan(p: &Profile, r: &dyn Reader) -> Vec<Action> {
             });
         }
     }
+    // The pinned plan first: powercfg sets the values of the active one.
+    out.sort_by_key(|a| !power::activates(a));
     // A file that cannot be read gets one write (it says why it fails),
     // not one per key (dasio#128).
     let mut unreadable: Vec<&str> = Vec::new();
@@ -1114,9 +1125,7 @@ pub fn takes_effect(a: &Action) -> &'static str {
         }
         // apply sets a power-plan value with powercfg and activates the
         // plan (dasio#128).
-        a if powercfg_commands(a).is_some() => {
-            "nothing more (apply ran powercfg /setactive scheme_current)"
-        }
+        a if powercfg_commands(a).is_some() => "nothing more (apply ran powercfg /setactive)",
         Action::Reg { key, .. } if key.contains("{active_scheme}") => {
             "powercfg /setactive of the active plan (install.ps1 runs it) or a reboot"
         }

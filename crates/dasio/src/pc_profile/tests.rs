@@ -23,6 +23,7 @@ mod nic_driver_kind;
 mod nic_driver_must;
 mod nic_restart;
 mod nic_standard;
+mod plan_hold;
 mod power;
 mod process_integrity;
 mod reserved;

@@ -172,6 +172,14 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   out; no swap file at all would crash a Live that has grown to 65 GB). Crash dumps then need their own file, `DedicatedDumpFile` and
   `DumpFileSize`. It holds from the next boot; `Win32_PageFileUsage` must then show 16 MB. The three entries are in FOH's site
   profile, not in the baseline: FOH is the only Windows 10 PC, and Windows 11 (mbc) keeps the memory.
+- **Every PC's site profile pins its power plan** (dasio#348): a `[[registry]]` entry for `…\Power\User\PowerSchemes`,
+  `ActivePowerScheme`, with the plan's GUID (`powercfg /list`). `apply` activates it, `dasio-pc-keep` puts it back within 2 s
+  (`pc-keep.log`: `kept the power plan`), and a profile without it is a problem of the check. Without it the plan is whatever the last
+  program chose: Process Lasso's gaming mode (`AutomaticGamingModeProcessPaths`) put songs-snv on Balanced when Resolume closed, and
+  the card's audio came 6 ms after sending instead of 0.6. To try another plan by hand, change the pin first.
+- **"Display off" is standby on our PCs** (S0 only, `powercfg /a`): the plan's display timeout starts Modern Standby and the lock screen
+  (System log: Kernel-Power 506 "Idle Timeout"). While a PC is locked Windows uses a second, hidden timeout of 30 to 60 s
+  (`8ec4b3a5-…`, visible with `powercfg /qh`). The baseline holds both at 0, on mains and on battery.
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.
