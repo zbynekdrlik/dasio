@@ -110,6 +110,8 @@ this order (mbc, 19.12.2026, dasio#24):
    JSON line carries a local time with its offset and, at the run's end,
    its `outcome` (mbc, the 18.12 run at 22:09:03+01:00: `noop`,
    done-for-today). Never open `fleetbackup\secrets`.
+   On FOH the end of a run over about 24 minutes costs band Live 1-5 blocks within a second of
+   `restic backup finished` (18., 21. and 24.12.2026; asked of the backup's owner, airuleset issue 1544).
 6. The closed-lid watch (UTC):
    `C:\Program Files\dasio\closed-lid\closed-lid.log`.
 
