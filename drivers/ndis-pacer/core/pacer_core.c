@@ -495,6 +495,7 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
     out->rxd_cpu = -1;
     out->tx_max_out = fallback;
     out->rx_ring_enable = 0;
+    out->rx_thread_priority = 0;
     out->bad = 0;
     for (which = 0; which < PACER_PARAM_COUNT; which++) {
         uint32_t v = 0;
@@ -520,11 +521,21 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
                 out->tx_max_out = v;
             }
             break;
-        default:
+        case PACER_PARAM_RX_RING_ENABLE:
             out->rx_ring_enable = v != 0;
+            break;
+        default:
             break;
         }
     }
+}
+
+int pacer_rx_thread_due(struct pacer_rx_thread *s, uint64_t thread, uint64_t now_100ns)
+{
+    (void)s;
+    (void)thread;
+    (void)now_100ns;
+    return 0;
 }
 
 int32_t pacer_tx_tag(uint32_t word)

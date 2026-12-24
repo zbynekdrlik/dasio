@@ -965,6 +965,7 @@ static void params(void)
     memset(&p, 0x5A, sizeof p);
     pacer_params_read(fake_read, &f, 4096, &p);
     CHECK(p.rxd_enable == 0 && p.rxd_cpu == -1 && p.tx_max_out == 200 && p.rx_ring_enable == 0 && p.bad == 0);
+    CHECK(p.rx_thread_priority == 0);
     for (i = 0; i < PACER_PARAM_COUNT; i++) {
         CHECK(f.calls[i] == 1);
     }
@@ -977,8 +978,10 @@ static void params(void)
     f.value[PACER_PARAM_RXD_CPU] = 3;
     f.value[PACER_PARAM_TX_MAX_OUT] = 200;
     f.value[PACER_PARAM_RX_RING_ENABLE] = 1;
+    f.value[PACER_PARAM_RX_THREAD_PRIORITY] = 16;
     pacer_params_read(fake_read, &f, 4096, &p);
     CHECK(p.rxd_enable == 1 && p.rxd_cpu == 3 && p.tx_max_out == 200 && p.rx_ring_enable == 1 && p.bad == 0);
+    CHECK(p.rx_thread_priority == 16);
 
     /* A REG_SZ RxRingEnable: only kernel RX stays off; rxd, its CPU and
      * the TX bound are read as ever (dasio#27). */
@@ -1044,6 +1047,107 @@ static void params(void)
     CHECK(p.rxd_enable == 0 && p.tx_max_out == 200 && p.bad == 0);
 }
 
+/* RxThreadPriority (dasio#24): 0 and 16..23 as they are, anything else is
+ * 0 and flagged; an unreadable one keeps 0 and touches no other value. */
+static void param_rx_thread(void)
+{
+    static const struct {
+        uint32_t value;
+        uint32_t want;
+        int bad;
+    } t[] = {
+        { 0, 0, 0 },   { 1, 0, 1 },   { 8, 0, 1 },   { 15, 0, 1 }, { 16, 16, 0 },
+        { 23, 23, 0 }, { 24, 0, 1 },  { 31, 0, 1 },  { 0xFFFFFFFFu, 0, 1 },
+    };
+    struct fake_params f;
+    struct pacer_params p;
+    size_t i;
+
+    memset(&f, 0, sizeof f);
+    f.result[PACER_PARAM_RX_THREAD_PRIORITY] = PACER_PARAM_READ;
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        f.value[PACER_PARAM_RX_THREAD_PRIORITY] = t[i].value;
+        memset(&p, 0x5A, sizeof p);
+        pacer_params_read(fake_read, &f, 4096, &p);
+        CHECK(p.rx_thread_priority == t[i].want);
+        CHECK(p.bad == (t[i].bad ? 1u << PACER_PARAM_RX_THREAD_PRIORITY : 0u));
+        CHECK(p.rx_ring_enable == 0 && p.tx_max_out == 200);
+    }
+    f.result[PACER_PARAM_RX_THREAD_PRIORITY] = PACER_PARAM_BAD;
+    f.result[PACER_PARAM_RX_RING_ENABLE] = PACER_PARAM_READ;
+    f.value[PACER_PARAM_RX_RING_ENABLE] = 1;
+    pacer_params_read(fake_read, &f, 4096, &p);
+    CHECK(p.rx_thread_priority == 0 && p.rx_ring_enable == 1);
+    CHECK(p.bad == 1u << PACER_PARAM_RX_THREAD_PRIORITY);
+}
+
+/* How many of `n` indications of `thread`, `step` apart from `*now` on,
+ * are due. */
+static uint32_t rx_thread_run(struct pacer_rx_thread *s, uint64_t thread, uint64_t *now, uint64_t step, uint32_t n)
+{
+    uint32_t due = 0;
+    while (n--) {
+        due += (uint32_t)pacer_rx_thread_due(s, thread, *now);
+        *now += step;
+    }
+    return due;
+}
+
+/* The thread that brings a card's packets (dasio#24): known by 1000
+ * indications of its own within one second. */
+static void rx_thread(void)
+{
+    const uint32_t n = PACER_RX_THREAD_INDICATIONS;
+    const uint64_t second = PACER_RX_THREAD_WINDOW_100NS;
+    struct pacer_rx_thread s;
+    uint64_t now = 5;
+    uint32_t i;
+
+    CHECK(PACER_RX_THREAD_MIN == 16u && PACER_RX_THREAD_MAX == 23u);
+    CHECK(n == 1000u && second == 10000000u);
+
+    /* The card's thread, every 53 us as measured: due at the 1000th
+     * indication, not before, and again after 1000 more. */
+    memset(&s, 0, sizeof s);
+    CHECK(rx_thread_run(&s, 0xA0, &now, 530, n - 1) == 0);
+    CHECK(pacer_rx_thread_due(&s, 0xA0, now) == 1);
+    now += 530;
+    CHECK(rx_thread_run(&s, 0xA0, &now, 530, n - 1) == 0);
+    CHECK(rx_thread_run(&s, 0xA0, &now, 530, 1) == 1);
+
+    /* The 1000th exactly one window after the first counts, one unit
+     * later it starts a new count. */
+    memset(&s, 0, sizeof s);
+    now = 77;
+    CHECK(rx_thread_run(&s, 0xA0, &now, 0, n - 1) == 0);
+    CHECK(pacer_rx_thread_due(&s, 0xA0, 77 + second) == 1);
+    memset(&s, 0, sizeof s);
+    now = 77;
+    CHECK(rx_thread_run(&s, 0xA0, &now, 0, n - 1) == 0);
+    CHECK(pacer_rx_thread_due(&s, 0xA0, 77 + second + 1) == 0);
+    now = 77 + second + 1;
+    CHECK(rx_thread_run(&s, 0xA0, &now, 0, n - 2) == 0);
+    CHECK(pacer_rx_thread_due(&s, 0xA0, now) == 1);
+
+    /* A slow one (999 a second, for a minute) never. */
+    memset(&s, 0, sizeof s);
+    now = 0;
+    CHECK(rx_thread_run(&s, 0xB0, &now, second / 998, 60000) == 0);
+
+    /* Two in turn never: neither has a run of its own. */
+    memset(&s, 0, sizeof s);
+    for (i = 0; i < 10 * n; i++) {
+        CHECK(pacer_rx_thread_due(&s, i % 2 ? 0xA0 : 0xB0, i) == 0);
+    }
+    /* A new thread's count starts at its first indication. */
+    now = 10 * n;
+    CHECK(rx_thread_run(&s, 0xC0, &now, 1, n - 1) == 0);
+    CHECK(rx_thread_run(&s, 0xC0, &now, 1, 1) == 1);
+    /* A clock that reads earlier than the first one starts a new count. */
+    CHECK(rx_thread_run(&s, 0xC0, &now, 1, n - 1) == 0);
+    CHECK(pacer_rx_thread_due(&s, 0xC0, 3) == 0);
+}
+
 /* The 802.1Q tag word of a media send (dasio#151): VLAN 1..4094 tagged,
  * 0 untagged, anything else refused. */
 static void tx_tag(void)
@@ -1065,6 +1169,8 @@ static void tx_tag(void)
 int main(void)
 {
     params();
+    param_rx_thread();
+    rx_thread();
     classify();
     pacing();
     rates();
