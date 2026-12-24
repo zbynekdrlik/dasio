@@ -53,6 +53,20 @@ fn the_baseline_holds_every_non_site_key_of_the_foh_and_mbc_profiles() {
     );
 }
 
+/// Written, not only checked like `WinDefend` beside it, and no problem on a
+/// PC without Defender's platform (dasio#351).
+#[test]
+fn the_baseline_turns_defender_s_kernel_driver_off() {
+    let b = baseline().unwrap();
+    let e = b
+        .registry
+        .iter()
+        .find(|e| e.key == r"HKLM\SYSTEM\CurrentControlSet\Services\KslD")
+        .unwrap();
+    assert_eq!((e.name.as_str(), e.dword), ("Start", Some(4)));
+    assert!(e.absent_ok && !e.check_only);
+}
+
 #[test]
 fn the_fold_fixture_is_whole() {
     // An emptied or cut fixture would pass the test above for nothing:
