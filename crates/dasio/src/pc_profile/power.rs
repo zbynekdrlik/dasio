@@ -89,12 +89,12 @@ pub fn other_plan_active(p: &Profile, r: &dyn Reader) -> bool {
     })
 }
 
-/// The problem of a profile that sets values of the active plan and names
-/// no plan (dasio#348): any program may then put another one in its place.
+/// The problem of a profile that sets values of the active plan and pins no
+/// plan, or only checks it (dasio#348): any program may then put another one
+/// in its place.
 pub fn unpinned(p: &Profile, r: &dyn Reader) -> Option<super::Problem> {
     let sets = p.registry.iter().any(|e| e.key.starts_with(ACTIVE_SCHEME));
-    let names = p.registry.iter().any(|e| names_the_plan(&e.key, &e.name));
-    if !sets || names {
+    if !sets || pinned(p).is_some() {
         return None;
     }
     let active = match r.reg(SCHEMES, ACTIVE) {

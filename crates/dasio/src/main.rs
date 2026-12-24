@@ -729,6 +729,7 @@ fn pc_keep(path: &str) -> ExitCode {
                     // The keeper's own changes after an edit are no fight,
                     // and a failure may be gone with the new entries.
                     fights = keep::Fights::default();
+                    plan = Default::default();
                     failed.clear();
                 }
                 Err(e) => {

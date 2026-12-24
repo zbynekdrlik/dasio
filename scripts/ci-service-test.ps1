@@ -716,6 +716,32 @@ if (Test-Path $own2) { throw "uninstall left the second instance's binary" }
 # Another instance is left: the process keeper stays (dasio#185).
 if (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) { throw "the process keeper stopped with an instance still installed" }
 
+# The running keeper holds the power plan the site profile pins (dasio#348):
+# it takes the pin from the profile it finds, and puts the plan back when
+# another program switches it.
+$plans = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes"
+$site = Join-Path $env:ProgramData "dasio\pc-profile.toml"
+if (Test-Path $site) { throw "a site profile is there already: this step would overwrite it" }
+$planBefore = (Get-ItemProperty $plans).ActivePowerScheme
+$pinned = "da510348-0000-4000-8000-000000000349"
+powercfg /duplicatescheme $planBefore $pinned | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "powercfg /duplicatescheme: $LASTEXITCODE" }
+Set-Content -Path $site -Value @(
+    'name = "ci"',
+    '[[registry]]',
+    "key = 'HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes'",
+    'name = "ActivePowerScheme"',
+    "string = ""$pinned"""
+)
+Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the keeper to activate the pinned power plan"
+powercfg /setactive $planBefore
+Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the keeper to put the pinned power plan back"
+Remove-Item $site
+Start-Sleep -Seconds 5
+powercfg /setactive $planBefore
+powercfg /delete $pinned
+Write-Output "the keeper holds the pinned power plan"
+
 cmd /c exit 7
 # Per-user values an earlier install left, in the uninstaller's own hive
 # and in SYSTEM's: the last uninstall removes both (dasio#211).

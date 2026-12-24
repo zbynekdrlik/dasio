@@ -174,9 +174,11 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   profile, not in the baseline: FOH is the only Windows 10 PC, and Windows 11 (mbc) keeps the memory.
 - **Every PC's site profile pins its power plan** (dasio#348): a `[[registry]]` entry for `…\Power\User\PowerSchemes`,
   `ActivePowerScheme`, with the plan's GUID (`powercfg /list`). `apply` activates it, `dasio-pc-keep` puts it back within 2 s
-  (`pc-keep.log`: `kept the power plan`), and a profile without it is a problem of the check. Without it the plan is whatever the last
+  (`pc-keep.log`: `kept the power plan`; after five times in 10 min it rests until those are over), and a profile without it, or with
+  `check_only` on it, is a problem of the check. Without it the plan is whatever the last
   program chose: Process Lasso's gaming mode (`AutomaticGamingModeProcessPaths`) put songs-snv on Balanced when Resolume closed, and
-  the card's audio came 6 ms after sending instead of 0.6. To try another plan by hand, change the pin first.
+  the card's audio came 6 ms after sending instead of 0.6. To try another plan, change the pin and run `dasio pc-profile apply`:
+  the keeper only activates the plan, `apply` also writes the baseline's values into it.
 - **"Display off" is standby on our PCs** (S0 only, `powercfg /a`): the plan's display timeout starts Modern Standby and the lock screen
   (System log: Kernel-Power 506 "Idle Timeout"). While a PC is locked Windows uses a second, hidden timeout of 30 to 60 s
   (`8ec4b3a5-…`, visible with `powercfg /qh`). The baseline holds both at 0, on mains and on battery.

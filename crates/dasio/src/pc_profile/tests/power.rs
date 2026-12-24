@@ -236,6 +236,12 @@ fn a_profile_with_values_of_the_active_plan_names_the_plan() {
     let other = check(&p, &on(BALANCED, 100));
     assert_eq!(other.len(), 1, "{other:?}");
     assert!(other[0].found.contains(BALANCED), "{other:?}");
+    // An entry that is only checked holds nothing.
+    let mut checked = p.clone();
+    checked.registry[1].check_only = true;
+    let found = check(&checked, &on(PINNED, 100));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].what, "the power plan");
     let mut without = p;
     without.registry.pop();
     let found = check(&without, &on(PINNED, 100));
