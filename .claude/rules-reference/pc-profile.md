@@ -357,6 +357,14 @@
   state (`on`, `off until the next boot`, `not connected, on when
   connected`). `apply` runs `CM_Disable_DevNode(PERSIST)` and sets the flag
   (a vetoed stop is a FAILED line).
+  - **A firmware TPM can stop every CPU** (mbc's AMD fTPM, dasio#24): Windows
+    sends it a command once an hour, and all senders lost packets in the same
+    instant at the same second of every hour. 9 hourly losses on 22.12.2026,
+    none in the 24 h after the TPM went off (a `[[device]]` entry; Windows
+    refuses to stop it while it runs, so it counts from the next boot). Test a
+    PC before switching it off: ask the TPM for random numbers and watch two
+    CPUs for a common pause at a fixed time after the command. FOH's fTPM has
+    none and stays on. Off only without BitLocker, PIN or a key in it.
   - **The guard** (`device::judge`, one judge for check and plan): an entry
     that would be disabled (on, off only until the boot, unplugged without
     the flag, or unreadable) is refused, never planned, when disabling it
