@@ -24,12 +24,13 @@ pub fn overlaps(span: (u64, u64), stalls: &[(u64, u64)]) -> bool {
 }
 
 /// How many of `ways` (a lost impulse's emit to the next emit) had a host
-/// gap end inside them: after the emit, up to and with the next. A gap that
-/// ended at the emit's own switch came before the impulse left (dasio#114,
-/// the rule the probe's 1 ms gap counter kept before).
+/// gap end inside them: from the emit's own switch up to and with the next
+/// emit's. A gap that ended at the emit's own switch took the impulse too:
+/// it is in the first block after the gap, which the device fades in from
+/// nothing (`bridge::Conceal`, dasio#114).
 pub fn ended_within(ways: &[(u64, u64)], ends: &[u64]) -> u64 {
     ways.iter()
-        .filter(|&&(from, to)| ends.iter().any(|&e| from < e && e <= to))
+        .filter(|&&(from, to)| ends.iter().any(|&e| from <= e && e <= to))
         .count() as u64
 }
 
