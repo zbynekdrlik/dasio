@@ -49,6 +49,12 @@ impl Counts {
         Arc::clone(&self.header)
     }
 
+    /// The blocks the DAW lost, as the last tick took them, for the
+    /// device's loss figures (dstack issue 673).
+    pub(super) fn losses(&self) -> dstack::info::AppLosses {
+        crate::losses::daw(&self.header.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// One counts tick, `since` the device serves: the serving now
     /// (`current`, its converter's dry frames `converter_dry`), the pump's
     /// counts `v` and its lost time `lost`. Logs the counts line.

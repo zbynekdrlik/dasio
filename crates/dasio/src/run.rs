@@ -265,6 +265,9 @@ pub fn run(
             let v = stats.view();
             // The counts line, its counts the phase's (dasio#28).
             phase_counts.tick(start.elapsed(), &serving.current, converter_dry, &v, lost);
+            // The rig test reads the device's losses over the network
+            // (dstack issue 673, dasio#24).
+            media.loss_figures().set_app(phase_counts.losses());
             // The DAW's turnaround since the last counts (see turnaround).
             // Its wake-up and processing parts only when the driver gave
             // them (an older driver gives none): never a 0 that reads as

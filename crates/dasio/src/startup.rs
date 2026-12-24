@@ -170,6 +170,11 @@ impl<const N: usize> Split<N> {
         std::array::from_fn(|i| counts[i].saturating_add(rise(self.last[i], now[i])))
     }
 
+    /// The running counts as last taken: they only grow.
+    pub fn running(&self) -> [u64; N] {
+        self.running
+    }
+
     /// The status' start-up part now.
     pub fn part(&self) -> Part<N> {
         Part {
