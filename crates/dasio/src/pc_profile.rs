@@ -411,9 +411,10 @@ pub trait Reader {
     /// through `DeviceInstanceID`) were found from the profile's GUID.
     /// Without them no entry on the NIC's keys can be read (dasio#24).
     fn nic_found(&self) -> bool;
-    /// Whether the user last seen at the console is logged on, so the keys
-    /// under [`USER_HIVE`] are there (dasio#352).
-    fn user_logged_on(&self) -> bool;
+    /// Whether a user is logged on at the console, so the keys under
+    /// [`USER_HIVE`] are there (dasio#352); an error = it is not known.
+    /// Read only for a profile with such keys.
+    fn console_user(&self) -> Result<bool, String>;
     /// What of `e`'s thing the PC has ([`absent`]): the exe's path, the
     /// service's name, each task the pattern matches by its full path;
     /// empty when there is none.
@@ -480,7 +481,7 @@ fn nic_unread(e: &RegEntry, r: &dyn Reader) -> bool {
 /// family only where the Dante NIC runs that driver, one of the user's own
 /// ([`USER_HIVE`]) only while they are logged on (dasio#352).
 fn applies(e: &RegEntry, r: &dyn Reader) -> bool {
-    if e.key.starts_with(USER_HIVE) && !r.user_logged_on() {
+    if e.key.starts_with(USER_HIVE) && r.console_user() != Ok(true) {
         return false;
     }
     match &e.nic_service {

@@ -77,6 +77,21 @@ fn with_nobody_logged_on_the_user_s_values_are_neither_checked_nor_set() {
 }
 
 #[test]
+fn a_user_who_is_not_known_is_one_problem_not_a_pc_as_it_should_be() {
+    let unknown = Pc {
+        user_err: Some("no answer".into()),
+        ..pc(Some(900))
+    };
+    let problems = check(&profile(), &unknown);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].what, "the user at the console");
+    assert_eq!(problems[0].found, "unreadable (no answer)");
+    assert!(plan(&profile(), &unknown).is_empty());
+    // A profile without the user's keys asks nothing of them.
+    assert!(check(&parse("name = \"x\"\n").unwrap(), &unknown).is_empty());
+}
+
+#[test]
 fn every_dasio_pc_never_locks_and_logs_in_by_itself() {
     let b = baseline().unwrap();
     let of = |key: &str, name: &str| {

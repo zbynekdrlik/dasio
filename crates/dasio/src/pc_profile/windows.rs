@@ -255,8 +255,8 @@ impl Reader for Pc {
         self.nic_class.is_some() && self.nic_device.is_some()
     }
 
-    fn user_logged_on(&self) -> bool {
-        user_hive().is_some()
+    fn console_user(&self) -> Result<bool, String> {
+        Ok(user_hive().is_some())
     }
 
     fn nic_hardware_ids(&self) -> Vec<String> {

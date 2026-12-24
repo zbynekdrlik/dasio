@@ -54,6 +54,8 @@ struct Pc {
     nic_gone: bool,
     /// Somebody is logged on at the console, so `{user}` keys are there.
     user: bool,
+    /// Why the user at the console is not known.
+    user_err: Option<String>,
     /// `ini()` fails for these files.
     ini_err: Vec<String>,
     /// Files, services and tasks (full paths) the PC has, for `[[absent]]`.
@@ -104,8 +106,11 @@ impl Reader for Pc {
     fn nic_found(&self) -> bool {
         !self.nic_gone
     }
-    fn user_logged_on(&self) -> bool {
-        self.user
+    fn console_user(&self) -> Result<bool, String> {
+        match &self.user_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.user),
+        }
     }
     fn nic_hardware_ids(&self) -> Vec<String> {
         self.hardware_ids.clone()
