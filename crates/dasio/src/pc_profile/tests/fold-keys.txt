@@ -10,6 +10,7 @@ registry|HKLM\SYSTEM\CurrentControlSet\Services\dasiopacer\Parameters|TxMaxOut
 registry|HKLM\SYSTEM\CurrentControlSet\Services\SysMain|Start
 registry|HKLM\SYSTEM\CurrentControlSet\Services\WSearch|Start
 registry|HKLM\SYSTEM\CurrentControlSet\Services\WinDefend|Start
+registry|HKLM\SYSTEM\CurrentControlSet\Services\KslD|Start
 registry|HKLM\SYSTEM\CurrentControlSet\Services\wuauserv|Start
 registry|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU|NoAutoUpdate
 registry|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|ExcludeWUDriversInQualityUpdate
