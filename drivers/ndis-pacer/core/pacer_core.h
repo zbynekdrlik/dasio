@@ -269,7 +269,7 @@ enum pacer_param {
     PACER_PARAM_RXD_CPU = 1,
     PACER_PARAM_TX_MAX_OUT = 2,
     PACER_PARAM_RX_RING_ENABLE = 3,
-    PACER_PARAM_RX_THREAD_PRIORITY = 4,
+    PACER_PARAM_NIC_THREAD_PRIORITY = 4,
     PACER_PARAM_COUNT = 5,
 };
 
@@ -284,39 +284,48 @@ struct pacer_params {
     int32_t rxd_cpu;         /* default -1: the receiving CPU */
     uint32_t tx_max_out;     /* 1..tx_slots - 1 when a valid value is read; otherwise min(200, tx_slots) */
     uint32_t rx_ring_enable; /* 0 or 1, default 0 */
-    uint32_t rx_thread_priority; /* PACER_RX_THREAD_MIN..MAX; default 0: the thread keeps its own */
+    uint32_t nic_thread_priority; /* PACER_NIC_PRIORITY_MIN..MAX; default 0: the threads keep their own */
     uint32_t bad;            /* bit (1 << enum pacer_param) per unreadable or invalid value */
 };
 
-/* The thread that brings a card's received packets (dasio#24). A
- * NetAdapterCx driver hands them up from a worker thread of the System
- * process that Windows runs at priority 8, on any CPU: an app's audio
- * threads (12 and 15) push it off and it waited up to 0.9 ms on a PC at
- * work, while the card holds about 3 ms. The filter runs inside that
- * thread, so it can raise it (nothing outside may). RxThreadPriority is
- * the priority it gets: above every app thread outside the realtime class
- * (15), below dasio's own threads (24 and more). 0 leaves it alone. */
-#define PACER_RX_THREAD_MIN 16u
-#define PACER_RX_THREAD_MAX 23u
+/* The threads that move a card's packets (dasio#24). A NetAdapterCx driver
+ * brings the received packets up, and sends and completes the others, from
+ * worker threads of the System process that Windows runs at priority 8, on
+ * any CPU: an app's audio threads (12 and 15) push them off and they waited
+ * up to 0.9 ms on a PC at work, while the card holds about 3 ms. The filter
+ * runs inside those threads, so it can raise them (nothing outside may).
+ * NicThreadPriority is the priority they get: above every app thread
+ * outside the realtime class (15), below dasio's own threads (24 and
+ * more). 0 leaves them alone. */
+#define PACER_NIC_PRIORITY_MIN 16u
+#define PACER_NIC_PRIORITY_MAX 23u
 
-/* The thread is known by its rate: this many receive indications within
- * one window. A card's thread does thousands a second; a system thread
- * whose own multicast loops back through the filter does not. */
-#define PACER_RX_THREAD_INDICATIONS 1000u
-#define PACER_RX_THREAD_WINDOW_100NS 10000000u
+/* A card's thread is known by its rate: this many calls into the filter
+ * (receive indications, send completions) within one window. It does
+ * thousands a second; a system thread whose own multicast loops back
+ * through the filter does not. */
+#define PACER_NIC_THREAD_CALLS 1000u
+#define PACER_NIC_THREAD_WINDOW_100NS 10000000u
 
-/* One candidate's count; all zero at the start. */
-struct pacer_rx_thread {
-    uint64_t thread;
-    uint64_t since_100ns;
-    uint32_t count;
+/* As many threads as this are counted at once, each on its own: a card has
+ * one per queue, busy side by side. */
+#define PACER_NIC_THREADS 8u
+
+/* The counts; all zero at the start. */
+struct pacer_nic_threads {
+    struct {
+        uint64_t thread; /* 0 = free */
+        uint64_t since_100ns;
+        uint32_t count;
+    } slot[PACER_NIC_THREADS];
 };
 
-/* Counts one receive indication of `thread` (never 0) at `now`. Returns 1
- * when it is the PACER_RX_THREAD_INDICATIONS-th of this thread alone
- * within one window (and starts to count again), else 0. Another thread's
- * indication, or one after the window, starts a new count. */
-int pacer_rx_thread_due(struct pacer_rx_thread *s, uint64_t thread, uint64_t now_100ns);
+/* Counts one call of `thread` (never 0) at `now`. Returns 1 when it is the
+ * PACER_NIC_THREAD_CALLS-th of this thread within one window (its slot is
+ * free again then), else 0. A call after the window starts a new count. A
+ * new thread takes a free slot, or one whose window is over; with none it
+ * is not counted. */
+int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t now_100ns);
 
 /* The bound on media frames out unless TxMaxOut gives a valid one: the
  * value install.ps1 writes (measured on FOH). Media TX is never unbounded:
@@ -330,8 +339,8 @@ int pacer_rx_thread_due(struct pacer_rx_thread *s, uint64_t thread, uint64_t now
  * TxMaxOut 1..`tx_slots` - 1 is the bound; missing, unreadable, 0, or
  * `tx_slots` (every slot) and above, it is PACER_TX_MAX_OUT_FALLBACK
  * (capped at `tx_slots`, see above), and flagged in `bad` unless it was
- * missing. RxThreadPriority is 0 or PACER_RX_THREAD_MIN..MAX; any other
- * value is 0 and flagged. */
+ * missing. NicThreadPriority is 0 or PACER_NIC_PRIORITY_MIN..MAX; any
+ * other value is 0 and flagged. */
 void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *value), void *ctx,
                        uint32_t tx_slots, struct pacer_params *out);
 

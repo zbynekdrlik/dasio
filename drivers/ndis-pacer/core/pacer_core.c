@@ -495,7 +495,7 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
     out->rxd_cpu = -1;
     out->tx_max_out = fallback;
     out->rx_ring_enable = 0;
-    out->rx_thread_priority = 0;
+    out->nic_thread_priority = 0;
     out->bad = 0;
     for (which = 0; which < PACER_PARAM_COUNT; which++) {
         uint32_t v = 0;
@@ -525,8 +525,8 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
             out->rx_ring_enable = v != 0;
             break;
         default:
-            if (v == 0 || (v >= PACER_RX_THREAD_MIN && v <= PACER_RX_THREAD_MAX)) {
-                out->rx_thread_priority = v;
+            if (v == 0 || (v >= PACER_NIC_PRIORITY_MIN && v <= PACER_NIC_PRIORITY_MAX)) {
+                out->nic_thread_priority = v;
             } else {
                 out->bad |= 1u << which;
             }
@@ -535,18 +535,17 @@ void pacer_params_read(int (*read)(void *ctx, enum pacer_param which, uint32_t *
     }
 }
 
-int pacer_rx_thread_due(struct pacer_rx_thread *s, uint64_t thread, uint64_t now_100ns)
+int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t now_100ns)
 {
-    if (thread != s->thread || now_100ns < s->since_100ns ||
-        now_100ns - s->since_100ns > PACER_RX_THREAD_WINDOW_100NS) {
-        s->thread = thread;
-        s->since_100ns = now_100ns;
-        s->count = 0;
+    if (thread != s->slot[0].thread || now_100ns - s->slot[0].since_100ns > PACER_NIC_THREAD_WINDOW_100NS) {
+        s->slot[0].thread = thread;
+        s->slot[0].since_100ns = now_100ns;
+        s->slot[0].count = 0;
     }
-    if (++s->count < PACER_RX_THREAD_INDICATIONS) {
+    if (++s->slot[0].count < PACER_NIC_THREAD_CALLS) {
         return 0;
     }
-    s->thread = 0;
+    s->slot[0].thread = 0;
     return 1;
 }
 
