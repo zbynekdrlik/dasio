@@ -288,15 +288,13 @@ fn round_trip_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> dasio
     // An impulse lost while the host itself lost its CPU on the way is
     // the runner's (CI 43579913777: the probe's host stalled 16 ms and the
     // real-time pump 13 ms at once, the VM stopping the whole guest; 2 of 4
-    // back, dasio#114), or while the device's pump lost its own, as it
-    // measured itself (CI 51652855978: 9.5 ms as the impulse left). Every
-    // other lost impulse fails, as before.
+    // back, dasio#114). Every other lost impulse fails, as before.
     assert!(
-        r.round_trips.len() as u64 + r.lost_to_runner >= r.emitted - 1,
-        "instance {instance}: impulses back: {} of {} ({} lost while the runner took the host's or the pump's CPU)",
+        r.round_trips.len() as u64 + r.lost_in_host_gap >= r.emitted - 1,
+        "instance {instance}: impulses back: {} of {} ({} lost while the host had a gap)",
         r.round_trips.len(),
         r.emitted,
-        r.lost_to_runner
+        r.lost_in_host_gap
     );
     let (min, max) = (
         *r.round_trips.iter().min().unwrap(),

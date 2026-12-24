@@ -52,10 +52,9 @@ pub struct Report {
     pub rx_peaks: Vec<(i32, u64)>,
     /// Impulses that never came back while the host itself lost its CPU
     /// on their way (a switch over 1 ms late between their emit and the
-    /// next), or while the device's pump lost its own (its late lost time
-    /// grew between the two): a shared runner's VM, not the device
-    /// (dasio#114). Any other lost impulse is the device's.
-    pub lost_to_runner: u64,
+    /// next): a shared runner's VM, not the device (dasio#114). Any other
+    /// lost impulse is the device's.
+    pub lost_in_host_gap: u64,
     /// Diagnostics, not a rule (dasio#114): the watchdog's stalls (wakes
     /// over 1 ms late on its own timer, unpinned) and the longest, µs; the
     /// `gap_blocks` of host gaps a stall overlaps; the blocks the stalls
@@ -128,12 +127,8 @@ struct State {
     last_emit: Option<u64>,
     /// When `last_emit` left, µs since the probe's start.
     last_emit_us: u64,
-    /// The device's memory, for its pump's late lost time; that figure at
-    /// `last_emit`, µs.
-    device: Option<shm::Shared>,
-    last_emit_late_us: u64,
-    /// Each lost impulse's way.
-    lost: Vec<vm_stall::Way>,
+    /// Each lost impulse's way: its emit to the next emit, µs.
+    lost: Vec<(u64, u64)>,
     round_trips: Vec<u64>,
     emitted: u64,
     skipped: u64,
@@ -369,16 +364,10 @@ unsafe fn switch_body(half: i32, _direct: ASIOBool, pos: Option<u64>) {
         // The impulse before never came back: its way, for the watchdog's
         // stalls to explain or not (at the end).
         let now = since_start(Instant::now());
-        let late_us = s.device.as_ref().map_or(0, |d| pump_lost(d.header()).0);
         if s.last_emit.is_some() {
-            s.lost.push(vm_stall::Way {
-                from: s.last_emit_us,
-                to: now,
-                pump_late_us: late_us.saturating_sub(s.last_emit_late_us),
-            });
+            s.lost.push((s.last_emit_us, now));
         }
         s.last_emit_us = now;
-        s.last_emit_late_us = late_us;
         s.last_emit = Some(s.next_emit);
         s.emitted += 1;
         s.next_emit += s.rate;
@@ -519,14 +508,10 @@ pub fn probe_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> Result
         *GAPS.lock().unwrap() = Vec::with_capacity(4096);
         *OVER_1MS_ENDS.lock().unwrap() = Vec::with_capacity(4096);
         *T0.lock().unwrap() = Some(Instant::now());
-        let open = || {
-            shm::Shared::open(instance)
-                .map_err(|e| format!("the device's shared memory for the pump's lost time: {e}"))
-        };
-        let opened = open().and_then(|device| {
-            let watch = if stall_ms > 0 {
-                Some(StallWatch {
-                    device: open()?,
+        let watch = if stall_ms > 0 {
+            match shm::Shared::open(instance) {
+                Ok(device) => Some(StallWatch {
+                    device,
                     at: None,
                     published: 0,
                     stall_us: 0,
@@ -534,19 +519,17 @@ pub fn probe_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> Result
                     beat: 0,
                     beats: 0,
                     lost: None,
-                })
-            } else {
-                None
-            };
-            Ok((device, watch))
-        });
-        let (device, watch) = match opened {
-            Ok(o) => o,
-            Err(e) => {
-                (v.disposeBuffers)(d);
-                (v.Release)(d);
-                return Err(e);
+                }),
+                Err(e) => {
+                    (v.disposeBuffers)(d);
+                    (v.Release)(d);
+                    return Err(format!(
+                        "the device's shared memory for the stall's blocks: {e}"
+                    ));
+                }
             }
+        } else {
+            None
         };
         *STATE.lock().unwrap() = Some(State {
             rate: u64::from(rate),
@@ -564,8 +547,6 @@ pub fn probe_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> Result
             next_emit: u64::from(rate),
             last_emit: None,
             last_emit_us: 0,
-            device: Some(device),
-            last_emit_late_us: 0,
             lost: Vec::with_capacity(64),
             round_trips: Vec::new(),
             emitted: 0,
@@ -663,7 +644,7 @@ pub fn probe_at(instance: u32, seconds: u64, stall_ms: u64, rate: u32) -> Result
     report.rx_peaks = s.peaks;
     let gaps = std::mem::take(&mut *GAPS.lock().unwrap());
     let ends = std::mem::take(&mut *OVER_1MS_ENDS.lock().unwrap());
-    report.lost_to_runner = vm_stall::lost_to_the_runner(&s.lost, &ends);
+    report.lost_in_host_gap = vm_stall::ended_within(&s.lost, &ends);
     report.vm_stalls = stalls.len() as u64;
     report.vm_stall_max_us = stalls.iter().map(|&(a, b)| b - a).max().unwrap_or(0);
     report.vm_gap_blocks = vm_stall::explained_blocks(&gaps, &stalls);
@@ -838,8 +819,6 @@ mod samples_tests {
             next_emit: 96_000,
             last_emit: None,
             last_emit_us: 0,
-            device: None,
-            last_emit_late_us: 0,
             lost: Vec::new(),
             round_trips: Vec::new(),
             emitted: 0,
