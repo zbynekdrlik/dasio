@@ -359,7 +359,7 @@ Remove-ItemProperty -Path $runKey -Name "dtray"
 if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dasio-tray" -ErrorAction SilentlyContinue) { throw "the former dasio-tray still starts at logon" }
 $expected = Join-Path $env:ProgramData "dstack\devices\test-device.device"
 if (-not (Test-Path $expected)) { throw "no expected-device file $expected" }
-Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
+Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min .+ dasio \d+\.\d+\.\d+" } 30 "dtray's dasio line for the instance, its version at the end (dasio#346)"
 $trayOut = & $dtrayCli --print 2>$null | Out-String
 if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
 # Windows PowerShell 5.1 turns a native program's stderr into an error

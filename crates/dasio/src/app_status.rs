@@ -420,18 +420,25 @@ pub fn state(f: &Facts) -> &'static str {
     }
 }
 
-/// The JSON object for `set_app_status`: every number, `line` and `state`;
-/// the RX arrival keys only once measured (dasio#128).
+/// A status line as the readers get it: with dasio's version at its end
+/// (dasio#346; the device's own version is dstack's).
+fn told_line(line: &str) -> String {
+    escaped(&format!("{line} · dasio {}", crate::VERSION))
+}
+
+/// The JSON object for `set_app_status`: every number, `line`, `version`
+/// and `state`; the RX arrival keys only once measured (dasio#128).
 pub fn json(f: &Facts) -> String {
-    let line = escaped(&line(f));
+    let line = told_line(&line(f));
     format!(
         concat!(
-            "{{\"line\":\"{}\",\"state\":\"{}\",\"daw_attached\":{},\"block\":{},",
+            "{{\"line\":\"{}\",\"version\":\"{}\",\"state\":\"{}\",\"daw_attached\":{},\"block\":{},",
             "\"sample_rate\":{},\"latency_in\":{},\"latency_out\":{},\"spare_blocks\":{},",
             "\"late_blocks\":{},\"late_per_min\":{},\"driver_missed\":{},\"stale\":{},",
             "\"waited\":{},\"heartbeat_ms\":{},\"low_latency\":\"{}\",\"pc_profile_problems\":{},{}{}{}}}"
         ),
         line,
+        crate::VERSION,
         state(f),
         f.attached,
         f.block,
@@ -904,7 +911,7 @@ fn escaped(t: &str) -> String {
 }
 
 /// The JSON object for a bridge instance's `set_app_status`: `line`,
-/// `state`, `kind` and every number (no DAW: `daw_attached` false), the
+/// `version`, `state`, `kind` and every number (no DAW: `daw_attached` false), the
 /// driver callbacks' lateness bins and each direction's converter delay
 /// once its first player was made (dasio#120); the RX arrival and its
 /// ASIO pull wait keys only once measured (dasio#128), the from-ASIO
@@ -912,12 +919,13 @@ fn escaped(t: &str) -> String {
 pub fn bridge_json(f: &BridgeFacts) -> String {
     format!(
         concat!(
-            "{{\"line\":\"{}\",\"state\":\"{}\",\"low_latency\":\"{}\",\"kind\":\"bridge\",\"daw_attached\":false,{}",
+            "{{\"line\":\"{}\",\"version\":\"{}\",\"state\":\"{}\",\"low_latency\":\"{}\",\"kind\":\"bridge\",\"daw_attached\":false,{}",
             "\"driver\":\"{}\",\"running\":{},\"reason\":\"{}\",\"rate\":{},",
             "\"buffer_frames\":{},\"to_asio_underruns\":{},\"from_asio_underruns\":{},",
             "\"resets\":{},{}{}{}{}\"pc_profile_problems\":{},{}{}{}{}{}{}}}"
         ),
-        escaped(&bridge_line(f)),
+        told_line(&bridge_line(f)),
+        crate::VERSION,
         bridge_state(f),
         readiness(f.pc_problems, f.tx, f.rx, None).key(),
         told_json(f),

@@ -421,6 +421,17 @@ const AGE_DSG: AgeReport = AgeReport {
 };
 
 #[test]
+fn both_statuses_say_which_dasio_runs() {
+    // dasio#346: the device's own version is dstack's, so the number the
+    // owner reads for dasio stands here, for a reader of either form.
+    let v = env!("CARGO_PKG_VERSION");
+    let end = format!(" · dasio {v}\",\"version\":\"{v}\",\"state\":");
+    for j in [json(&master()), bridge_json(&bridge_running())] {
+        assert!(j.contains(&end), "{j}");
+    }
+}
+
+#[test]
 fn the_bridge_json_carries_the_from_asio_figures_while_it_has_them() {
     // dstack #325, dasio#120: the four keys with the report's values.
     let j = bridge_json(&BridgeFacts {
