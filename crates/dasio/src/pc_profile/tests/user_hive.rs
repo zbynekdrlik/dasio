@@ -72,7 +72,7 @@ fn with_nobody_logged_on_the_user_s_values_are_neither_checked_nor_set() {
     // It says so, and only then: a PC where they were read says nothing.
     let line = user_waits(&profile(), &nobody).unwrap();
     assert!(
-        line.starts_with("nobody is logged on: 1 settings"),
+        line.starts_with("nobody is logged on at the console: 1 settings"),
         "{line}"
     );
     assert_eq!(user_waits(&profile(), &pc(Some(900))), None);
@@ -107,6 +107,12 @@ fn a_user_who_is_not_known_is_one_problem_not_a_pc_as_it_should_be() {
     assert_eq!(problems[0].what, "the user at the console");
     assert_eq!(problems[0].found, "unreadable (no answer)");
     assert!(plan(&profile(), &unknown).is_empty());
+    // The preview (`apply --plan`) runs no check, so the line names it too.
+    let line = user_waits(&profile(), &unknown).unwrap();
+    assert!(
+        line.starts_with("the user at the console is not known (no answer): 1 settings"),
+        "{line}"
+    );
     // A profile without the user's keys asks nothing of them.
     assert!(check(&parse("name = \"x\"\n").unwrap(), &unknown).is_empty());
 }

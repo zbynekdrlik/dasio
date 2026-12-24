@@ -563,14 +563,21 @@ pub fn user_entries(p: &Profile) -> usize {
 }
 
 /// The line that says the console user's own entries were neither checked
-/// nor set, since nobody is logged on (dasio#352).
+/// nor set, since nobody is logged on or it is not known who is
+/// (dasio#352).
 pub fn user_waits(p: &Profile, r: &dyn Reader) -> Option<String> {
     let n = user_entries(p);
-    (n > 0 && r.console_user() == Ok(false)).then(|| {
-        format!(
-            "nobody is logged on: {n} settings of the console user are neither checked nor set (run apply again after the logon)"
-        )
-    })
+    if n == 0 {
+        return None;
+    }
+    let why = match r.console_user() {
+        Ok(true) => return None,
+        Ok(false) => "nobody is logged on at the console".to_string(),
+        Err(e) => format!("the user at the console is not known ({e})"),
+    };
+    Some(format!(
+        "{why}: {n} settings of the console user are neither checked nor set (run apply again after the logon)"
+    ))
 }
 
 /// The registry root a profile key is under.
