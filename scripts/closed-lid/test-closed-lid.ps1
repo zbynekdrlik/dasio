@@ -141,6 +141,33 @@ $okOut = ($null -eq $st.pluggedAt -and $st.tries -eq 0 -and $st.failedAt -eq $t0
 Complete-Plug $st 'in' '' $t0.AddSeconds(2)
 $okIn = ($st.pluggedAt -eq $t0.AddSeconds(2) -and $st.tries -eq 1 -and -not $st.waitLogged -and $null -eq $st.failedAt -and $st.fails -eq 0)
 if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plug bookkeeping: failed $okFail, out $okOut, in $okIn"; $failed++ }
-$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1
+# Which attached displays count: a panel Windows only forces (the lid closed,
+# no monitor answers) has no vertical blank, and Ableton draws nothing on it
+# (mbc, dasio#360).
+function New-Display([string]$Name, [bool]$Forced) { return [pscustomobject]@{ Name = $Name; Forced = $Forced } }
+$panel = 'AMD Radeon (TM) Graphics'
+$select = @(
+    @{ name = 'select: a real panel'; displays = @((New-Display $panel $false)); want = $panel; step = ''; log = $panel },
+    @{ name = 'select: a forced panel is no display'; displays = @((New-Display $panel $true)); want = ''; step = 'in'; log = "$panel (forced by Windows, no monitor)" },
+    @{ name = 'select: the virtual one beside a forced panel stays'; displays = @((New-Display $panel $true), (New-Display $v $false)); want = $v; step = ''; log = "$panel (forced by Windows, no monitor), $v" },
+    @{ name = 'select: the virtual one counts whatever its mark'; displays = @((New-Display $v $true)); want = $v; step = ''; log = "$v (forced by Windows, no monitor)" },
+    @{ name = 'select: the lid opened again'; displays = @((New-Display $panel $false), (New-Display $v $false)); want = "$panel,$v"; step = 'out'; log = "$panel, $v" },
+    @{ name = 'select: nothing attached'; displays = @(); want = ''; step = 'in'; log = '' }
+)
+foreach ($c in $select) {
+    $names = @(Select-Shown $c.displays)
+    $step = Get-Step $names
+    $log = Format-Displays $c.displays
+    if (($names -join ',') -cne $c.want -or $step -cne $c.step -or $log -cne $c.log) {
+        "FAIL $($c.name): '$($names -join ',')', step '$step', log '$log' (want '$($c.want)', '$($c.step)', '$($c.log)')"; $failed++
+    } else { "ok   $($c.name)" }
+}
+# The Windows calls compile, and one real call answers with entries that have
+# a device name and a mark.
+Add-Native
+$here = @([ClosedLid.Native]::Attached())
+$odd = @($here | Where-Object { $_.Device -notlike '\\.\*' -or -not $_.Name -or $_.Forced -isnot [bool] })
+if ($odd.Count) { "FAIL native: $($odd.Count) of $($here.Count) entries without a device, a name or a mark"; $failed++ } else { "ok   native: $($here.Count) attached here: $(Format-Displays $here)" }
+$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1 + $select.Count + 1
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"
