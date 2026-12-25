@@ -361,8 +361,8 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
             channel = %name,
             splice = c.splice,
             files = clip::MAX_FILES,
-            "the samples around a watched test tone's splice are not saved: the folder filled \
-             within the last hour (dasio#207)"
+            "the samples around a watched test tone's splice are not saved: the folder is full \
+             and no file in it that can go is an hour old by its name (dasio#207)"
         ),
         Err(e) => warn!(
             err = %e,
