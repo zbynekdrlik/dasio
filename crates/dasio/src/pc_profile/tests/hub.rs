@@ -55,10 +55,8 @@ fn a_missing_hub_and_one_that_is_not_well_are_named() {
     );
     // Its counts are not in the text: the service logs a problem again only
     // when its text changes.
-    for (health, words) in [("bad", "health bad"), ("warn", "health warn")] {
-        let text = WELL.replace("\"ok\"", &format!("\"{health}\""));
-        assert_eq!(found(DANTE, Ok(&text)).as_deref(), Some(words));
-    }
+    let bad = WELL.replace("\"ok\"", "\"bad\"");
+    assert_eq!(found(DANTE, Ok(&bad)).as_deref(), Some("health bad"));
     assert_eq!(
         found(DANTE, Ok(r#"{"app":"dmdns"}"#)).as_deref(),
         Some("health not told")
@@ -74,6 +72,22 @@ fn a_missing_hub_and_one_that_is_not_well_are_named() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_hub_that_only_warns_serves_its_devices() {
+    // It refuses a few lookups right after each start of its own and says
+    // so for ten minutes; the devices ask again (mbc and FOH, 25.12.2026).
+    let warns = WELL.replace("\"ok\"", "\"warn\"");
+    let with = |program: &str| Pc {
+        programs: vec![program.into()],
+        ..pc(Ok(&warns))
+    };
+    assert_eq!(found_on(DANTE, &with("dasio-x.exe")), None);
+    assert_eq!(
+        found_on(DANTE, &with("dasio-y.exe")).as_deref(),
+        Some("dasio-y not on it: they started without it, restart them")
+    );
 }
 
 #[test]
@@ -97,7 +111,7 @@ fn a_device_that_is_not_on_the_hub_is_named() {
             &with(&["dasio-x.exe", "dasio-y.exe", "dasio-z.exe", "Live.exe"])
         )
         .as_deref(),
-        Some("health ok, but dasio-y, dasio-z not on it: they started without it, restart them")
+        Some("dasio-y, dasio-z not on it: they started without it, restart them")
     );
     // One whose status names no apps, and a PC whose programs are not known.
     let old = Pc {
@@ -111,7 +125,7 @@ fn a_device_that_is_not_on_the_hub_is_named() {
     };
     assert_eq!(
         found_on(DANTE, &blind).as_deref(),
-        Some("health ok, the PC's devices unknown (denied)")
+        Some("the PC's devices unknown (denied)")
     );
 }
 
