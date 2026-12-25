@@ -41,7 +41,9 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     Some(Problem {
         what: "no Modern Standby (PlatformAoAcOverride)".into(),
         found,
-        want: "a reboot after the write (dasio#351)".into(),
+        want: "a reboot after the write; if this stays after one, the PC ignores the value \
+               (dasio#351)"
+            .into(),
         why: "until then `display off` puts this PC to sleep and off the network".into(),
         must: false,
     })

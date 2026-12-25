@@ -40,7 +40,7 @@ fn a_written_override_windows_has_not_booted_with_is_a_pending_reboot() {
     assert_eq!(
         standby_lines(&p, &pc(KEY, NAME, 0, Some(true))),
         vec![
-            "no Modern Standby (PlatformAoAcOverride): written, but Windows still runs with Modern Standby: it reads the value at boot, so a reboot is pending (the profile wants a reboot after the write (dasio#351)) — until then `display off` puts this PC to sleep and off the network".to_string()
+            "no Modern Standby (PlatformAoAcOverride): written, but Windows still runs with Modern Standby: it reads the value at boot, so a reboot is pending (the profile wants a reboot after the write; if this stays after one, the PC ignores the value (dasio#351)) — until then `display off` puts this PC to sleep and off the network".to_string()
         ]
     );
     // A WARN, not a must-have.
