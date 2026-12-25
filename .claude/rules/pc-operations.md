@@ -351,6 +351,16 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   which starts no process. A key there can belong to a card that is gone.
 - With one graphics card the code does not run: mbc has the same copy in its driver (31.0.21923.11000), takes remote
   calls all day and has no crash dump. FOH has one AMD card, dsg an Intel one. Nothing to change there.
+- **After a program with many graphics contexts is closed on such a PC, no program starts or ends any more for minutes**
+  (songs-snv with Resolume, dasio#351; Windows' `ResourceTimeout` reports of it go back to March 2025). Windows deletes
+  the contexts one by one, and for each one moves the closing thread onto every processor in turn (`KeFlushQueuedDpcs`),
+  holding a lock of the graphics kernel. So the closing program, or anything else, must not hold a processor:
+  - Two dumps, two different things in the way: Defender's driver KslD (17.12.2026, off in the baseline since 1.0.3), and
+    a Resolume that ran elevated in the realtime class (25.12.2026, taken out by the keeper from 1.0.7 on). After both,
+    five closes in a row were clean and a new program started within 0.13 s. Neither is proven as the only cause.
+  - It may end by itself (10 min on 25.12.2026): look first, restart only if it does not.
+  - Before the next try run `recorder.ps1` (work product `songs-hang`): it starts a program every 2 s and writes a live
+    kernel dump when one stands for 10 s.
 - **Installing it** (19.12.2026, 41 s plus two reboots). The install itself is the one remote shell work the old driver
   has to bear: nothing else before it, few calls, files through the agent's upload, the reboot right after.
   1. AMD's download answers only with the header `Referer: https://www.amd.com/`. Compare the file with the MD5 on
