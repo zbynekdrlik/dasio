@@ -1285,6 +1285,63 @@ fn the_keeper_gives_every_other_process_the_catch_all_unless_it_set_its_own() {
 }
 
 #[test]
+fn the_keeper_puts_the_app_on_an_instance_back_from_the_realtime_class() {
+    // dasio#351: a Resolume started elevated ran in the realtime class,
+    // before all of Windows. Two such processes of the runner: the one an
+    // instance serves goes to high in one pass, also while its CPUs rest
+    // after a fight; the other stays; a second pass sets and logs nothing.
+    use dasio::pc_profile::{
+        keep::{FIGHT_LIMIT, Fights},
+        parse,
+        windows::keep::pass_over,
+    };
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetPriorityClass, HIGH_PRIORITY_CLASS, REALTIME_PRIORITY_CLASS, SetPriorityClass,
+    };
+    let mut app = sleeper();
+    let mut other = sleeper();
+    // SAFETY: the child's own process handle (all access).
+    let class = |c: &std::process::Child| unsafe { GetPriorityClass(c.as_raw_handle()) };
+    for c in [&app, &other] {
+        // SAFETY: as above.
+        let ok = unsafe { SetPriorityClass(c.as_raw_handle(), REALTIME_PRIORITY_CLASS) };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+    }
+    let before = [class(&app), class(&other)];
+    let procs = [
+        (app.id(), "powershell.exe".to_string()),
+        (other.id(), "powershell.exe".to_string()),
+    ];
+    let p = parse("name = \"ci\"\n").unwrap();
+    let mut fights = Fights::default();
+    for _ in 0..FIGHT_LIMIT {
+        fights.note(app.id(), 0);
+    }
+    let mut failed = std::collections::HashSet::new();
+    let apps = [(1, app.id())];
+    let lines = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 0);
+    let after = [class(&app), class(&other)];
+    let again = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 2_000);
+    for c in [&mut app, &mut other] {
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+    // The runner's account may set the realtime class.
+    assert_eq!(before, [REALTIME_PRIORITY_CLASS; 2]);
+    assert_eq!(
+        lines,
+        [format!(
+            "kept powershell.exe (pid {}): priority realtime -> high (it plays through instance 1)",
+            app.id()
+        )]
+    );
+    assert_eq!(after, [HIGH_PRIORITY_CLASS, REALTIME_PRIORITY_CLASS]);
+    assert_eq!(again, Vec::<String>::new());
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
 fn check_names_the_processes_the_catch_all_does_not_hold_in_one_line() {
     // dasio#185: the runner's processes run on every CPU (no keeper runs
     // there): `check` reads them with the keeper's own rights and says so

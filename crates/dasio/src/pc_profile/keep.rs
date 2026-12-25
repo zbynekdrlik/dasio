@@ -338,6 +338,45 @@ pub fn sound_rests_line(exe: &str, pid: u32, tid: u32) -> String {
     )
 }
 
+/// The class an app that plays through an instance is put back to, by its
+/// `exe` and the class `found` (dasio#351).
+pub fn app_class(_p: &Profile, _exe: &str, _found: &str) -> Option<&'static str> {
+    None
+}
+
+/// The key a process's class changes are counted under ([`Fights`]).
+pub fn class_key(pid: u32) -> u32 {
+    pid
+}
+
+/// The log line of an app's class changed ([`app_class`]).
+pub fn class_line(exe: &str, pid: u32, instance: u32, from: &str, to: &str) -> String {
+    format!(
+        "kept {exe} (pid {pid}): priority {from} -> {to} (it plays through instance {instance})"
+    )
+}
+
+/// The log line of an app whose class rests.
+pub fn class_rests_line(exe: &str, pid: u32) -> String {
+    format!(
+        "the priority class of {exe} (pid {pid}) rests: something else set it back {FIGHT_LIMIT} times within {} min, the next try is after that time",
+        FIGHT_WINDOW_MS / 60_000
+    )
+}
+
+/// An app that plays through an instance, as the check reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub instance: u32,
+    pub exe: String,
+    pub state: ProcState,
+}
+
+/// The check's problems of the apps that play through an instance.
+pub fn app_problems(_p: &Profile, _r: &dyn Reader) -> Vec<Problem> {
+    Vec::new()
+}
+
 /// The app each of the PC's instances serves now, as instance and process
 /// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
 /// directory cannot be read, has none.

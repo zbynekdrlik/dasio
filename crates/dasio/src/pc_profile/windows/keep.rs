@@ -23,9 +23,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::super::keep::{
-    Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes, held,
-    line, mask_outside, others, others_line, others_wanted, rests_line, sound_held, sound_line,
-    sound_rests_line, wanted,
+    App, Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
+    held, line, mask_outside, others, others_line, others_wanted, rests_line, sound_held,
+    sound_line, sound_rests_line, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide, sound};
@@ -460,6 +460,29 @@ pub fn pass_over(
     fights.keep_only(&alive);
     failed.retain(|(pid, _)| alive.contains(pid));
     lines
+}
+
+/// The app each of `p`'s instances serves now, for the check
+/// ([`keep::app_problems`](super::super::keep::app_problems)). One that is
+/// gone or cannot be opened for a limited query is left out.
+pub fn apps_now(p: &Profile) -> Result<Vec<App>, String> {
+    let apps = apps(p, shm::host_pid);
+    if apps.is_empty() {
+        return Ok(Vec::new());
+    }
+    let procs = super::snapshot()?;
+    Ok(apps
+        .into_iter()
+        .filter_map(|(instance, app)| {
+            let (pid, exe) = procs.iter().find(|(pid, _)| *pid == app)?;
+            let state = super::proc_state(*pid, &ProcEntry::default())?;
+            Some(App {
+                instance,
+                exe: exe.clone(),
+                state,
+            })
+        })
+        .collect())
 }
 
 /// Every running process the keeper could open to set, with the PC's

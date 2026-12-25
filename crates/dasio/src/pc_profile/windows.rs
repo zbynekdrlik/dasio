@@ -349,6 +349,10 @@ impl Reader for Pc {
         keep::processes()
     }
 
+    fn apps(&self, p: &Profile) -> Result<Vec<super::keep::App>, String> {
+        keep::apps_now(p)
+    }
+
     fn links(&self) -> Result<Vec<super::Link>, String> {
         links::read()
     }

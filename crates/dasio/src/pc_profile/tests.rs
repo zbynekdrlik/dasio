@@ -85,6 +85,10 @@ struct Pc {
     /// with `processes_err`.
     running: super::keep::Processes,
     processes_err: Option<String>,
+    /// The apps that play through an instance; `apps()` fails with
+    /// `apps_err`.
+    apps: Vec<super::keep::App>,
+    apps_err: Option<String>,
     /// How often `processes()` was called.
     processes_reads: std::cell::Cell<u32>,
     /// The present PCI devices, for `{device:...}` keys; `pci_devices()`
@@ -212,6 +216,12 @@ impl Reader for Pc {
         match &self.processes_err {
             Some(e) => Err(e.clone()),
             None => Ok(self.running.clone()),
+        }
+    }
+    fn apps(&self, _: &Profile) -> Result<Vec<super::keep::App>, String> {
+        match &self.apps_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.apps.clone()),
         }
     }
     fn links(&self) -> Result<Vec<Link>, String> {
