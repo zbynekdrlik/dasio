@@ -19,13 +19,14 @@
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
 
-use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use super::{Problem, ProcEntry, ProcState, Profile, Reader, parse_mask};
 
 /// How often the keeper looks at the process list, in ms: a process
-/// started since gets its entry within this.
+/// started since gets its entry within this, one an entry gives CPUs to at
+/// its start ([`next_pass`]).
 pub const EVERY_MS: u64 = 2000;
 
 /// The keeper's log: one line per change, size-bounded ([`LOG_MAX_BYTES`]).
@@ -71,19 +72,48 @@ pub fn held(p: &Profile) -> Vec<&ProcEntry> {
 
 /// Whether the start of a process named `exe` ends the keeper's wait
 /// (dasio#24): one an entry gives CPUs to.
-pub fn start_wakes(_p: &Profile, _exe: &str) -> bool {
-    false
+///
+/// Live makes its calculation threads once, about a second after its start,
+/// by the CPUs its process may use then: 2 for each after the first. A child
+/// inherits its parent's CPUs, so on mbc, whose desktop runs on the 2 system
+/// CPUs, a Live moved a moment too late kept 2 threads instead of 14 until
+/// it ended, and twice as many of its blocks were slow.
+pub fn start_wakes(p: &Profile, exe: &str) -> bool {
+    p.process
+        .iter()
+        .any(|e| e.affinity.is_some() && e.exe.eq_ignore_ascii_case(exe))
 }
 
 /// The keeper's wait between two passes, `every` long. `starts` gives the
-/// ids of processes as they start.
+/// ids of processes as they start; one that `wakes` ends the wait at once
+/// and is returned. Without `starts`, or once it ended, the wait is the
+/// whole period.
 pub fn next_pass(
-    _starts: Option<&Receiver<u32>>,
+    starts: Option<&Receiver<u32>>,
     every: Duration,
-    _wakes: impl Fn(u32) -> bool,
+    wakes: impl Fn(u32) -> bool,
 ) -> Option<u32> {
-    std::thread::sleep(every);
-    None
+    let until = Instant::now() + every;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match starts.map(|s| s.recv_timeout(left)) {
+            Some(Ok(pid)) if wakes(pid) => return Some(pid),
+            // Starts that never stop must not hold the pass back.
+            Some(Ok(_)) if left.is_zero() => return None,
+            Some(Ok(_)) => {}
+            Some(Err(RecvTimeoutError::Timeout)) => return None,
+            Some(Err(RecvTimeoutError::Disconnected)) | None => {
+                std::thread::sleep(left);
+                return None;
+            }
+        }
+    }
+}
+
+/// The log line of a start that ended the wait: `age_ms` is how long the
+/// process ran by then.
+pub fn start_line(exe: &str, pid: u32, age_ms: u64) -> String {
+    format!("{exe} (pid {pid}) started {age_ms} ms ago: a pass at once")
 }
 
 /// What `e` wants changed on a process in state `s`: each field only when

@@ -85,6 +85,17 @@ pub fn system_mask() -> Option<u64> {
     ok.then_some(system as u64)
 }
 
+/// The exe file name of the process `pid` and how long it runs, in ms;
+/// `None` when it is gone or refuses the open.
+pub fn started(pid: u32) -> Option<(String, u64)> {
+    let h = Proc::open(pid).ok()?;
+    let exe = h.image()?.rsplit('\\').next()?.to_string();
+    let mut now = ZERO;
+    // SAFETY: a writable FILETIME.
+    unsafe { GetSystemTimeAsFileTime(&mut now) };
+    Some((exe, age_ms(h.created()?, ticks(&now))))
+}
+
 /// One process, opened once: its image checked, read and set through the
 /// same handle, so a process id reused meanwhile is never touched (an
 /// open handle keeps its id from being reused).
@@ -126,19 +137,24 @@ impl Proc {
         }
     }
 
-    /// Whether its image's file name is `exe` (case ignored).
-    fn image_is(&self, exe: &str) -> bool {
+    /// Its image's path; `None` when unreadable.
+    fn image(&self) -> Option<String> {
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
         // SAFETY: a valid handle and a buffer of `len` chars.
         let ok = unsafe {
             QueryFullProcessImageNameW(self.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
         } != 0;
-        let path = from_wide(&buf[..len as usize]);
-        ok && path
-            .rsplit('\\')
-            .next()
-            .is_some_and(|f| f.eq_ignore_ascii_case(exe))
+        ok.then(|| from_wide(&buf[..len as usize]))
+    }
+
+    /// Whether its image's file name is `exe` (case ignored).
+    fn image_is(&self, exe: &str) -> bool {
+        self.image().is_some_and(|path| {
+            path.rsplit('\\')
+                .next()
+                .is_some_and(|f| f.eq_ignore_ascii_case(exe))
+        })
     }
 
     /// Its affinity and the PC's CPUs.

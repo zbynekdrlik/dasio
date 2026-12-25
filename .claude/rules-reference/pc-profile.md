@@ -694,13 +694,22 @@
   never touched (that is why it is not `ReservedCpuSets`).
   - A child inherits its parent's mask, as under Lasso: a DAW started from
     a pinned explorer or task begins on the catch-all's CPUs. Only an
-    entry's `affinity` moves it (within one pass), or, since 0.1.233, its
+    entry's `affinity` moves it (at its start since 1.0.9, before that within
+    one pass), or, since 0.1.233, its
     playing through an instance (the rule above); a DAW on another card needs
     an affinity entry (`{daw}`), never only the baseline's integrity one;
     what it started before the move,
     and every child of an entry's process (mbc's Ableton Index on Live's
     4-11), keeps that mask: name such a child in an entry to move it
     (FOH: crashpad_handler, max helper).
+  - **Live counts its CPUs once, 1 to 2 s after its start** (dasio#24): it
+    makes `2 x (CPUs - 1)` threads named `AudioCalc` by the mask it has
+    then, and keeps them. Moved after that, mbc's Live ran on 2 threads
+    instead of 14 (0.30 of its blocks over the period instead of 0.10), and
+    FOH's would have 62 instead of 30. Its log's "CPU Count For Real-Time
+    Threads" is the mask at its first moment, not the number it uses: count
+    the named threads (a kernel trace, or GetThreadDescription). A Live
+    whose blocks got slower at a restart: look here first.
   - A changed value reaches a process at its next start.
   - The keeper's start line says what it holds, or why not (a mask naming
     CPUs the PC lacks, the PC's CPUs unreadable).

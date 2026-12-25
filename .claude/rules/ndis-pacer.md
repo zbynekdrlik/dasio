@@ -294,8 +294,9 @@ paths:
 - A NetAdapterCx card receives and sends in System threads of priority 8.
   Only code inside such a thread may raise it (OpenThread for a priority is
   refused, also for SYSTEM, build 26100), and its knobs under
-  `NDIS\Parameters\Reserved` cannot even be read. So the filter does it:
-  `install.ps1 -NicThreadPriority 16`.
+  `NDIS\Parameters\Reserved` cannot even be read. So the filter does it;
+  `install.ps1` sets 16 on such a card by itself when no earlier install
+  left a value (`scripts/nic-threads.ps1`, copied beside it).
 - Measured on mbc (24.12.2026, Live with its set, 3.5 s traces): the longest
   wait of the receive thread went from 802 to 120 us, of the send thread from
   703 to 52 us. The swap costs 5 s of sound (`dasio-1` stopped, filter out and
