@@ -23,6 +23,8 @@ pub const AFTER: usize = 6144;
 pub const DIR: &str = "clicks";
 /// The files kept; a later clip is not written.
 pub const MAX_FILES: usize = 64;
+/// How long a file is kept at least, in ms: an hour.
+pub const KEEP_MS: u128 = 3_600_000;
 /// 24-bit steps of full scale.
 const STEPS: f64 = 8_388_608.0;
 

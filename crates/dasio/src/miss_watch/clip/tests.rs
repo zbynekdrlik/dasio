@@ -181,30 +181,79 @@ fn lost_packets_leave_no_clip() {
 }
 
 #[test]
-fn the_file_says_what_it_is_and_the_folder_has_a_limit() {
+fn the_file_says_what_it_is() {
     let clip = Taken {
         splice: 12,
         first: 10,
         samples: vec![-3, 0, 2_652],
     };
-    let t = text(&clip, "master", "PILOT L", 96_000);
     assert_eq!(
-        t,
+        text(&clip, "master", "PILOT L", 96_000),
         "# watch=master channel=PILOT L rate=96000 splice=12 first=10 (24-bit steps, one sample \
          a line)\n-3\n0\n2652\n"
     );
-    let dir = std::env::temp_dir().join(format!("dasio-clip-{}", std::process::id()));
+}
+
+/// An empty instance folder of the test `name`, and the names in its clips'
+/// folder.
+fn folder(name: &str) -> (PathBuf, impl Fn() -> Vec<String>) {
+    let dir = std::env::temp_dir().join(format!("dasio-clip-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for i in 0..MAX_FILES {
-        let path = save(&dir, 1_700 + i as u128, 1, &t).unwrap().expect("room");
-        assert_eq!(path, dir.join(DIR).join(format!("{}-1.txt", 1_700 + i)));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), t);
+    let clips = dir.join(DIR);
+    let names = move || {
+        let mut n: Vec<String> = std::fs::read_dir(&clips)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        n.sort();
+        n
+    };
+    (dir, names)
+}
+
+#[test]
+fn a_full_folder_gives_up_its_oldest_file() {
+    let (dir, names) = folder("oldest");
+    // Written newest first: the name says the age, not the order.
+    let first = 1_798_000_000_000;
+    for i in (0..MAX_FILES as u128).rev() {
+        let path = save(&dir, first + i, 1, "x\n").unwrap().expect("room");
+        assert_eq!(path, dir.join(DIR).join(format!("{}-1.txt", first + i)));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
     }
-    assert_eq!(
-        save(&dir, 9_999, 0, &t).unwrap(),
-        None,
-        "the folder is full"
-    );
-    assert_eq!(std::fs::read_dir(dir.join(DIR)).unwrap().count(), MAX_FILES);
+    // What the watch did not write neither counts nor goes.
+    std::fs::write(dir.join(DIR).join("17-notes.txt"), "").unwrap();
+    std::fs::write(dir.join(DIR).join("17-1.csv"), "").unwrap();
+    let now = first + KEEP_MS;
+    let path = save(&dir, now, 0, "new\n")
+        .unwrap()
+        .expect("the oldest went");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "new\n");
+    let left = names();
+    assert_eq!(left.len(), MAX_FILES + 2);
+    assert!(!left.contains(&format!("{first}-1.txt")));
+    for kept in [
+        format!("{}-1.txt", first + 1),
+        "17-notes.txt".into(),
+        "17-1.csv".into(),
+    ] {
+        assert!(left.contains(&kept), "{kept} is gone");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_storm_of_breaks_fills_the_folder_once_an_hour() {
+    let (dir, names) = folder("storm");
+    let first = 1_798_000_000_000;
+    for i in 0..MAX_FILES as u128 {
+        save(&dir, first + i, 0, "x\n").unwrap().expect("room");
+    }
+    let before = names();
+    // The oldest is a millisecond short of an hour.
+    assert_eq!(save(&dir, first + KEEP_MS - 1, 0, "x\n").unwrap(), None);
+    // A clock set back does not make it old.
+    assert_eq!(save(&dir, first - 1, 0, "x\n").unwrap(), None);
+    assert_eq!(names(), before);
     std::fs::remove_dir_all(&dir).unwrap();
 }
