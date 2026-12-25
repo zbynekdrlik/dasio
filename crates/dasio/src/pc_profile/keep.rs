@@ -435,6 +435,23 @@ pub fn app_problems(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out
 }
 
+/// What to do with an app's sound thread found low.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raise {
+    /// The change counts toward the thread's rest ([`Fights`]).
+    pub count: bool,
+    /// The change is logged.
+    pub say: bool,
+}
+
+/// Whether a low sound thread is raised now, `None` while it rests.
+pub fn raise(_lowered: bool, thread_rests: bool, _class_rests: bool) -> Option<Raise> {
+    (!thread_rests).then_some(Raise {
+        count: true,
+        say: true,
+    })
+}
+
 /// The app each of the PC's instances serves now, as instance and process
 /// id, by `host_pid` (`shm::host_pid`). An instance without one, or whose
 /// directory cannot be read, has none.
