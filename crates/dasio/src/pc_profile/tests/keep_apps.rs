@@ -200,6 +200,7 @@ fn a_class_is_held_while_the_app_s_cpus_rest() {
         assert_ne!(class_key(pid) % 4, 0, "{pid}");
     }
     assert_ne!(class_key(4), class_key(8));
+    assert_eq!(class_key(class_key(4)), class_key(4));
     f.keep_only(&[16740]);
     assert_eq!(f.note(class_key(16740), 2), Note::Changed);
 }
