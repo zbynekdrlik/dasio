@@ -430,6 +430,10 @@ pub trait Reader {
     /// `Allocated` flag), for a written `ReservedCpuSets` ([`reserved`],
     /// dasio#237); `Ok(None)` where there is nothing to read.
     fn reserved_cpus(&self) -> Result<Option<u64>, String>;
+    /// Whether Windows runs with Modern Standby now, for a written
+    /// `PlatformAoAcOverride` ([`standby`], dasio#351); `Ok(None)` where
+    /// there is nothing to read. Read only for a profile naming the value.
+    fn modern_standby(&self) -> Result<Option<bool>, String>;
     /// The PC's devices, for `[[device]]` ([`device`]) and whether a graphics
     /// card is off ([`gpu_driver`]).
     fn devices(&self) -> &dyn Devices;

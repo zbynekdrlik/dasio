@@ -28,6 +28,7 @@ mod power;
 mod process_integrity;
 mod reserved;
 mod single_nic;
+mod standby;
 mod system_hive;
 mod user_hive;
 mod wake;
@@ -74,6 +75,10 @@ struct Pc {
     /// without), or the error it gives.
     reserved: Option<u64>,
     reserved_err: Option<String>,
+    /// Whether Windows runs with Modern Standby now (`modern_standby()`
+    /// reads `None` without), or the error it gives.
+    standby: Option<bool>,
+    standby_err: Option<String>,
     /// The PC's devices, for `[[device]]`.
     dev: device_kind::Fake,
     /// The running processes, for `others_affinity`; `processes()` fails
@@ -119,6 +124,12 @@ impl Reader for Pc {
         match &self.reserved_err {
             Some(e) => Err(e.clone()),
             None => Ok(self.reserved),
+        }
+    }
+    fn modern_standby(&self) -> Result<Option<bool>, String> {
+        match &self.standby_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.standby),
         }
     }
     fn nic_times(&self) -> Result<Option<super::nic_restart::NicTimes>, String> {

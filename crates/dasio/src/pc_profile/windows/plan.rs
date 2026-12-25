@@ -2,7 +2,9 @@
 //! ([`plan_hold`](super::super::plan_hold), dasio#348). In process: a
 //! `powercfg` every two seconds would start a program each time.
 
-use windows_sys::Win32::System::Power::PowerSetActiveScheme;
+use windows_sys::Win32::System::Power::{
+    GetPwrCapabilities, PowerSetActiveScheme, SYSTEM_POWER_CAPABILITIES,
+};
 use windows_sys::core::GUID;
 
 use super::super::Value;
@@ -31,5 +33,26 @@ impl Plans for Windows {
             0 => Ok(()),
             e => Err(std::io::Error::from_raw_os_error(e as i32).to_string()),
         }
+    }
+}
+
+/// Whether Windows runs with Modern Standby now (S0 low power idle): the
+/// `AoAc` capability, which follows `PlatformAoAcOverride` from the next
+/// boot on (dasio#351).
+pub fn modern_standby() -> Result<bool, String> {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: a live, zeroed structure Windows fills.
+    if !unsafe { GetPwrCapabilities(&mut caps) } {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(caps.AoAc)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_says_whether_it_has_modern_standby() {
+        // A virtual machine and a server have none.
+        assert_eq!(super::modern_standby(), Ok(false));
     }
 }

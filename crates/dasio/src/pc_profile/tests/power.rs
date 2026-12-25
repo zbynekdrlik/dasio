@@ -336,4 +336,7 @@ fn the_baseline_leaves_windows_no_standby() {
         .expect("no PlatformAoAcOverride");
     assert_eq!(e.key, r"HKLM\SYSTEM\CurrentControlSet\Control\Power");
     assert_eq!(e.dword, Some(0));
+    // No Windows has the value by itself: an entry that lets it be absent,
+    // or is only checked, would never be written.
+    assert!(!e.absent_ok && !e.check_only);
 }
