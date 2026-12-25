@@ -1,7 +1,7 @@
 //! The PC's shared Dante name service in the check (dasio#361).
 
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -85,6 +85,25 @@ fn the_check_runs_it() {
     assert_eq!(hubs(&Pc::default()), 0);
 }
 
+/// One connection taken on `l`; nobody comes for 5 s: the test ends.
+fn accept(l: &TcpListener) -> TcpStream {
+    l.set_nonblocking(true).unwrap();
+    let end = Instant::now() + LONG;
+    loop {
+        match l.accept() {
+            Ok((s, _)) => {
+                s.set_nonblocking(false).unwrap();
+                return s;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < end, "nobody asked");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
 /// A server of one connection on this PC: it reads the request, sends
 /// `parts` one after another and closes after `hold`. Its address, and the
 /// request it read.
@@ -95,7 +114,7 @@ fn serve(
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = l.local_addr().unwrap();
     let t = std::thread::spawn(move || {
-        let (mut s, _) = l.accept().unwrap();
+        let mut s = accept(&l);
         let mut asked = Vec::new();
         let mut buf = [0u8; 512];
         while !asked.ends_with(b"\r\n\r\n") {
@@ -164,7 +183,7 @@ fn a_hub_that_is_not_there_or_never_answers_costs_a_bounded_time() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = l.local_addr().unwrap();
     let server = std::thread::spawn(move || {
-        let (mut s, _) = l.accept().unwrap();
+        let mut s = accept(&l);
         for _ in 0..200 {
             if s.write_all(b"x").is_err() {
                 break;
@@ -181,17 +200,49 @@ fn a_hub_that_is_not_there_or_never_answers_costs_a_bounded_time() {
 }
 
 #[test]
-fn an_endless_answer_is_cut() {
+fn an_answer_of_64_kb_is_read_and_a_longer_one_cut() {
+    let answer = |rest: usize| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut s = accept(&l);
+            let mut asked = [0u8; 512];
+            assert_ne!(s.read(&mut asked).unwrap(), 0);
+            let head = b"HTTP/1.1 200 OK\r\n\r\n";
+            s.write_all(head).unwrap();
+            // Alone, so that no later read ends at a whole number of blocks.
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = s.write_all(&vec![b'x'; rest - head.len()]);
+        });
+        let got = read(at, LONG);
+        server.join().unwrap();
+        got.map(|text| text.len())
+    };
+    assert_eq!(answer(64 * 1024), Ok(64 * 1024 - 19));
+    assert_eq!(
+        answer(64 * 1024 + 1),
+        Err("more than 64 KB: no status".to_string())
+    );
+    assert_eq!(
+        answer(1024 * 1024),
+        Err("more than 64 KB: no status".to_string())
+    );
+}
+
+#[test]
+fn a_connection_the_other_side_breaks_off_says_so() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = l.local_addr().unwrap();
     let server = std::thread::spawn(move || {
-        let (mut s, _) = l.accept().unwrap();
-        let block = [b'x'; 8192];
-        while s.write_all(&block).is_ok() {}
+        let s = accept(&l);
+        // Closed with the request unread: a reset, no end of an answer.
+        std::thread::sleep(Duration::from_millis(100));
+        drop(s);
     });
-    assert_eq!(
-        read(at, LONG),
-        Err("more than 64 KB: no status".to_string())
-    );
+    let why = read(at, LONG).unwrap_err();
     server.join().unwrap();
+    assert!(
+        !why.contains("within") && !why.contains("no HTTP answer"),
+        "{why}"
+    );
 }
