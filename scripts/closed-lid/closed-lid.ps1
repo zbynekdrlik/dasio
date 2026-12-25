@@ -1,9 +1,10 @@
 # Keeps one display on a PC that runs with its lid closed or with no monitor
 # (dasio#296). With no display Windows draws nothing: Resolume Arena stops at
 # its start-up window, other apps' windows stay blank. While no display is
-# attached, RustDesk's virtual one (the usbmmidd driver) is plugged in; once a
-# real one is there (the lid opened, a projector) it is taken out, so the
-# real displays keep their order.
+# attached, or only a panel that Windows forces (dasio#360), RustDesk's
+# virtual one (the usbmmidd driver) is plugged in; once a real one is there
+# (the lid opened, a projector) it is taken out, so the real displays keep
+# their order.
 #   closed-lid.ps1 -Install   the logon task of the user who runs it, started now
 #   closed-lid.ps1 -Remove    the task away, the virtual display out
 #   closed-lid.ps1            the watch itself (the task's action)
@@ -26,13 +27,16 @@ $log = Join-Path $dir 'closed-lid.log'
 $virtualName = 'USB Mobile Monitor Virtual Display'
 
 # The names of the displays Windows really shows on, from Attached()'s entries
-# (Name, Forced).
+# (Name, Forced). With the lid closed AMD's newer driver keeps the panel
+# attached although no monitor answers: Windows forces it, there is no
+# vertical blank, and Ableton's window stays black on it (mbc, dasio#360).
+# The virtual display counts by its name, whatever its mark.
 function Select-Shown([object[]]$Displays) {
-    return @($Displays | Where-Object { $_ } | ForEach-Object { $_.Name })
+    return @($Displays | Where-Object { $_ -and (-not $_.Forced -or $_.Name -like "*$virtualName*") } | ForEach-Object { $_.Name })
 }
 # Attached()'s entries as the log names them.
 function Format-Displays([object[]]$Displays) {
-    return @($Displays | Where-Object { $_ } | ForEach-Object { $_.Name }) -join ', '
+    return @($Displays | Where-Object { $_ } | ForEach-Object { "$($_.Name)$(if ($_.Forced) { ' (forced by Windows, no monitor)' })" }) -join ', '
 }
 
 # What the attached displays (their adapters' names) ask for: 'in' with none
@@ -168,16 +172,63 @@ public struct DisplayDevice {
 }
 [DllImport("user32.dll", CharSet=CharSet.Unicode)]
 static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice d, uint flags);
-// One attached adapter (GDI name, card name).
+// One attached adapter (GDI name, card name). Forced: Windows only keeps it
+// available, no monitor answers on any of its active targets.
 public class Display { public string Device; public string Name; public bool Forced; }
+// DISPLAYCONFIG_PATH_INFO, 72 bytes.
+[StructLayout(LayoutKind.Sequential)]
+public struct PathInfo {
+    public uint SourceLuidLow; public int SourceLuidHigh; public uint SourceId; public uint SourceMode; public uint SourceStatus;
+    public uint TargetLuidLow; public int TargetLuidHigh; public uint TargetId; public uint TargetMode;
+    public uint Technology; public uint Rotation; public uint Scaling; public uint RefreshNumerator; public uint RefreshDenominator;
+    public uint ScanLines; public int Available; public uint TargetStatus; public uint Flags;
+}
+// DISPLAYCONFIG_SOURCE_DEVICE_NAME, 84 bytes.
+[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+public struct SourceName {
+    public uint Type; public uint Size; public uint LuidLow; public int LuidHigh; public uint Id;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Device;
+}
+[DllImport("user32.dll")]
+static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+[DllImport("user32.dll")]
+static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PathInfo[] path, ref uint modes, [Out] byte[] mode, IntPtr topology);
+[DllImport("user32.dll")]
+static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
+// By GDI name whether Windows only forces it: every active target's status
+// has a DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY flag (boot 4, path 8,
+// system 16). Empty when Windows does not say, so nothing counts as forced.
+static System.Collections.Generic.Dictionary<string, bool> ForcedOnly() {
+    const uint ActivePaths = 2; const int TooSmall = 122;
+    var forced = new System.Collections.Generic.Dictionary<string, bool>();
+    for (int look = 0; look < 3; look++) {
+        uint paths, modes;
+        if (GetDisplayConfigBufferSizes(ActivePaths, out paths, out modes) != 0) return forced;
+        var path = new PathInfo[paths];
+        int e = QueryDisplayConfig(ActivePaths, ref paths, path, ref modes, new byte[modes * 64], IntPtr.Zero);
+        if (e == TooSmall) continue; // the displays changed between the two calls
+        if (e != 0) return forced;
+        for (uint i = 0; i < paths; i++) {
+            var n = new SourceName { Type = 1, LuidLow = path[i].SourceLuidLow, LuidHigh = path[i].SourceLuidHigh, Id = path[i].SourceId };
+            n.Size = (uint)Marshal.SizeOf(n);
+            if (DisplayConfigGetDeviceInfo(ref n) != 0) continue;
+            bool before;
+            forced[n.Device] = (path[i].TargetStatus & 28) != 0 && (!forced.TryGetValue(n.Device, out before) || before);
+        }
+        return forced;
+    }
+    return forced;
+}
 // The adapters attached to the desktop (state flag 1).
 public static Display[] Attached() {
     var shown = new System.Collections.Generic.List<Display>();
+    var forced = ForcedOnly();
     for (uint i = 0; ; i++) {
         var d = new DisplayDevice();
         d.cb = Marshal.SizeOf(d);
         if (!EnumDisplayDevices(null, i, ref d, 0)) break;
-        if ((d.StateFlags & 1) != 0) shown.Add(new Display { Device = d.DeviceName, Name = d.DeviceString });
+        bool f;
+        if ((d.StateFlags & 1) != 0) shown.Add(new Display { Device = d.DeviceName, Name = d.DeviceString, Forced = forced.TryGetValue(d.DeviceName, out f) && f });
     }
     return shown.ToArray();
 }

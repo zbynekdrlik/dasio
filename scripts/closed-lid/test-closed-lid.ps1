@@ -165,9 +165,11 @@ foreach ($c in $select) {
 # The Windows calls compile, and one real call answers with entries that have
 # a device name and a mark.
 Add-Native
+$sizes = "$([Runtime.InteropServices.Marshal]::SizeOf([type][ClosedLid.Native+PathInfo])) $([Runtime.InteropServices.Marshal]::SizeOf([type][ClosedLid.Native+SourceName]))"
+if ($sizes -ne '72 84') { "FAIL native: the structures are $sizes bytes (Windows wants 72 84)"; $failed++ } else { "ok   native: the structures' sizes" }
 $here = @([ClosedLid.Native]::Attached())
 $odd = @($here | Where-Object { $_.Device -notlike '\\.\*' -or -not $_.Name -or $_.Forced -isnot [bool] })
 if ($odd.Count) { "FAIL native: $($odd.Count) of $($here.Count) entries without a device, a name or a mark"; $failed++ } else { "ok   native: $($here.Count) attached here: $(Format-Displays $here)" }
-$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1 + $select.Count + 1
+$all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1 + $select.Count + 2
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"

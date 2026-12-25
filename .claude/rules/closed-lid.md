@@ -16,11 +16,14 @@ paths:
   this came back every few weeks.
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
-  virtual adapter, 0x5). With AMD's graphics driver 32.0.32031.5009 the songs
-  PC keeps `AMD Radeon 760M Graphics` attached with its lid closed (2560x1440,
-  no monitor under it, 19.12.2026): Windows draws, so the watch rightly
-  plugs nothing in. Decide on adapters: the virtual one lists no
-  display under it, so a per-display check would plug it again and again. Out of the virtual
+  virtual adapter, 0x5). With AMD's newer driver
+  (32.0.32031.5009, 19.12.2026) the panel stays attached with its lid closed
+  although no monitor answers: Windows forces it (`QueryDisplayConfig` target
+  status 0x10, FORCED_AVAILABILITY_SYSTEM; the watch's log says "forced by
+  Windows"). The desktop and Resolume draw there, but it has no vertical
+  blank, so Ableton's window stays black (mbc, dasio#360). The watch counts a
+  forced panel as none and plugs the virtual display in. Do not ask for a
+  monitor device instead: the virtual one lists none either. Out of the virtual
   display only after a real one stayed 30 s. Each plug-in call adds one
   display, and Windows cannot tell a virtual display that is there but
   turned off from one that never came: usbmmidd's four sources are listed
