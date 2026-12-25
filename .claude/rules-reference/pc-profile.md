@@ -634,6 +634,20 @@
     then rests until those 10 min are over (`Fights::rests`). Up to 1.0.3 it
     gave the process up until its next start: 0.38 lost blocks a minute
     against 0.11 while held.
+- **An app on an instance never stays in the realtime class** (dasio#351,
+  1.0.7+, `keep::app_class`): `dasio-keep` puts it back to high within 2 s
+  (log: `priority realtime -> high (it plays through instance N)`), counted
+  apart from the changes of its CPUs, and the check names one that runs
+  elevated (`app <exe> on instance N, integrity`). Not for an app whose entry
+  names a `priority` (band Live on FOH wants realtime).
+  - Why: Windows' MIDI library (`wdmaud2.drv`) asks for high and then
+    realtime for the whole program wherever MMCSS is off, so on every PC of
+    ours; only an elevated program gets realtime. The Resolume that ran when
+    the songs PC hung on 25.12.2026 had it: started from a remote elevated
+    shell, its threads went before all of Windows on 8 of 12 CPUs.
+  - So start a DAW or Resolume as a user does: `explorer.exe "<shortcut>"`.
+  - The class alone is not the hang: on 17.12.2026 it hung with Resolume at
+    high.
 - **The sound thread of an app on an instance goes before the app's other
   threads** (dasio#296, 0.1.234+, `keep::sound_held`, `windows/sound.rs`):
   the thread the driver names `dasio` gets base priority 24 while it runs at

@@ -3,7 +3,9 @@
 //! says for each `[[process]]` entry and what
 //! [`keep::others_wanted`](super::super::keep::others_wanted) says for the
 //! rest (`others_affinity`), and an app that plays through an instance onto
-//! the DAW's CPUs ([`keep::app_wanted`](super::super::keep::app_wanted)).
+//! the DAW's CPUs ([`keep::app_wanted`](super::super::keep::app_wanted)) and
+//! out of the realtime class
+//! ([`keep::app_class`](super::super::keep::app_class)).
 //! Toolhelp and process handles only: no child process. I/O, memory and GPU
 //! priority and the boost are [`extras`](super::extras); an app's sound
 //! thread is [`sound`](super::sound).
@@ -23,9 +25,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::super::keep::{
-    App, Fights, Note, Processes, Seen, Set, age_ms, app_line, app_wanted, apps, catch_all_takes,
-    held, line, mask_outside, others, others_line, others_wanted, rests_line, sound_held,
-    sound_line, sound_rests_line, wanted,
+    App, Fights, Note, Processes, Seen, Set, age_ms, app_class, app_line, app_wanted, apps,
+    catch_all_takes, class_key, class_line, class_rests_line, held, line, mask_outside, others,
+    others_line, others_wanted, rests_line, sound_held, sound_line, sound_rests_line, wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide, sound};
@@ -144,6 +146,12 @@ impl Proc {
         // SAFETY: a valid handle and two writable masks.
         let ok = unsafe { GetProcessAffinityMask(self.0, &mut mask, &mut system) } != 0;
         ok.then_some((mask as u64, system as u64))
+    }
+
+    /// Its priority class's name; `unknown` when unreadable.
+    fn priority(&self) -> &'static str {
+        // SAFETY: a valid handle.
+        name(unsafe { GetPriorityClass(self.0) })
     }
 
     /// When it started, in 100 ns units since 1601 (FILETIME).
@@ -285,6 +293,38 @@ impl Pass<'_> {
         }
     }
 
+    /// Takes the app `exe` on `instance` out of the realtime class
+    /// ([`app_class`]). Opened by itself, also while the app's CPUs rest: its
+    /// changes are counted under a key of their own ([`class_key`]).
+    fn lower_class(&mut self, p: &Profile, instance: u32, pid: u32, exe: &str) {
+        let key = class_key(pid);
+        self.alive.extend([pid, key]);
+        if self.fights.rests(key, self.now_ms) {
+            return;
+        }
+        let Ok(h) = Proc::open(pid) else { return };
+        let found = h.priority();
+        let Some(want) = app_class(p, exe, found) else {
+            return;
+        };
+        if !h.image_is(exe) {
+            return;
+        }
+        let only = Set {
+            priority: Some(want.into()),
+            ..Set::default()
+        };
+        // No affinity in it, so no CPUs to compare with.
+        let (done, err) = h.set(None, &only, 0);
+        if done.priority.is_some() {
+            self.lines.push(class_line(exe, pid, instance, found, want));
+            if self.fights.note(key, self.now_ms) == Note::Rests {
+                self.lines.push(class_rests_line(exe, pid));
+            }
+        }
+        self.record(exe, pid, None, err);
+    }
+
     /// Raises the sound thread of each app in `apps` (instance, process id,
     /// exe) that still runs as low as the app's own threads
     /// ([`sound_held`]). An app that starts its sound again has a new
@@ -353,9 +393,9 @@ pub fn pass(
 
 /// One pass at `now_ms` over `procs` (id and exe file name, as the process
 /// list gives them): every held entry's processes get what differs; then
-/// each of `apps` (instance and process id) goes on the DAW's CPUs
-/// ([`app_wanted`]) and its sound thread before its others
-/// ([`sound_held`]); then, with `others_affinity`, every process the
+/// each of `apps` (instance and process id) leaves the realtime class
+/// ([`app_class`]) and goes on the DAW's CPUs ([`app_wanted`]), and its
+/// sound thread before its others ([`sound_held`]); then, with `others_affinity`, every process the
 /// catch-all takes that still runs on every CPU gets that affinity, read
 /// back. Returns the log lines: each change (also a partial one beside a
 /// failure), each process that rests ([`Fights`]) and each new failure (once
@@ -388,6 +428,11 @@ pub fn pass_over(
             let (done, err) = h.set(x.as_ref(), &set, system);
             let changed = (!done.is_empty()).then(|| line(&e.exe, *pid, &s, &done));
             k.record(&e.exe, *pid, changed, err);
+        }
+    }
+    for (instance, app) in apps {
+        if let Some((pid, exe)) = procs.iter().find(|(pid, _)| pid == app) {
+            k.lower_class(p, *instance, *pid, exe);
         }
     }
     // Before the catch-all, which takes a process on every CPU too. Not on
