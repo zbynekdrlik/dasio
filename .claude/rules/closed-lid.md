@@ -10,17 +10,22 @@ paths:
   start-up window, Ableton's windows stay blank over remote control.
 - `closed-lid.ps1 -Install`, run elevated as the logged-in user: a logon task
   plugs RustDesk's virtual display (usbmmidd) in while no display is
-  attached and takes it out once a real one is. Log:
+  attached, or only a panel that Windows forces, and takes it out once a real
+  one is. Log:
   `C:\Program Files\dasio\closed-lid\closed-lid.log`. Needs RustDesk's driver.
 - A virtual display plugged in by hand is gone after a reboot; that is why
   this came back every few weeks.
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
-  virtual adapter, 0x5). With AMD's graphics driver 32.0.32031.5009 the songs
-  PC keeps `AMD Radeon 760M Graphics` attached with its lid closed (2560x1440,
-  no monitor under it, 19.12.2026): Windows draws, so the watch rightly
-  plugs nothing in. Decide on adapters: the virtual one lists no
-  display under it, so a per-display check would plug it again and again. Out of the virtual
+  virtual adapter, 0x5). With AMD's newer driver
+  the panel stays attached with its lid closed although no monitor answers
+  (songs-snv since 19.12.2026, mbc since 23.12.2026). On mbc Windows forces
+  it: `QueryDisplayConfig` target status 0x11, FORCED_AVAILABILITY_SYSTEM
+  (songs-snv: not read yet). The desktop draws there (on songs-snv Resolume
+  too), but it has no vertical blank, so Ableton's window stays black
+  (dasio#360). The watch counts a forced panel as none; when Windows does not
+  say, a look decides nothing (the log says so). Do not ask for a monitor
+  device instead: the virtual one lists none either. Out of the virtual
   display only after a real one stayed 30 s. Each plug-in call adds one
   display, and Windows cannot tell a virtual display that is there but
   turned off from one that never came: usbmmidd's four sources are listed

@@ -349,6 +349,18 @@ impl Reader for Pc {
         keep::processes()
     }
 
+    fn apps(&self, p: &Profile) -> Result<Vec<super::keep::App>, String> {
+        keep::apps_now(p)
+    }
+
+    fn mdns_hub(&self) -> Result<String, String> {
+        super::hub::read(super::hub::STATUS_AT.into(), super::hub::READ_WAIT)
+    }
+
+    fn programs(&self) -> Result<Vec<String>, String> {
+        Ok(snapshot()?.into_iter().map(|(_, exe)| exe).collect())
+    }
+
     fn links(&self) -> Result<Vec<super::Link>, String> {
         links::read()
     }

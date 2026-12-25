@@ -13,7 +13,8 @@
 //!
 //! An app that plays through an instance and has no entry goes on the DAW's
 //! CPUs by itself ([`app_wanted`], dasio#296), and its sound thread before
-//! its other threads ([`sound_held`]).
+//! its other threads ([`sound_held`]). It is taken out of the realtime
+//! class ([`app_class`], dasio#351).
 //!
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
@@ -336,6 +337,138 @@ pub fn sound_rests_line(exe: &str, pid: u32, tid: u32) -> String {
         "the sound thread {tid} of {exe} (pid {pid}) rests: something else set its priority back {FIGHT_LIMIT} times within {} min, the next try is after that time",
         FIGHT_WINDOW_MS / 60_000
     )
+}
+
+/// The class an app that plays through an instance is put back to, by its
+/// `exe` and the class `found` (dasio#351): high from realtime.
+///
+/// Windows' MIDI library asks for the realtime class for the whole program
+/// where MMCSS is off (all of dasio's PCs), and an elevated program gets it.
+/// Its busy threads then go before every thread of Windows on the DAW's
+/// CPUs: a Resolume on the songs PC ran so when Windows could start and end
+/// no program any more.
+///
+/// Never one whose entry names a `priority`, a dasio exe or the [`NEVER`]
+/// list, as [`sound_held`], nor one that runs as SYSTEM (`integrity`): a
+/// user starts no app so, it is a service of Windows that got the id of an
+/// app that crashed.
+pub fn app_class(
+    p: &Profile,
+    exe: &str,
+    found: &str,
+    integrity: &Result<String, String>,
+) -> Option<&'static str> {
+    let service = matches!(integrity.as_deref(), Ok("system" | "protected"));
+    (found == "realtime" && !service && sound_held(p, exe)).then_some("high")
+}
+
+/// The key a process's class changes are counted under ([`Fights`]), apart
+/// from the changes of its CPUs: an app that rests for those (Resolume at
+/// its NDI receivers) is still taken out of the realtime class. Windows'
+/// process and thread ids are multiples of 4, so it is never another's id.
+pub fn class_key(pid: u32) -> u32 {
+    pid | 1
+}
+
+/// The log line of an app's class changed ([`app_class`]).
+pub fn class_line(exe: &str, pid: u32, instance: u32, from: &str, to: &str) -> String {
+    format!(
+        "kept {exe} (pid {pid}): priority {from} -> {to} (it plays through instance {instance})"
+    )
+}
+
+/// The last log line for a while of an app that asks for the realtime class
+/// again and again: the lines rest, never the change (an app left there
+/// goes before all of Windows).
+pub fn class_rests_line(exe: &str, pid: u32) -> String {
+    format!(
+        "the priority class of {exe} (pid {pid}): something else set it back {FIGHT_LIMIT} times within {} min; it is still taken out each time, the next line is after that time",
+        FIGHT_WINDOW_MS / 60_000
+    )
+}
+
+/// An app that plays through an instance, as the check reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub instance: u32,
+    pub exe: String,
+    pub state: ProcState,
+}
+
+/// The `why` of an app's problems.
+const APP_WHY: &str = "started from an elevated shell or as an administrator it can get the realtime class and go before all of Windows (dasio#351): start it from the desktop or through explorer.exe";
+
+/// The check's problems of the apps that play through an instance
+/// (dasio#351): one that runs elevated, and one in the realtime class (the
+/// keeper takes it out within [`EVERY_MS`], so one the check still finds
+/// there was not taken). A field its `[[process]]` entry names is checked
+/// there. Never a dasio exe or the [`NEVER`] list, and never one running as
+/// SYSTEM: an app that crashed leaves its process id in the directory, and
+/// a service may get it.
+pub fn app_problems(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
+    let problem = |what: String, found: String, want: &str| Problem {
+        what,
+        found,
+        want: want.into(),
+        why: APP_WHY.into(),
+        must: false,
+    };
+    let apps = match r.apps(p) {
+        Ok(apps) => apps,
+        Err(e) => {
+            return vec![problem(
+                "the apps that play through an instance".into(),
+                format!("unreadable ({e})"),
+                "their priority class and integrity",
+            )];
+        }
+    };
+    let mut out = Vec::new();
+    for a in &apps {
+        let what = |field: &str| format!("app {} on instance {}, {field}", a.exe, a.instance);
+        let named = dasio_exe(&a.exe)
+            || NEVER.iter().any(|n| n.eq_ignore_ascii_case(&a.exe))
+            || p.process
+                .iter()
+                .any(|e| e.integrity.is_some() && e.exe.eq_ignore_ascii_case(&a.exe));
+        let elevated = match &a.state.integrity {
+            Ok(level) => (level == "high").then(|| level.clone()),
+            Err(e) => Some(format!("unreadable ({e})")),
+        };
+        if let Some(found) = elevated.filter(|_| !named) {
+            out.push(problem(what("integrity"), found, "medium"));
+        }
+        if let Some(want) = app_class(p, &a.exe, &a.state.priority, &a.state.integrity) {
+            out.push(problem(what("priority"), a.state.priority.clone(), want));
+        }
+    }
+    out
+}
+
+/// What to do with an app's sound thread found low.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raise {
+    /// The change counts toward the thread's rest ([`Fights`]).
+    pub count: bool,
+    /// The change is logged.
+    pub say: bool,
+}
+
+/// Whether a low sound thread is raised now, `None` while it rests. In a
+/// pass that took its app out of the realtime class (`lowered`) Windows put
+/// the thread back itself: raised every time, never counted, and logged as
+/// long as the class change is.
+pub fn raise(lowered: bool, thread_rests: bool, class_rests: bool) -> Option<Raise> {
+    if lowered {
+        return Some(Raise {
+            count: false,
+            say: !class_rests,
+        });
+    }
+    (!thread_rests).then_some(Raise {
+        count: true,
+        say: true,
+    })
 }
 
 /// The app each of the PC's instances serves now, as instance and process

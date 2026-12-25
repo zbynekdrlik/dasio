@@ -16,6 +16,9 @@ import sys
 REALTIME_ALLOWED = {
     "crates/dasio/src/run.rs",
     "crates/dasio/src/jitter.rs",
+    # Puts a child process of its own in the class, to see the keeper take it
+    # out again (dasio#351).
+    "crates/dasio/tests/pc_profile_cli.rs",
 }
 SET_REALTIME = re.compile(r"SetPriorityClass\(.*REALTIME_PRIORITY_CLASS")
 PTP_PORT = re.compile(r"\b(319|320)\b")

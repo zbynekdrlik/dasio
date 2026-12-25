@@ -1,9 +1,10 @@
 # Keeps one display on a PC that runs with its lid closed or with no monitor
 # (dasio#296). With no display Windows draws nothing: Resolume Arena stops at
 # its start-up window, other apps' windows stay blank. While no display is
-# attached, RustDesk's virtual one (the usbmmidd driver) is plugged in; once a
-# real one is there (the lid opened, a projector) it is taken out, so the
-# real displays keep their order.
+# attached, or only a panel that Windows forces (dasio#360), RustDesk's
+# virtual one (the usbmmidd driver) is plugged in; once a real one is there
+# (the lid opened, a projector) it is taken out, so the real displays keep
+# their order.
 #   closed-lid.ps1 -Install   the logon task of the user who runs it, started now
 #   closed-lid.ps1 -Remove    the task away, the virtual display out
 #   closed-lid.ps1            the watch itself (the task's action)
@@ -24,6 +25,37 @@ $dir = Join-Path $programFiles 'dasio\closed-lid'
 $log = Join-Path $dir 'closed-lid.log'
 
 $virtualName = 'USB Mobile Monitor Virtual Display'
+
+# Whether Windows only forces a display, from the status of its active targets
+# (QueryDisplayConfig): every one has a DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY
+# flag (boot 4, path 8, system 16). $null when Windows did not say.
+function Test-Forced([uint32[]]$Targets) {
+    if ($Targets.Count -eq 0) { return $null }
+    return @($Targets | Where-Object { -not ($_ -band 28) }).Count -eq 0
+}
+# Attached()'s entries as the watch reads them: Name and Forced.
+function ConvertTo-Display([object[]]$Attached) {
+    return @($Attached | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Forced = Test-Forced $_.Targets } })
+}
+# Whether a look can decide nothing: Windows did not say whether a display is
+# forced (never asked for the virtual one and the stand-in, whose names say
+# enough). Taking it for a real one would take the virtual display out.
+function Test-Unknown([object[]]$Displays) {
+    return [bool]@($Displays | Where-Object { $_ -and $null -eq $_.Forced -and $_.Name -notlike "*$virtualName*" -and $_.Name -ne 'WinDisc' }).Count
+}
+# The names of the displays Windows really shows on. With the lid closed AMD's
+# newer driver keeps the panel attached although no monitor answers: Windows
+# forces it, there is no vertical blank, and Ableton's window stays black on
+# it (mbc, dasio#360). The virtual display counts by its name, whatever its mark.
+function Select-Shown([object[]]$Displays) {
+    return @($Displays | Where-Object { $_ -and (-not $_.Forced -or $_.Name -like "*$virtualName*") } | ForEach-Object { $_.Name })
+}
+# The displays as the log names them.
+function Format-Displays([object[]]$Displays) {
+    return @($Displays | Where-Object { $_ } | ForEach-Object {
+        "$($_.Name)$(if ($_.Forced) { ' (forced by Windows, no monitor)' } elseif (Test-Unknown $_) { ' (Windows did not say whether it is forced)' })"
+    }) -join ', '
+}
 
 # What the attached displays (their adapters' names) ask for: 'in' with none
 # at all, 'out' with the virtual one beside a real one, '' otherwise. Windows
@@ -142,6 +174,99 @@ function Test-Started([string[]]$Lines, [int]$WatchPid, [datetime]$Since) {
         if ([datetime]::TryParseExact($Matches[1], $logTime, $inv, $styles, [ref]$at) -and $at -ge $from) { return $true }
     }
     return $false
+}
+# Windows' display calls, compiled into [ClosedLid.Native]. The caller sees to
+# TEMP first: Add-Type compiles there. CI compiles and calls it too.
+function Add-Native {
+    Add-Type -Namespace ClosedLid -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+public struct DisplayDevice {
+    public int cb;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceString;
+    public int StateFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceID;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceKey;
+}
+[DllImport("user32.dll", CharSet=CharSet.Unicode)]
+static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice d, uint flags);
+// One attached adapter: GDI name, card name, the status of each of its active
+// targets (empty when Windows did not say; QueryError is why).
+public class Display { public string Device; public string Name; public uint[] Targets; }
+public static int QueryError;
+// DISPLAYCONFIG_PATH_INFO, 72 bytes.
+[StructLayout(LayoutKind.Sequential)]
+public struct PathInfo {
+    public uint SourceLuidLow; public int SourceLuidHigh; public uint SourceId; public uint SourceMode; public uint SourceStatus;
+    public uint TargetLuidLow; public int TargetLuidHigh; public uint TargetId; public uint TargetMode;
+    public uint Technology; public uint Rotation; public uint Scaling; public uint RefreshNumerator; public uint RefreshDenominator;
+    public uint ScanLines; public int Available; public uint TargetStatus; public uint Flags;
+}
+// DISPLAYCONFIG_SOURCE_DEVICE_NAME, 84 bytes.
+[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+public struct SourceName {
+    public uint Type; public uint Size; public uint LuidLow; public int LuidHigh; public uint Id;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Device;
+}
+[DllImport("user32.dll")]
+static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+[DllImport("user32.dll")]
+static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PathInfo[] path, ref uint modes, [Out] byte[] mode, IntPtr topology);
+[DllImport("user32.dll")]
+static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
+// The status of the active targets, by the GDI name that shows on them.
+static System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<uint>> ActiveTargets() {
+    const uint ActivePaths = 2; const int TooSmall = 122;
+    var found = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<uint>>();
+    for (int look = 0; look < 3; look++) {
+        uint paths, modes;
+        QueryError = GetDisplayConfigBufferSizes(ActivePaths, out paths, out modes);
+        if (QueryError != 0) return found;
+        var path = new PathInfo[paths];
+        QueryError = QueryDisplayConfig(ActivePaths, ref paths, path, ref modes, new byte[modes * 64], IntPtr.Zero);
+        if (QueryError == TooSmall) continue; // the displays changed between the two calls
+        if (QueryError != 0) return found;
+        for (uint i = 0; i < paths; i++) {
+            var n = new SourceName { Type = 1, LuidLow = path[i].SourceLuidLow, LuidHigh = path[i].SourceLuidHigh, Id = path[i].SourceId };
+            n.Size = (uint)Marshal.SizeOf(n);
+            int e = DisplayConfigGetDeviceInfo(ref n);
+            if (e != 0) { QueryError = e; continue; }
+            if (!found.ContainsKey(n.Device)) found[n.Device] = new System.Collections.Generic.List<uint>();
+            found[n.Device].Add(path[i].TargetStatus);
+        }
+        return found;
+    }
+    return found;
+}
+// The adapters attached to the desktop (state flag 1).
+public static Display[] Attached() {
+    var shown = new System.Collections.Generic.List<Display>();
+    var targets = ActiveTargets();
+    for (uint i = 0; ; i++) {
+        var d = new DisplayDevice();
+        d.cb = Marshal.SizeOf(d);
+        if (!EnumDisplayDevices(null, i, ref d, 0)) break;
+        if ((d.StateFlags & 1) == 0) continue;
+        System.Collections.Generic.List<uint> t;
+        shown.Add(new Display { Device = d.DeviceName, Name = d.DeviceString, Targets = targets.TryGetValue(d.DeviceName, out t) ? t.ToArray() : new uint[0] });
+    }
+    return shown.ToArray();
+}
+[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+[DllImport("kernel32.dll", SetLastError=true)]
+static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] inb, uint inl, IntPtr outb, uint outl, out uint ret, IntPtr ov);
+// RustDesk's own call (virtual_display_manager.rs, amyuni_idd). Returns the
+// Windows error, 0 when it went through.
+public static int Plug(string path, bool on) {
+    using (var h = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+        if (h.IsInvalid) return Marshal.GetLastWin32Error();
+        uint ret;
+        var cmd = new byte[] { (byte)(on ? 0x10 : 0), 0, 0, 0 };
+        return DeviceIoControl(h, 2307084, cmd, 4, IntPtr.Zero, 0, out ret, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
+    }
+}
+'@
 }
 if ($FunctionsOnly) { return }
 
@@ -280,63 +405,33 @@ function Write-Log([string]$m) {
     if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) { try { Move-Item $log "$log.1" -Force } catch { } }
     "$(Format-LogTime ([datetime]::UtcNow)) $m" | Add-Content $log
 }
-Add-Type -Namespace ClosedLid -Name Native -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
-public struct DisplayDevice {
-    public int cb;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceString;
-    public int StateFlags;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceID;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceKey;
-}
-[DllImport("user32.dll", CharSet=CharSet.Unicode)]
-static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice d, uint flags);
-// The adapters attached to the desktop (state flag 1), by name.
-public static string[] Attached() {
-    var names = new System.Collections.Generic.List<string>();
-    for (uint i = 0; ; i++) {
-        var d = new DisplayDevice();
-        d.cb = Marshal.SizeOf(d);
-        if (!EnumDisplayDevices(null, i, ref d, 0)) break;
-        if ((d.StateFlags & 1) != 0) names.Add(d.DeviceString);
-    }
-    return names.ToArray();
-}
-[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
-[DllImport("kernel32.dll", SetLastError=true)]
-static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] inb, uint inl, IntPtr outb, uint outl, out uint ret, IntPtr ov);
-// RustDesk's own call (virtual_display_manager.rs, amyuni_idd). Returns the
-// Windows error, 0 when it went through.
-public static int Plug(string path, bool on) {
-    using (var h = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
-        if (h.IsInvalid) return Marshal.GetLastWin32Error();
-        uint ret;
-        var cmd = new byte[] { (byte)(on ? 0x10 : 0), 0, 0, 0 };
-        return DeviceIoControl(h, 2307084, cmd, 4, IntPtr.Zero, 0, out ret, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
-    }
-}
-'@
+Add-Native
 $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{b5ffd75f-da40-4353-8ff8-b6daf6f1d8ca}'
 function Set-Plugged([bool]$On) {
     $paths = @(Get-ChildItem $class -ErrorAction SilentlyContinue | ForEach-Object { '\\?\' + ($_.PSChildName -replace '^##\?#', '') })
     return Set-Virtual $On $paths { param($path, $on) [ClosedLid.Native]::Plug($path, $on) }
 }
+function Get-Displays { return @(ConvertTo-Display @([ClosedLid.Native]::Attached())) }
 if ($Unplug) {
-    $attached = @([ClosedLid.Native]::Attached())
-    if ((Get-Step $attached) -ne 'out') { Write-Log "task removed, nothing taken out (the virtual display goes only beside a real one), attached: $($attached -join ', ')"; return }
+    $attached = @(Get-Displays)
+    if ((Test-Unknown $attached) -or (Get-Step @(Select-Shown $attached)) -ne 'out') { Write-Log "task removed, nothing taken out (the virtual display goes only beside a real one), attached: $(Format-Displays $attached)"; return }
     $why = Set-Plugged $false
     Write-Log "task removed, virtual display out$(if ($why) { " FAILED: $why" })"
     if ($why) { exit 1 }
     return
 }
-Write-Log "watch started (pid $PID) as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $([ClosedLid.Native]::Attached() -join ', ')"
-$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''
+Write-Log "watch started (pid $PID) as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $(Format-Displays @(Get-Displays))"
+$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''; $wasUnknown = $false
 while ($true) {
     try {
-        $attached = @([ClosedLid.Native]::Attached())
-        $act = Step-Watch $state $attached (Get-Date) $EveryS
+        $attached = @(Get-Displays)
+        # Such a look decides nothing and leaves the state as it is.
+        $unknown = Test-Unknown $attached
+        if ($unknown -ne $wasUnknown) {
+            Write-Log $(if ($unknown) { "nothing decided until Windows answers (Windows error $([ClosedLid.Native]::QueryError)), attached: $(Format-Displays $attached)" } else { "Windows answers again, attached: $(Format-Displays $attached)" })
+            $wasUnknown = $unknown
+        }
+        $act = if ($unknown) { '' } else { Step-Watch $state @(Select-Shown $attached) (Get-Date) $EveryS }
         if ($act -eq 'stuck') {
             Write-Log "virtual display plugged in at $(Format-LogTime $state.pluggedAt) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
         } elseif ($act) {
@@ -346,7 +441,7 @@ while ($true) {
             Complete-Plug $state $act $why (Get-Date)
             $logIt = $why -ne $lastError -or -not $why
             $lastError = $why
-            if ($logIt) { Write-Log "virtual display $act$($done.first)$(if ($why) { " FAILED: $why" }), attached before: $($attached -join ', ')" }
+            if ($logIt) { Write-Log "virtual display $act$($done.first)$(if ($why) { " FAILED: $why" }), attached before: $(Format-Displays $attached)" }
         }
     } catch {
         # One failed pass (a locked log, a Windows call) never ends the watch.

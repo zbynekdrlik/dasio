@@ -62,6 +62,10 @@ jobs:
       - name: closed-lid cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\closed-lid\test-closed-lid.ps1
+      # install.ps1's reader of names from a device's config and the PC's profile (dasio#361).
+      - name: install.ps1's TOML names (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\test-toml-string.ps1
 
   supply-chain:
     runs-on: ubuntu-24.04
@@ -349,6 +353,13 @@ jobs:
           $have = (Get-FileHash "dtray-dl/dtray-cli-$tag-windows-x86_64.exe" -Algorithm SHA256).Hash.ToLower()
           if ($want -ne $have) { throw "dtray-cli ${tag}: sha256 $have, release says $want" }
           Copy-Item "dtray-dl/dtray-cli-$tag-windows-x86_64.exe" bundle/dtray-cli.exe
+          # dmdns: the PC's shared Dante name service, installed by install.ps1 (dasio#361).
+          gh release download $tag -R zbynekdrlik/dstack -p "dmdns-$tag-windows-x86_64.exe*" -D dtray-dl
+          if ($LASTEXITCODE -ne 0) { throw "dmdns $tag download failed" }
+          $want = ((Get-Content "dtray-dl/dmdns-$tag-windows-x86_64.exe.sha256" -Raw).Trim() -split '\s+')[0].ToLower()
+          $have = (Get-FileHash "dtray-dl/dmdns-$tag-windows-x86_64.exe" -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $have) { throw "dmdns ${tag}: sha256 $have, release says $want" }
+          Copy-Item "dtray-dl/dmdns-$tag-windows-x86_64.exe" bundle/dmdns.exe
           # dante-leg.ps1 (dstack's Dante-leg firewall, dasio#298) from the source cargo built dstack from: the pinned tag.
           $meta = cargo metadata --locked --format-version 1 | ConvertFrom-Json -AsHashtable
           if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }

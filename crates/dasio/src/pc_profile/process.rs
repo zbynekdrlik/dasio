@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::{Problem, Profile, Reader, parse_mask};
 
 /// What a running process must have.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProcEntry {
     /// The image name, e.g. `AbletonLiveMaster.exe` (case ignored).

@@ -340,6 +340,32 @@ if ((Get-Content $aside[0].FullName -Raw) -notmatch 'foreign-device') { throw "t
 # may be there yet; one that is there is its own.
 if ((Test-Path $stateWin) -and ((Get-Content $stateWin -Raw) -match 'foreign-device')) { throw "the device runs under the foreign state" }
 Write-Output "a foreign state file was moved aside: $($aside[0].Name)"
+# dstack's shared Dante name service (dasio#361): installed as its own
+# service, well, named after this PC, and the device answers through it.
+function Get-Hub { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:8712/api/status").Content | ConvertFrom-Json }
+$hubExe = Join-Path $env:ProgramFiles "dstack\dmdns.exe"
+if ((Get-FileHash $hubExe).Hash -ne (Get-FileHash (Join-Path $Bundle "dmdns.exe")).Hash) { throw "the installed dmdns is not the bundle's" }
+$hub = Get-Hub
+if ($hub.app -ne "dmdns" -or $hub.health -ne "ok") { throw "the name service is not well: $($hub | ConvertTo-Json -Compress)" }
+if ($hub.machine.name -cne $env:COMPUTERNAME.ToLower()) { throw "the name service calls this PC '$($hub.machine.name)'" }
+Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device on the shared name service"
+Write-Output "the shared name service: $((Get-Hub).line)"
+# The PC profile check reads the same service: silent while the device is on
+# it, named when it does not run.
+$hubSite = Join-Path $env:ProgramData "dasio\pc-profile.toml"
+if (Test-Path $hubSite) { throw "a site profile is there already: this step would overwrite it" }
+Set-Content -Path $hubSite -Value @('name = "ci"', "nic_guid = ""$((Get-NetAdapter -Name $iface).InterfaceGuid)""")
+function Get-HubProblem { @(& (Join-Path $env:ProgramFiles "dasio\dasio.exe") pc-profile check | Where-Object { $_ -match "dmdns" }) }
+$well = @(Get-HubProblem)
+if ($well.Count) { throw "the check names a well name service: $well" }
+Stop-Service dmdns
+# @() again: a function hands its one line over as a plain string.
+$gone = @(Get-HubProblem)
+if ($gone.Count -ne 1 -or $gone[0] -notmatch "no answer") { throw "the check does not name a missing name service: $gone" }
+Start-Service dmdns
+Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device back on the shared name service"
+Remove-Item $hubSite
+$hubPid = (Get-CimInstance Win32_Service -Filter "Name='dmdns'").ProcessId
 # dtray (dstack's tray): installed, started at the user's logon, the instance
 # expected, and its line read from the running device's status.
 $dtray = Join-Path $env:ProgramFiles "dasio\dtray.exe"
@@ -715,10 +741,18 @@ try {
     Get-Process dtray -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 Wait-Until { $daw.HasExited } 15 "the end of the process that had the driver loaded"
+# The updates so far brought the same name service: it was left running. One
+# that was stopped and disabled runs again after the next update (dasio#361).
+if ((Get-CimInstance Win32_Service -Filter "Name='dmdns'").ProcessId -ne $hubPid) { throw "an update started the name service of the same version anew" }
+Stop-Service dmdns
+Set-Service dmdns -StartupType Disabled
 # The DAW has quit: the next update clears the file it held.
 & (Join-Path $newest "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
 if (@(Get-AsideDrivers).Count) { throw "a later update left the old driver nobody runs" }
 if (Get-Process dtray -ErrorAction SilentlyContinue) { throw "an update started dtray where none ran" }
+$hubNow = Get-Service dmdns
+if ($hubNow.Status -ne "Running" -or $hubNow.StartType -ne "Automatic") { throw "an update left the name service $($hubNow.Status), $($hubNow.StartType) (dasio#361)" }
+if ((Get-Hub).machine.name -cne $env:COMPUTERNAME.ToLower()) { throw "the name service lost its PC's name" }
 $legInstalled = Join-Path $env:ProgramFiles "dasio\dante-leg.ps1"
 if ((Get-FileHash $legInstalled).Hash -ne (Get-FileHash (Join-Path $Bundle "dante-leg.ps1")).Hash) { throw "the install did not put dante-leg.ps1 beside dasio.exe (dasio#298)" }
 Write-Output "an update with the driver loaded: the new driver in place, the process alive, dtray anew, another protocol refused, the old file gone later"
@@ -800,5 +834,9 @@ if (Get-ItemProperty $runAll -Name "dtray" -ErrorAction SilentlyContinue) { thro
 if (Get-ScheduledTask -TaskName "dasio-pc-keep" -ErrorAction SilentlyContinue) { throw "the process keeper's task is still there with no instance left" }
 if (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue) { throw "the process keeper still runs with no instance left" }
 if (Test-Path (Join-Path $env:ProgramFiles "dasio\dasio-keep.exe")) { throw "uninstall left dasio-keep.exe" }
+# The shared name service stays: other dstack apps of the PC use it.
+if ((Get-Service dmdns).Status -ne "Running") { throw "the last uninstall took the shared name service away (dasio#361)" }
+& $hubExe service uninstall
+if ($LASTEXITCODE -ne 0) { throw "dmdns service uninstall: $LASTEXITCODE" }
 Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") | Select-Object -Last 15
 Write-Output "service test passed"

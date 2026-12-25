@@ -29,6 +29,14 @@ class Integrity(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("crates/dasio/src/other.rs:1: REALTIME"))
 
+    def test_only_the_keeper_s_test_file_may_set_it_on_a_child(self):
+        line = "SetPriorityClass(child, REALTIME_PRIORITY_CLASS)\n"
+        files = {f"crates/dasio/tests/{n}.rs": line for n in ("pc_profile_cli", "other")}
+        with tree(files) as d:
+            problems = integrity.scan(d)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("crates/dasio/tests/other.rs:1: REALTIME"))
+
     def test_reading_the_class_is_not_setting_it(self):
         text = "REALTIME_PRIORITY_CLASS => \"realtime\",\n"
         with tree({"crates/dasio/src/pc_profile/windows.rs": text}) as d:
