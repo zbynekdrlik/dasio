@@ -6,8 +6,9 @@
 //! found on the network at all. The installer brings it; the check reads its
 //! status on this PC.
 
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Problem, Profile, Reader};
 
@@ -24,12 +25,79 @@ const ANSWER_MAX: usize = 64 * 1024;
 /// The hub's status text at `at` (`GET /api/status`), or why there is none,
 /// within `wait`.
 pub fn read(at: SocketAddr, wait: Duration) -> Result<String, String> {
-    let _ = (TcpStream::connect(at), wait, ANSWER_MAX);
-    Err("not read".into())
+    let until = Instant::now() + wait;
+    let late = || format!("no whole answer within {} ms", wait.as_millis());
+    let mut s = TcpStream::connect_timeout(&at, wait).map_err(|e| e.to_string())?;
+    // HTTP/1.0: the answer ends with the connection.
+    s.write_all(format!("GET /api/status HTTP/1.0\r\nHost: {at}\r\n\r\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut answer = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        // No time left is no timeout to set: zero is refused.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(late());
+        }
+        s.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => answer.extend_from_slice(&buf[..n]),
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err(late());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+        if answer.len() > ANSWER_MAX {
+            return Err(format!("more than {} KB: no status", ANSWER_MAX / 1024));
+        }
+    }
+    body(&String::from_utf8_lossy(&answer))
+}
+
+/// The body of the HTTP answer `text`, when it is a 200.
+fn body(text: &str) -> Result<String, String> {
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .filter(|(head, _)| head.starts_with("HTTP/"))
+        .ok_or("no HTTP answer there")?;
+    let line = head.lines().next().unwrap_or_default();
+    if line.split(' ').nth(1) == Some("200") {
+        Ok(body.to_string())
+    } else {
+        Err(line.to_string())
+    }
 }
 
 /// The one problem of a PC whose hub is missing or not well: only for a
-/// profile that names its Dante NIC.
-pub fn check(_p: &Profile, _r: &dyn Reader) -> Option<Problem> {
-    None
+/// profile that names its Dante NIC. The text holds none of the hub's
+/// counts: the service logs a problem again only when its text changes.
+pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
+    p.nic_guid.as_ref()?;
+    let found = match r.mdns_hub() {
+        Ok(text) => judge(&text)?,
+        Err(e) => format!("no answer ({e})"),
+    };
+    Some(Problem {
+        what: "the PC's shared Dante name service (dmdns)".into(),
+        found,
+        want: "running, health ok (http://127.0.0.1:8712/api/status)".into(),
+        why: "dstack's devices are found on the network through it; dasio's install.ps1 brings \
+              it (dasio#361)"
+            .into(),
+        must: false,
+    })
+}
+
+/// What is wrong with the hub that answers `text`; `None` when it is well.
+fn judge(text: &str) -> Option<String> {
+    let status: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let word = |key: &str| status.get(key).and_then(serde_json::Value::as_str);
+    match (word("app"), word("health")) {
+        (Some("dmdns"), Some("ok")) => None,
+        (Some("dmdns"), Some(health)) => Some(format!("health {health}")),
+        (Some("dmdns"), None) => Some("health not told".into()),
+        (Some(app), _) => Some(format!("{app} answers there")),
+        (None, _) => Some("another program answers there".into()),
+    }
 }
