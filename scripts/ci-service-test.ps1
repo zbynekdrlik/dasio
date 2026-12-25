@@ -385,11 +385,17 @@ Remove-ItemProperty -Path $runKey -Name "dtray"
 if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dasio-tray" -ErrorAction SilentlyContinue) { throw "the former dasio-tray still starts at logon" }
 $expected = Join-Path $env:ProgramData "dstack\devices\test-device.device"
 if (-not (Test-Path $expected)) { throw "no expected-device file $expected" }
-Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
-$trayOut = & $dtrayCli --print 2>$null | Out-String
-if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
 # Windows PowerShell 5.1 turns a native program's stderr into an error
-# record, which "Stop" throws on: this call's refusal is expected.
+# record, which "Stop" throws on even when it goes to $null: dtray-cli warns
+# there of a lookup the hub refused, and still prints.
+function Read-Tray {
+    $ErrorActionPreference = "Continue"
+    & $dtrayCli --print 2>$null | Out-String
+}
+Wait-Until { (Read-Tray) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
+$trayOut = Read-Tray
+if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
+# The same stderr rule: this call's refusal is expected.
 $ErrorActionPreference = "Continue"
 $refused = & $dtrayCli --switch nosuch band 2>&1 | Out-String
 $code = $LASTEXITCODE
