@@ -207,6 +207,12 @@ jobs:
         working-directory: drivers/ndis-pacer
         shell: powershell
         run: .\tests\test_records.ps1
+      # The priority install.ps1 gives a NetAdapterCx card's own threads (dasio#24).
+      - name: The card's own threads (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        working-directory: drivers/ndis-pacer
+        shell: powershell
+        run: .\tests\test_nic_threads.ps1
       # rxprobe.ps1's reader of a kernel RX ring, on a ring made by hand (dasio#27).
       - name: Kernel RX ring reader (Windows PowerShell 5.1)
         if: runner.os == 'Windows'

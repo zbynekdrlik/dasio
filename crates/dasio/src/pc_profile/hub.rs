@@ -88,7 +88,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     Some(Problem {
         what: "the PC's shared Dante name service (dmdns)".into(),
         found,
-        want: "running, health ok (http://127.0.0.1:8712/api/status)".into(),
+        want: "running with every dasio device on it (http://127.0.0.1:8712/api/status)".into(),
         why: "dstack's devices are found on the network through it; dasio's install.ps1 brings \
               it (dasio#361)"
             .into(),
@@ -109,9 +109,9 @@ fn devices(programs: &[String]) -> Vec<String> {
     out
 }
 
-/// What is wrong with a hub that is well and serves `apps`, beside the
-/// running `programs`: a device looks for the hub at its start only, so one
-/// that started without it answers for itself until its next start.
+/// What is wrong with a hub that runs and serves `apps`, beside the
+/// running `programs`. A device that started before the hub goes to it by
+/// itself within 10 s (dstack 1.0.5); one that does not answers for itself.
 fn left_out(apps: &[serde_json::Value], programs: &[String]) -> Option<String> {
     let served = |device: &String| {
         apps.iter()
@@ -124,22 +124,45 @@ fn left_out(apps: &[serde_json::Value], programs: &[String]) -> Option<String> {
         .collect();
     (!out.is_empty()).then(|| {
         format!(
-            "health ok, but {} not on it: they started without it, restart them",
+            "{} not on it (a device goes to it within 10 s): restart them",
             out.join(", ")
         )
     })
 }
 
+/// The devices' records a hub announces under another name because another
+/// host holds theirs, as its status lists them; `None` without one.
+fn renamed(status: &serde_json::Value) -> Option<String> {
+    let of = |r: &serde_json::Value, key: &str| {
+        let text = r.get(key).and_then(serde_json::Value::as_str);
+        text.unwrap_or("?").to_string()
+    };
+    let list: Vec<String> = status
+        .get("renamed")?
+        .as_array()?
+        .iter()
+        .map(|r| {
+            let (record, now, by) = (of(r, "record"), of(r, "now"), of(r, "by"));
+            format!("{record} is announced as {now}: {by} holds its name")
+        })
+        .collect();
+    (!list.is_empty()).then(|| list.join(", "))
+}
+
 /// What is wrong with the hub that answers `text`; `None` when it is well.
+/// `warn` is a hub that runs and serves: it says so for a minute after it
+/// refused a lookup, which it does a few times after each start of its own,
+/// and the device asks again (dstack's `announce/link/status.rs`). Its one
+/// lasting reason, a name another host holds, is told by [`renamed`].
 fn judge(text: &str, programs: impl FnOnce() -> Result<Vec<String>, String>) -> Option<String> {
     let status: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let word = |key: &str| status.get(key).and_then(serde_json::Value::as_str);
     match (word("app"), word("health")) {
-        (Some("dmdns"), Some("ok")) => {
+        (Some("dmdns"), Some("ok" | "warn")) => {
             let apps = status.get("apps")?.as_array()?;
             match programs() {
-                Ok(programs) => left_out(apps, &programs),
-                Err(e) => Some(format!("health ok, the PC's devices unknown ({e})")),
+                Ok(programs) => left_out(apps, &programs).or_else(|| renamed(&status)),
+                Err(e) => Some(format!("the PC's devices unknown ({e})")),
             }
         }
         (Some("dmdns"), Some(health)) => Some(format!("health {health}")),

@@ -15,9 +15,10 @@
 #   200 it failed none.
 #   -NicThreadPriority <n>: the card's own threads run at priority n, 16..23
 #   (Parameters NicThreadPriority, kept across reboots); 0 leaves them alone.
-#   Only for a NetAdapterCx card, any other is refused. The filter reads it
-#   at its load, so it is stopped and started here: end dasio and every
-#   Dante app on this PC first.
+#   Not given: the value of an earlier install (netcfg -u deletes it: give a
+#   0 again then), else 16 on a NetAdapterCx card (dasio#24). Only for such a card, any other is refused. The filter
+#   reads it at its load, so it is stopped and started here when it is given
+#   or new: end dasio and every Dante app on this PC first.
 param(
     [Parameter(Mandatory)][string]$Adapter,
     [ValidateRange(-2, 1023)][int]$RxdCpu = -2,
@@ -37,23 +38,16 @@ foreach ($f in "dasiopacer.sys", "dasiopacer.inf", "dasiopacer.cat") {
 }
 
 $params = "HKLM:\SYSTEM\CurrentControlSet\Services\dasiopacer\Parameters"
-# A value from an earlier install stays in force when none is given now.
-$nicThreads = $NicThreadPriority
-if ($nicThreads -lt 0 -and (Test-Path $params)) { $nicThreads = [int](Get-ItemProperty $params).NicThreadPriority }
-if ($nicThreads -gt 0) {
-    # A NetAdapterCx driver names that library in its file (UTF-16).
-    $nicSvc = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Service).Data
-    $image = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$nicSvc").ImagePath -replace "^\\\?\?\\", "" -replace "^\\SystemRoot\\", "" -replace "^%SystemRoot%\\", ""
-    if (-not [IO.Path]::IsPathRooted($image)) { $image = Join-Path $env:SystemRoot $image }
-    if (-not [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($image)).Contains("NetAdapterCx")) {
-        throw "$Adapter's driver $nicSvc is no NetAdapterCx driver: NicThreadPriority $nicThreads is not for it (-NicThreadPriority 0 turns it off); nothing changed"
-    }
-}
+. (Join-Path $here "nic-threads.ps1")
+$nicSvc = (Get-PnpDeviceProperty -InstanceId $nic.PnPDeviceID -KeyName DEVPKEY_Device_Service).Data
+$cx = Test-NetAdapterCx $nicSvc
+$kept = if (Test-Path $params) { (Get-ItemProperty $params).NicThreadPriority }
+$NicThreadPriority = Get-NicThreadPriority $NicThreadPriority $kept $cx "$Adapter's driver $nicSvc"
 if ($NicThreadPriority -ge 0) {
     # The driver is stopped and started below, which waits for whoever has
     # it open: a stop that hangs keeps dasio from starting.
     $open = @(Get-Service dasio-* | Where-Object { $_.Status -ne "Stopped" })
-    if ($open.Count) { throw "stop $($open.Name -join ', ') first (-NicThreadPriority restarts the filter's driver); nothing changed" }
+    if ($open.Count) { throw "stop $($open.Name -join ', ') first (NicThreadPriority $NicThreadPriority restarts the filter's driver); nothing changed" }
 }
 
 # The WDK's test certificate signs the package: trust it on this PC.

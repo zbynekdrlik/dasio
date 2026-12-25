@@ -55,10 +55,8 @@ fn a_missing_hub_and_one_that_is_not_well_are_named() {
     );
     // Its counts are not in the text: the service logs a problem again only
     // when its text changes.
-    for (health, words) in [("bad", "health bad"), ("warn", "health warn")] {
-        let text = WELL.replace("\"ok\"", &format!("\"{health}\""));
-        assert_eq!(found(DANTE, Ok(&text)).as_deref(), Some(words));
-    }
+    let bad = WELL.replace("\"ok\"", "\"bad\"");
+    assert_eq!(found(DANTE, Ok(&bad)).as_deref(), Some("health bad"));
     assert_eq!(
         found(DANTE, Ok(r#"{"app":"dmdns"}"#)).as_deref(),
         Some("health not told")
@@ -77,9 +75,46 @@ fn a_missing_hub_and_one_that_is_not_well_are_named() {
 }
 
 #[test]
+fn a_hub_that_only_warns_serves_its_devices() {
+    // It refuses a few lookups right after each start of its own and says
+    // so for a minute after the last; the devices ask again (mbc and FOH, 25.12.2026).
+    let warns = WELL.replace("\"ok\"", "\"warn\"");
+    let with = |program: &str| Pc {
+        programs: vec![program.into()],
+        ..pc(Ok(&warns))
+    };
+    assert_eq!(found_on(DANTE, &with("dasio-x.exe")), None);
+    assert_eq!(
+        found_on(DANTE, &with("dasio-y.exe")).as_deref(),
+        Some("dasio-y not on it (a device goes to it within 10 s): restart them")
+    );
+}
+
+#[test]
+fn a_device_whose_name_another_host_holds_is_named() {
+    // The one lasting reason to warn: the device is on the network under
+    // another name (dstack #680).
+    let status = |renamed: &str| {
+        format!(r#"{{"app":"dmdns","apps":["dasio-x"],"health":"warn","renamed":[{renamed}]}}"#)
+    };
+    let one = r#"{"record":"x","now":"x-2","by":"192.0.2.7"}"#;
+    assert_eq!(
+        found(DANTE, Ok(&status(one))).as_deref(),
+        Some("x is announced as x-2: 192.0.2.7 holds its name")
+    );
+    assert_eq!(
+        found(DANTE, Ok(&status(&format!(r#"{one},{{"record":"y"}}"#)))).as_deref(),
+        Some(
+            "x is announced as x-2: 192.0.2.7 holds its name, y is announced as ?: ? holds its name"
+        )
+    );
+    assert_eq!(found(DANTE, Ok(&status(""))), None);
+}
+
+#[test]
 fn a_device_that_is_not_on_the_hub_is_named() {
-    // A device looks for the hub at its start only: one that started before
-    // it answers for itself until its next start.
+    // A device goes to the hub by itself within 10 s (dstack 1.0.5); one
+    // that does not answers for itself.
     let with = |programs: &[&str]| Pc {
         programs: programs.iter().map(|s| s.to_string()).collect(),
         ..pc(Ok(WELL))
@@ -97,7 +132,7 @@ fn a_device_that_is_not_on_the_hub_is_named() {
             &with(&["dasio-x.exe", "dasio-y.exe", "dasio-z.exe", "Live.exe"])
         )
         .as_deref(),
-        Some("health ok, but dasio-y, dasio-z not on it: they started without it, restart them")
+        Some("dasio-y, dasio-z not on it (a device goes to it within 10 s): restart them")
     );
     // One whose status names no apps, and a PC whose programs are not known.
     let old = Pc {
@@ -111,7 +146,7 @@ fn a_device_that_is_not_on_the_hub_is_named() {
     };
     assert_eq!(
         found_on(DANTE, &blind).as_deref(),
-        Some("health ok, the PC's devices unknown (denied)")
+        Some("the PC's devices unknown (denied)")
     );
 }
 

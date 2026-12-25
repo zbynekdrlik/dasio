@@ -385,11 +385,17 @@ Remove-ItemProperty -Path $runKey -Name "dtray"
 if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dasio-tray" -ErrorAction SilentlyContinue) { throw "the former dasio-tray still starts at logon" }
 $expected = Join-Path $env:ProgramData "dstack\devices\test-device.device"
 if (-not (Test-Path $expected)) { throw "no expected-device file $expected" }
-Wait-Until { (& $dtrayCli --print 2>$null | Out-String) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
-$trayOut = & $dtrayCli --print 2>$null | Out-String
-if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
 # Windows PowerShell 5.1 turns a native program's stderr into an error
-# record, which "Stop" throws on: this call's refusal is expected.
+# record, which "Stop" throws on even when it goes to $null: dtray-cli warns
+# there of a lookup the hub refused, and still prints.
+function Read-Tray {
+    $ErrorActionPreference = "Continue"
+    & $dtrayCli --print 2>$null | Out-String
+}
+Wait-Until { (Read-Tray) -match "(no DAW|DAW attached) .+ @ \d+ kHz .+ in [\d.]+ / out [\d.]+ ms .+ late \d+/min" } 30 "dtray's dasio line for the instance"
+$trayOut = Read-Tray
+if ($LASTEXITCODE -ne 0) { throw "dtray-cli --print exit $LASTEXITCODE" }
+# The same stderr rule: this call's refusal is expected.
 $ErrorActionPreference = "Continue"
 $refused = & $dtrayCli --switch nosuch band 2>&1 | Out-String
 $code = $LASTEXITCODE
@@ -788,6 +794,11 @@ if (Test-Path $own2) { throw "uninstall left the second instance's binary" }
 # Another instance is left: the process keeper stays (dasio#185).
 if (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) { throw "the process keeper stopped with an instance still installed" }
 
+# It hears of every start of a process as the SYSTEM task it is (dasio#24).
+$keepLog = Join-Path $env:ProgramData "dasio\pc-keep.log"
+$watched = @(Select-String -Path $keepLog -Pattern "starts of processes are" | ForEach-Object { $_.Line })
+if (-not $watched.Count -or $watched[-1] -notlike "*starts of processes are watched") { throw "the keeper does not watch the starts of processes: $($watched -join '; ')" }
+
 # The running keeper holds the power plan the site profile pins (dasio#348):
 # it takes the pin from the profile it finds, and puts the plan back when
 # another program switches it.
@@ -809,6 +820,15 @@ Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the k
 powercfg /setactive $planBefore
 if ($LASTEXITCODE -ne 0) { throw "powercfg /setactive: $LASTEXITCODE" }
 Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the keeper to put the pinned power plan back"
+# A program the profile gives CPUs to gets them at its start, not at the
+# keeper's next pass: its line in the log says how young it was (dasio#24).
+Add-Content -Path $site -Value @('[[process]]', 'exe = "ping.exe"', 'affinity = "0x1"')
+Wait-Until { Select-String -Path $keepLog -Pattern "process entries:.*ping\.exe" -Quiet } 20 "the keeper to take the ping entry"
+$pinged = Start-Process ping.exe -ArgumentList "-n 30 127.0.0.1" -PassThru -WindowStyle Hidden
+Wait-Until { (Get-Process -Id $pinged.Id).ProcessorAffinity -eq 1 } 20 "ping's CPUs"
+Wait-Until { Select-String -Path $keepLog -Pattern "ping\.exe \(pid $($pinged.Id)\) started \d+ ms ago" -Quiet } 20 "the keeper's line about ping's start"
+Write-Output (Select-String -Path $keepLog -Pattern "\(pid $($pinged.Id)\)" | ForEach-Object { $_.Line })
+Stop-Process -Id $pinged.Id
 Remove-Item $site
 Start-Sleep -Seconds 5
 powercfg /setactive $planBefore

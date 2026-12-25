@@ -654,7 +654,8 @@ fn pc_keep(path: &str) -> ExitCode {
         Layout, keep, load,
         windows::{
             cpu_count,
-            keep::{pass, system_mask},
+            keep::{pass, started, system_mask},
+            starts::Starts,
         },
     };
     use std::io::Write;
@@ -704,6 +705,11 @@ fn pc_keep(path: &str) -> ExitCode {
     let mut failed = std::collections::HashSet::new();
     let mut plan = dasio::pc_profile::plan_hold::PlanHold::default();
     let start = std::time::Instant::now();
+    // The starts of processes as they happen (dasio#24); without them the
+    // keeper finds a new process at its next pass.
+    let mut starts: Option<Starts> = None;
+    let mut watch_at = std::time::Duration::ZERO;
+    let mut unwatched = None;
     loop {
         if std::path::Path::new(keep::STOP_PATH).exists() {
             log("the stop file is there: the keeper ends");
@@ -764,7 +770,37 @@ fn pc_keep(path: &str) -> ExitCode {
                 log(&line);
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(keep::EVERY_MS));
+        if starts.is_none() && start.elapsed() >= watch_at {
+            watch_at = start.elapsed() + std::time::Duration::from_millis(keep::WATCH_AGAIN_MS);
+            match Starts::watch("dasio-pc-keep-starts") {
+                Ok(s) => {
+                    log("starts of processes are watched");
+                    (starts, unwatched) = (Some(s), None);
+                }
+                Err(why) => {
+                    if unwatched.as_ref() != Some(&why) {
+                        log(&format!("starts of processes are not watched: {why}"));
+                    }
+                    unwatched = Some(why);
+                }
+            }
+        }
+        let wakes = |pid| {
+            profile
+                .as_ref()
+                .is_some_and(|p| started(pid).is_some_and(|(exe, _)| keep::start_wakes(p, &exe)))
+        };
+        let every = std::time::Duration::from_millis(keep::EVERY_MS);
+        let woke = keep::next_pass(starts.as_ref().map(Starts::ids), every, wakes);
+        if let Some((pid, (exe, age))) = woke.and_then(|pid| Some((pid, started(pid)?))) {
+            log(&keep::start_line(&exe, pid, age));
+        }
+        if let Some(why) = starts.as_ref().and_then(Starts::ended) {
+            log(&format!(
+                "starts of processes are not watched any more: {why}"
+            ));
+            starts = None;
+        }
     }
 }
 

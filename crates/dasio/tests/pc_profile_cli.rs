@@ -10,6 +10,7 @@
 #![cfg(windows)]
 
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use dasio::pc_profile::Layout;
 
@@ -1118,6 +1119,51 @@ fn the_keeper_moves_the_app_on_an_instance_to_the_daw_s_cpus() {
             other.id()
         )]
     );
+}
+
+#[test]
+fn the_keeper_hears_of_a_start_at_once_until_its_session_is_taken() {
+    // dasio#24: a Live moved to its CPUs up to 2 s after its start had
+    // counted 2 of them. The keeper's wait ends at the start itself.
+    use dasio::pc_profile::{
+        keep::next_pass,
+        windows::{keep::started, starts::Starts},
+    };
+    let name = format!("dasio-test-starts-{}", std::process::id());
+    let first = Starts::watch(&name).unwrap();
+    let mut ages = Vec::new();
+    for _ in 0..5 {
+        let mut child = sleeper();
+        let id = child.id();
+        let woke = next_pass(Some(first.ids()), Duration::from_secs(20), |pid| pid == id);
+        let seen = started(id);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(woke, Some(id));
+        let (exe, age) = seen.unwrap();
+        assert!(exe.eq_ignore_ascii_case("powershell.exe"), "{exe}");
+        ages.push(age);
+    }
+    println!("starts seen after {ages:?} ms");
+    ages.sort_unstable();
+    assert!(ages[2] < 500, "{ages:?}");
+    assert_eq!(first.ended(), None);
+    // A killed keeper leaves its session: the next one takes the name, and
+    // the first says that it ended.
+    let second = Starts::watch(&name).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while first.ended().is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(first.ended().is_some());
+    // The first one's end leaves the second its session.
+    drop(first);
+    let mut child = sleeper();
+    let id = child.id();
+    let woke = next_pass(Some(second.ids()), Duration::from_secs(20), |pid| pid == id);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!((woke, second.ended()), (Some(id), None));
 }
 
 #[test]
