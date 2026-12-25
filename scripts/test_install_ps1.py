@@ -47,6 +47,22 @@ class InstallCopies(unittest.TestCase):
             self.assertRegex(CODE, needle)
 
 
+class InstallHub(unittest.TestCase):
+    """dstack's shared name service (dasio#361)."""
+
+    def test_it_comes_after_the_baseline_and_before_the_instance_s_stop(self):
+        step = CODE.index("\nInstall-Hub\n")
+        self.assertGreater(step, CODE.index("the baseline step: dasio pc-profile apply left must-have items"))
+        self.assertLess(step, CODE.index("Stop-Service -Name $service"))
+
+    def test_a_newer_one_is_never_replaced_and_a_failure_ends_the_install(self):
+        b = body("Install-Hub")
+        self.assertRegex(b, r"\$have -ge \$ours")
+        self.assertRegex(b, r"service install --machine")
+        self.assertEqual(b.count("$LASTEXITCODE -ne 0"), 1)
+        self.assertIn("the instance was not touched", b)
+
+
 class InstallStops(unittest.TestCase):
     def stops(self):
         return [i for i, l in enumerate(LINES) if "Stop-Service" in l]
