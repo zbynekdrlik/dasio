@@ -21,9 +21,10 @@ pub const LEN: usize = 8192;
 pub const AFTER: usize = 6144;
 /// The folder of the clips in the instance folder.
 pub const DIR: &str = "clicks";
-/// The files kept; a later clip is not written.
+/// The files kept: a later clip takes the place of the oldest.
 pub const MAX_FILES: usize = 64;
-/// How long a file is kept at least, in ms: an hour.
+/// How long a file is kept at least, in ms: an hour. A tone that breaks all
+/// the time fills the folder once, then a clip is not written.
 pub const KEEP_MS: u128 = 3_600_000;
 /// 24-bit steps of full scale.
 const STEPS: f64 = 8_388_608.0;
@@ -143,8 +144,18 @@ pub fn text(clip: &Taken, watch: &str, channel: &str, rate: u32) -> String {
     s
 }
 
+/// When a file of the clips' folder was written, by its name
+/// (`<unix_ms>-<channel>.txt`); `None` for one that is not the watch's.
+fn written(name: &str) -> Option<u128> {
+    let (ms, channel) = name.strip_suffix(".txt")?.split_once('-')?;
+    channel.parse::<usize>().ok()?;
+    ms.parse().ok()
+}
+
 /// Writes `text` into the clips' folder of the instance folder `dir` as
-/// `<unix_ms>-<channel>.txt`; `None` with [`MAX_FILES`] there.
+/// `<unix_ms>-<channel>.txt`. With [`MAX_FILES`] there the oldest goes
+/// first; `None`, and nothing written, when that one is not yet
+/// [`KEEP_MS`] old.
 pub fn save(
     dir: &Path,
     unix_ms: u128,
@@ -153,8 +164,20 @@ pub fn save(
 ) -> std::io::Result<Option<PathBuf>> {
     let dir = dir.join(DIR);
     std::fs::create_dir_all(&dir)?;
-    if std::fs::read_dir(&dir)?.count() >= MAX_FILES {
-        return Ok(None);
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let name = entry?.file_name();
+        if let Some(ms) = name.to_str().and_then(written) {
+            files.push((ms, name));
+        }
+    }
+    if files.len() >= MAX_FILES
+        && let Some((ms, oldest)) = files.iter().min()
+    {
+        if unix_ms.saturating_sub(*ms) < KEEP_MS {
+            return Ok(None);
+        }
+        std::fs::remove_file(dir.join(oldest))?;
     }
     let path = dir.join(format!("{unix_ms}-{channel}.txt"));
     std::fs::write(&path, text)?;
