@@ -995,8 +995,19 @@ function Restart-Dtray {
             Wait-Process -Id $old.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
             Start-ScheduledTask -TaskName $trayTask -ErrorAction Stop
             $deadline = (Get-Date).AddSeconds(10)
+            $again = $false
             while (-not (Get-OurTray | Where-Object { $_.SessionId -eq $old.SessionId -and $_.ProcessId -ne $old.ProcessId })) {
-                if ((Get-Date) -gt $deadline) { throw "it did not start within 10 s" }
+                if ((Get-Date) -gt $deadline) {
+                    # songs-snv, 25.12.2026 (dasio#361): none came once, ten later tries each took under 1 s.
+                    # The cause is not known, so the log keeps what the task says.
+                    $info = Get-ScheduledTaskInfo -TaskName $trayTask
+                    $said = "task $((Get-ScheduledTask -TaskName $trayTask).State), result 0x$('{0:X}' -f $info.LastTaskResult)"
+                    if ($again) { throw "it did not start within 20 s ($said)" }
+                    Write-Output "dtray did not start within 10 s ($said): asked again"
+                    Start-ScheduledTask -TaskName $trayTask -ErrorAction Stop
+                    $again = $true
+                    $deadline = (Get-Date).AddSeconds(10)
+                }
                 Start-Sleep -Milliseconds 200
             }
             Write-Output "dtray started anew in session $($old.SessionId)"

@@ -190,8 +190,8 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   **Never switch a display off by command there**: on 25.12.2026 that put songs-snv to sleep with its network link down, so no wake
   packet reached it and somebody had to press its button. Since 1.0.6 the baseline takes Modern Standby away
   (`PlatformAoAcOverride` = 0, read at boot; until that boot the check says a reboot is pending, `pc_profile/standby.rs`). After it
-  alex-nb had no sleep state left and stayed on the network through 90 s of "display off" (25.12.2026); the 5.4 ms stops with the
-  display off are not measured without the standby yet, so on songs-snv the ban stays until they are. After a PC's first such boot read `powercfg /a`: S3 may appear there.
+  "display off" is only that: alex-nb stayed on the network through 90 s of it, and songs-snv through 22 min without a late packet,
+  longest arrival 1.09 ms (25.12.2026). So the ban ends with a PC's first such boot; read `powercfg /a` before relying on it: S3 may appear there.
   A private notebook with its own lock (alex-nb) still locks with the display, and only a restart brings its desktop back.
 - **Our PCs never stand at the password screen** (owner, 24.12.2026, dasio#352): the baseline holds the console user's
   `DelayLockInterval` at 0xFFFFFFFF (Windows 11 sets 900 s where there is Modern Standby) and `DisableLockWorkstation` at 1, and

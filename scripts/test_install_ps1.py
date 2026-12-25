@@ -509,6 +509,14 @@ class DriverFixDelivery(unittest.TestCase):
         self.assertGreater(CODE.index("\nRestart-Dtray"), CODE.index('"dtray.exe", "dtray-cli.exe"'))
         self.assertIn("Write-Warning", b)
 
+    def test_a_dtray_that_does_not_come_is_asked_for_again_and_the_task_says_why(self):
+        # songs-snv, 25.12.2026 (dasio#361): once in eleven tries no dtray came, and the log could not say why.
+        b = body("Restart-Dtray")
+        self.assertEqual(b.count("Start-ScheduledTask "), 2)
+        self.assertIn("LastTaskResult", b)
+        self.assertRegex(b, r'if \(\$again\) \{ throw "[^"]*\(\$said\)" \}')
+        self.assertRegex(b, r'Write-Output "[^"]*\(\$said\)[^"]*asked again')
+
     def test_an_uninstall_removes_the_shape_record_of_the_instance_number(self):
         # A reused instance number must not show a DAW the last device's shape.
         self.assertIn('foreach ($recordFile in "shape.rec", "shape.rec.tmp")', UNINSTALL)
