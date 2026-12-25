@@ -143,33 +143,49 @@ $okIn = ($st.pluggedAt -eq $t0.AddSeconds(2) -and $st.tries -eq 1 -and -not $st.
 if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plug bookkeeping: failed $okFail, out $okOut, in $okIn"; $failed++ }
 # Which attached displays count: a panel Windows only forces (the lid closed,
 # no monitor answers) has no vertical blank, and Ableton draws nothing on it
-# (mbc, dasio#360).
-function New-Display([string]$Name, [bool]$Forced) { return [pscustomobject]@{ Name = $Name; Forced = $Forced } }
+# (mbc, dasio#360). Entries as Attached() gives them: the status of each
+# active target, 0x1 = in use, 0x11 = in use and forced by the system.
+function New-Attached([string]$Name, [uint32[]]$Targets) { return [pscustomobject]@{ Name = $Name; Targets = $Targets } }
 $panel = 'AMD Radeon (TM) Graphics'
+$no = ' (forced by Windows, no monitor)'; $silent = ' (Windows did not say whether it is forced)'
 $select = @(
-    @{ name = 'select: a real panel'; displays = @((New-Display $panel $false)); want = $panel; step = ''; log = $panel },
-    @{ name = 'select: a forced panel is no display'; displays = @((New-Display $panel $true)); want = ''; step = 'in'; log = "$panel (forced by Windows, no monitor)" },
-    @{ name = 'select: the virtual one beside a forced panel stays'; displays = @((New-Display $panel $true), (New-Display $v $false)); want = $v; step = ''; log = "$panel (forced by Windows, no monitor), $v" },
-    @{ name = 'select: the virtual one counts whatever its mark'; displays = @((New-Display $v $true)); want = $v; step = ''; log = "$v (forced by Windows, no monitor)" },
-    @{ name = 'select: the lid opened again'; displays = @((New-Display $panel $false), (New-Display $v $false)); want = "$panel,$v"; step = 'out'; log = "$panel, $v" },
-    @{ name = 'select: nothing attached'; displays = @(); want = ''; step = 'in'; log = '' }
+    @{ name = 'select: a real panel'; attached = @((New-Attached $panel @(1))); want = $panel; step = ''; log = $panel },
+    @{ name = 'select: a panel forced by the system is no display'; attached = @((New-Attached $panel @(0x11))); want = ''; step = 'in'; log = "$panel$no" },
+    @{ name = 'select: forced since the boot'; attached = @((New-Attached $panel @(0x5))); want = ''; step = 'in'; log = "$panel$no" },
+    @{ name = 'select: forced for its path'; attached = @((New-Attached $panel @(0x9))); want = ''; step = 'in'; log = "$panel$no" },
+    @{ name = 'select: only forcible (0x2) is a real one'; attached = @((New-Attached $panel @(0x3))); want = $panel; step = ''; log = $panel },
+    @{ name = 'select: a clone with one real target'; attached = @((New-Attached $panel @(0x11, 1))); want = $panel; step = ''; log = $panel },
+    @{ name = 'select: a clone, both forced'; attached = @((New-Attached $panel @(0x11, 0x5))); want = ''; step = 'in'; log = "$panel$no" },
+    @{ name = 'select: the virtual one beside a forced panel stays'; attached = @((New-Attached $panel @(0x11)), (New-Attached $v @(1))); want = $v; step = ''; log = "$panel$no, $v" },
+    @{ name = 'select: the virtual one counts whatever its mark'; attached = @((New-Attached $v @(0x11))); want = $v; step = ''; log = "$v$no" },
+    @{ name = 'select: the lid opened again'; attached = @((New-Attached $panel @(1)), (New-Attached $v @(1))); want = "$panel,$v"; step = 'out'; log = "$panel, $v" },
+    @{ name = 'select: nothing attached'; attached = @(); want = ''; step = 'in'; log = '' },
+    @{ name = 'select: Windows did not say, a panel beside the virtual one'; attached = @((New-Attached $panel @()), (New-Attached $v @())); unknown = $true; log = "$panel$silent, $v" },
+    @{ name = 'select: Windows did not say, only the virtual one'; attached = @((New-Attached $v @())); want = $v; step = ''; log = $v },
+    @{ name = 'select: Windows did not say, only the stand-in'; attached = @((New-Attached 'WinDisc' @())); want = 'WinDisc'; step = 'in'; log = 'WinDisc' }
 )
 foreach ($c in $select) {
-    $names = @(Select-Shown $c.displays)
+    $displays = @(ConvertTo-Display $c.attached)
+    $unknown = Test-Unknown $displays
+    $names = @(Select-Shown $displays)
     $step = Get-Step $names
-    $log = Format-Displays $c.displays
-    if (($names -join ',') -cne $c.want -or $step -cne $c.step -or $log -cne $c.log) {
-        "FAIL $($c.name): '$($names -join ',')', step '$step', log '$log' (want '$($c.want)', '$($c.step)', '$($c.log)')"; $failed++
-    } else { "ok   $($c.name)" }
+    $log = Format-Displays $displays
+    $good = $unknown -eq [bool]$c.unknown -and $log -ceq $c.log
+    if (-not $c.unknown) { $good = $good -and ($names -join ',') -ceq $c.want -and $step -ceq $c.step }
+    if ($good) { "ok   $($c.name)" } else {
+        "FAIL $($c.name): '$($names -join ',')', step '$step', unknown $unknown, log '$log' (want '$($c.want)', '$($c.step)', $([bool]$c.unknown), '$($c.log)')"; $failed++
+    }
 }
-# The Windows calls compile, and one real call answers with entries that have
-# a device name and a mark.
+# The Windows calls compile, the structures have Windows' sizes, and where a
+# display is attached and Windows answers, each has the status of a target in use.
 Add-Native
 $sizes = "$([Runtime.InteropServices.Marshal]::SizeOf([type][ClosedLid.Native+PathInfo])) $([Runtime.InteropServices.Marshal]::SizeOf([type][ClosedLid.Native+SourceName]))"
 if ($sizes -ne '72 84') { "FAIL native: the structures are $sizes bytes (Windows wants 72 84)"; $failed++ } else { "ok   native: the structures' sizes" }
 $here = @([ClosedLid.Native]::Attached())
-$odd = @($here | Where-Object { $_.Device -notlike '\\.\*' -or -not $_.Name -or $_.Forced -isnot [bool] })
-if ($odd.Count) { "FAIL native: $($odd.Count) of $($here.Count) entries without a device, a name or a mark"; $failed++ } else { "ok   native: $($here.Count) attached here: $(Format-Displays $here)" }
+$e = [ClosedLid.Native]::QueryError
+$odd = @($here | Where-Object { $_.Device -notlike '\\.\*' -or -not $_.Name -or ($e -eq 0 -and (-not $_.Targets.Count -or @($_.Targets | Where-Object { -not ($_ -band 1) }).Count)) })
+$text = "$($here.Count) attached here, Windows error $e, targets $(@($here | ForEach-Object { $_.Targets | ForEach-Object { '0x{0:x}' -f $_ } }) -join ' '): $(Format-Displays @(ConvertTo-Display $here))"
+if ($odd.Count) { "FAIL native: $($odd.Count) entries without a device, a name or a target in use; $text"; $failed++ } else { "ok   native: $text" }
 $all = $cases.Count + $shown.Count + $plugs.Count + $runs.Count + $acts.Count + $starts.Count + 2 + $lines.Count + 1 + $select.Count + 2
 if ($failed) { throw "$failed of $all cases failed" }
 "all $all cases passed"

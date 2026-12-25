@@ -26,17 +26,35 @@ $log = Join-Path $dir 'closed-lid.log'
 
 $virtualName = 'USB Mobile Monitor Virtual Display'
 
-# The names of the displays Windows really shows on, from Attached()'s entries
-# (Name, Forced). With the lid closed AMD's newer driver keeps the panel
-# attached although no monitor answers: Windows forces it, there is no
-# vertical blank, and Ableton's window stays black on it (mbc, dasio#360).
-# The virtual display counts by its name, whatever its mark.
+# Whether Windows only forces a display, from the status of its active targets
+# (QueryDisplayConfig): every one has a DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY
+# flag (boot 4, path 8, system 16). $null when Windows did not say.
+function Test-Forced([uint32[]]$Targets) {
+    if ($Targets.Count -eq 0) { return $null }
+    return @($Targets | Where-Object { -not ($_ -band 28) }).Count -eq 0
+}
+# Attached()'s entries as the watch reads them: Name and Forced.
+function ConvertTo-Display([object[]]$Attached) {
+    return @($Attached | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Forced = Test-Forced $_.Targets } })
+}
+# Whether a look can decide nothing: Windows did not say whether a display is
+# forced (never asked for the virtual one and the stand-in, whose names say
+# enough). Taking it for a real one would take the virtual display out.
+function Test-Unknown([object[]]$Displays) {
+    return [bool]@($Displays | Where-Object { $_ -and $null -eq $_.Forced -and $_.Name -notlike "*$virtualName*" -and $_.Name -ne 'WinDisc' }).Count
+}
+# The names of the displays Windows really shows on. With the lid closed AMD's
+# newer driver keeps the panel attached although no monitor answers: Windows
+# forces it, there is no vertical blank, and Ableton's window stays black on
+# it (mbc, dasio#360). The virtual display counts by its name, whatever its mark.
 function Select-Shown([object[]]$Displays) {
     return @($Displays | Where-Object { $_ -and (-not $_.Forced -or $_.Name -like "*$virtualName*") } | ForEach-Object { $_.Name })
 }
-# Attached()'s entries as the log names them.
+# The displays as the log names them.
 function Format-Displays([object[]]$Displays) {
-    return @($Displays | Where-Object { $_ } | ForEach-Object { "$($_.Name)$(if ($_.Forced) { ' (forced by Windows, no monitor)' })" }) -join ', '
+    return @($Displays | Where-Object { $_ } | ForEach-Object {
+        "$($_.Name)$(if ($_.Forced) { ' (forced by Windows, no monitor)' } elseif (Test-Unknown $_) { ' (Windows did not say whether it is forced)' })"
+    }) -join ', '
 }
 
 # What the attached displays (their adapters' names) ask for: 'in' with none
@@ -172,9 +190,10 @@ public struct DisplayDevice {
 }
 [DllImport("user32.dll", CharSet=CharSet.Unicode)]
 static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice d, uint flags);
-// One attached adapter (GDI name, card name). Forced: Windows only keeps it
-// available, no monitor answers on any of its active targets.
-public class Display { public string Device; public string Name; public bool Forced; }
+// One attached adapter: GDI name, card name, the status of each of its active
+// targets (empty when Windows did not say; QueryError is why).
+public class Display { public string Device; public string Name; public uint[] Targets; }
+public static int QueryError;
 // DISPLAYCONFIG_PATH_INFO, 72 bytes.
 [StructLayout(LayoutKind.Sequential)]
 public struct PathInfo {
@@ -195,40 +214,41 @@ static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out ui
 static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PathInfo[] path, ref uint modes, [Out] byte[] mode, IntPtr topology);
 [DllImport("user32.dll")]
 static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
-// By GDI name whether Windows only forces it: every active target's status
-// has a DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY flag (boot 4, path 8,
-// system 16). Empty when Windows does not say, so nothing counts as forced.
-static System.Collections.Generic.Dictionary<string, bool> ForcedOnly() {
+// The status of the active targets, by the GDI name that shows on them.
+static System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<uint>> ActiveTargets() {
     const uint ActivePaths = 2; const int TooSmall = 122;
-    var forced = new System.Collections.Generic.Dictionary<string, bool>();
+    var found = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<uint>>();
     for (int look = 0; look < 3; look++) {
         uint paths, modes;
-        if (GetDisplayConfigBufferSizes(ActivePaths, out paths, out modes) != 0) return forced;
+        QueryError = GetDisplayConfigBufferSizes(ActivePaths, out paths, out modes);
+        if (QueryError != 0) return found;
         var path = new PathInfo[paths];
-        int e = QueryDisplayConfig(ActivePaths, ref paths, path, ref modes, new byte[modes * 64], IntPtr.Zero);
-        if (e == TooSmall) continue; // the displays changed between the two calls
-        if (e != 0) return forced;
+        QueryError = QueryDisplayConfig(ActivePaths, ref paths, path, ref modes, new byte[modes * 64], IntPtr.Zero);
+        if (QueryError == TooSmall) continue; // the displays changed between the two calls
+        if (QueryError != 0) return found;
         for (uint i = 0; i < paths; i++) {
             var n = new SourceName { Type = 1, LuidLow = path[i].SourceLuidLow, LuidHigh = path[i].SourceLuidHigh, Id = path[i].SourceId };
             n.Size = (uint)Marshal.SizeOf(n);
-            if (DisplayConfigGetDeviceInfo(ref n) != 0) continue;
-            bool before;
-            forced[n.Device] = (path[i].TargetStatus & 28) != 0 && (!forced.TryGetValue(n.Device, out before) || before);
+            int e = DisplayConfigGetDeviceInfo(ref n);
+            if (e != 0) { QueryError = e; continue; }
+            if (!found.ContainsKey(n.Device)) found[n.Device] = new System.Collections.Generic.List<uint>();
+            found[n.Device].Add(path[i].TargetStatus);
         }
-        return forced;
+        return found;
     }
-    return forced;
+    return found;
 }
 // The adapters attached to the desktop (state flag 1).
 public static Display[] Attached() {
     var shown = new System.Collections.Generic.List<Display>();
-    var forced = ForcedOnly();
+    var targets = ActiveTargets();
     for (uint i = 0; ; i++) {
         var d = new DisplayDevice();
         d.cb = Marshal.SizeOf(d);
         if (!EnumDisplayDevices(null, i, ref d, 0)) break;
-        bool f;
-        if ((d.StateFlags & 1) != 0) shown.Add(new Display { Device = d.DeviceName, Name = d.DeviceString, Forced = forced.TryGetValue(d.DeviceName, out f) && f });
+        if ((d.StateFlags & 1) == 0) continue;
+        System.Collections.Generic.List<uint> t;
+        shown.Add(new Display { Device = d.DeviceName, Name = d.DeviceString, Targets = targets.TryGetValue(d.DeviceName, out t) ? t.ToArray() : new uint[0] });
     }
     return shown.ToArray();
 }
@@ -391,20 +411,27 @@ function Set-Plugged([bool]$On) {
     $paths = @(Get-ChildItem $class -ErrorAction SilentlyContinue | ForEach-Object { '\\?\' + ($_.PSChildName -replace '^##\?#', '') })
     return Set-Virtual $On $paths { param($path, $on) [ClosedLid.Native]::Plug($path, $on) }
 }
+function Get-Displays { return @(ConvertTo-Display @([ClosedLid.Native]::Attached())) }
 if ($Unplug) {
-    $attached = @([ClosedLid.Native]::Attached())
-    if ((Get-Step @(Select-Shown $attached)) -ne 'out') { Write-Log "task removed, nothing taken out (the virtual display goes only beside a real one), attached: $(Format-Displays $attached)"; return }
+    $attached = @(Get-Displays)
+    if ((Test-Unknown $attached) -or (Get-Step @(Select-Shown $attached)) -ne 'out') { Write-Log "task removed, nothing taken out (the virtual display goes only beside a real one), attached: $(Format-Displays $attached)"; return }
     $why = Set-Plugged $false
     Write-Log "task removed, virtual display out$(if ($why) { " FAILED: $why" })"
     if ($why) { exit 1 }
     return
 }
-Write-Log "watch started (pid $PID) as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $(Format-Displays @([ClosedLid.Native]::Attached()))"
-$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''
+Write-Log "watch started (pid $PID) as $([Security.Principal.WindowsIdentity]::GetCurrent().Name), attached: $(Format-Displays @(Get-Displays))"
+$state = @{ want = ''; seen = 0; pluggedAt = $null; tries = 0; failedAt = $null; fails = 0; waitLogged = $false }; $lastError = ''; $wasUnknown = $false
 while ($true) {
     try {
-        $attached = @([ClosedLid.Native]::Attached())
-        $act = Step-Watch $state @(Select-Shown $attached) (Get-Date) $EveryS
+        $attached = @(Get-Displays)
+        # Such a look decides nothing and leaves the state as it is.
+        $unknown = Test-Unknown $attached
+        if ($unknown -ne $wasUnknown) {
+            Write-Log $(if ($unknown) { "nothing decided until Windows answers (Windows error $([ClosedLid.Native]::QueryError)), attached: $(Format-Displays $attached)" } else { "Windows answers again, attached: $(Format-Displays $attached)" })
+            $wasUnknown = $unknown
+        }
+        $act = if ($unknown) { '' } else { Step-Watch $state @(Select-Shown $attached) (Get-Date) $EveryS }
         if ($act -eq 'stuck') {
             Write-Log "virtual display plugged in at $(Format-LogTime $state.pluggedAt) (try $($state.tries) of 3) but Windows shows no display: $(if ($state.tries -lt 3) { 'next try in 10 min' } else { 'no more tries until a display is shown' }) (check Windows' display settings)"
         } elseif ($act) {
