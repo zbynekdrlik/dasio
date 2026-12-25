@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// A clip's samples, 85 ms at 96 kHz.
 pub const LEN: usize = 8192;
@@ -21,8 +22,11 @@ pub const LEN: usize = 8192;
 pub const AFTER: usize = 6144;
 /// The folder of the clips in the instance folder.
 pub const DIR: &str = "clicks";
-/// The files kept; a later clip is not written.
+/// The files kept: a later clip takes the place of the oldest.
 pub const MAX_FILES: usize = 64;
+/// How long a file is kept at least, in ms: an hour. A tone that breaks all
+/// the time fills the folder once an hour; in between no clip is written.
+pub const KEEP_MS: u128 = 3_600_000;
 /// 24-bit steps of full scale.
 const STEPS: f64 = 8_388_608.0;
 
@@ -141,22 +145,70 @@ pub fn text(clip: &Taken, watch: &str, channel: &str, rate: u32) -> String {
     s
 }
 
-/// Writes `text` into the clips' folder of the instance folder `dir` as
-/// `<unix_ms>-<channel>.txt`; `None` with [`MAX_FILES`] there.
+/// When a file of the clips' folder was written, by its name
+/// (`<unix_ms>-<channel>.txt`); `None` for one that is not the watch's.
+fn written(name: &str) -> Option<u128> {
+    let (ms, channel) = name.strip_suffix(".txt")?.split_once('-')?;
+    let (ms, channel): (u128, usize) = (ms.parse().ok()?, channel.parse().ok()?);
+    // Only the very name `save` gives, of 13 digits (the years 2001 to
+    // 2286): a date such as `2026-12.txt` is somebody's own.
+    (ms >= 1_000_000_000_000 && name == file_name(ms, channel)).then_some(ms)
+}
+
+fn file_name(unix_ms: u128, channel: usize) -> String {
+    format!("{unix_ms}-{channel}.txt")
+}
+
+/// A clip written to its file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub file: PathBuf,
+    /// The names of the older files that went for it.
+    pub gone: Vec<String>,
+}
+
+/// Writes `text` into the clips' folder of the instance folder `dir`. With
+/// [`MAX_FILES`] there the oldest goes first, or the next one when it cannot
+/// (somebody has it open); `None`, and nothing written, when none that is
+/// [`KEEP_MS`] old goes.
 pub fn save(
     dir: &Path,
     unix_ms: u128,
     channel: usize,
     text: &str,
-) -> std::io::Result<Option<PathBuf>> {
+) -> std::io::Result<Option<Saved>> {
+    // A host's miss breaks both channels of the tone at once, each clip on
+    // a thread of its own: one after the other.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = dir.join(DIR);
     std::fs::create_dir_all(&dir)?;
-    if std::fs::read_dir(&dir)?.count() >= MAX_FILES {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        if let Ok(name) = entry?.file_name().into_string()
+            && let Some(ms) = written(&name)
+        {
+            files.push((ms, name));
+        }
+    }
+    files.sort();
+    let mut left = files.len();
+    let mut gone = Vec::new();
+    for (ms, name) in files {
+        if left < MAX_FILES || unix_ms.saturating_sub(ms) < KEEP_MS {
+            break;
+        }
+        if std::fs::remove_file(dir.join(&name)).is_ok() {
+            left -= 1;
+            gone.push(name);
+        }
+    }
+    if left >= MAX_FILES {
         return Ok(None);
     }
-    let path = dir.join(format!("{unix_ms}-{channel}.txt"));
-    std::fs::write(&path, text)?;
-    Ok(Some(path))
+    let file = dir.join(file_name(unix_ms, channel));
+    std::fs::write(&file, text)?;
+    Ok(Some(Saved { file, gone }))
 }
 
 #[cfg(test)]

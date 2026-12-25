@@ -5,7 +5,7 @@ use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::pc_profile::keep::{next_pass, start_line, start_wakes};
+use crate::pc_profile::keep::{next_pass, pass_lines, start_line, start_wakes};
 
 /// Longer than any wait that ends at a start may take, even on a busy PC.
 const LONG: Duration = Duration::from_secs(20);
@@ -76,6 +76,18 @@ fn the_log_names_the_start_and_how_young_the_process_was() {
         start_line("Ableton Live 12 Suite.exe", 2000, 130),
         "Ableton Live 12 Suite.exe (pid 2000) started 130 ms ago: a pass at once"
     );
+}
+
+#[test]
+fn a_start_is_told_only_with_what_its_pass_changed() {
+    let start = || Some("Live started".to_string());
+    let kept = || vec!["CPUs".to_string(), "priority".to_string()];
+    assert_eq!(
+        pass_lines(start(), kept()),
+        ["Live started", "CPUs", "priority"]
+    );
+    assert_eq!(pass_lines(None, kept()), ["CPUs", "priority"]);
+    assert!(pass_lines(start(), vec![]).is_empty());
 }
 
 #[test]

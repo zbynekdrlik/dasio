@@ -121,6 +121,16 @@ pub fn next_pass(
     }
 }
 
+/// The log lines of a pass that changed `kept`, after `start`, the line of
+/// the start that brought it on. A pass that changed nothing says nothing:
+/// a Live with bridged plug-ins starts 30 programs while it loads
+/// (dasio#24). A process changed without a start's line was met by the timed
+/// pass in the 0.1 s before Windows told of its start.
+pub fn pass_lines(start: Option<String>, kept: Vec<String>) -> Vec<String> {
+    let start = start.filter(|_| !kept.is_empty());
+    start.into_iter().chain(kept).collect()
+}
+
 /// The log line of a start that ended the wait: `age_ms` is how long the
 /// process ran by then.
 pub fn start_line(exe: &str, pid: u32, age_ms: u64) -> String {

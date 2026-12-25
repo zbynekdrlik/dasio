@@ -348,12 +348,13 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     match clip::save(dir, ms, i, &clip::text(c, watch, name, rate)) {
-        Ok(Some(file)) => info!(
+        Ok(Some(clip::Saved { file, gone })) => info!(
             watch = %watch,
             channel = %name,
             splice = c.splice,
             samples = c.samples.len(),
             file = %file.display(),
+            gone = %gone.join(", "),
             "the samples around a watched test tone's splice are saved (dasio#207)"
         ),
         Ok(None) => warn!(
@@ -361,7 +362,7 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
             splice = c.splice,
             files = clip::MAX_FILES,
             "the samples around a watched test tone's splice are not saved: the folder is full \
-             (dasio#207)"
+             and no file in it that can go is an hour old by its name (dasio#207)"
         ),
         Err(e) => warn!(
             err = %e,

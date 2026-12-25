@@ -824,11 +824,18 @@ Wait-Until { (Get-ItemProperty $plans).ActivePowerScheme -eq $pinned } 20 "the k
 # keeper's next pass: its line in the log says how young it was (dasio#24).
 Add-Content -Path $site -Value @('[[process]]', 'exe = "ping.exe"', 'affinity = "0x1"')
 Wait-Until { Select-String -Path $keepLog -Pattern "process entries:.*ping\.exe" -Quiet } 20 "the keeper to take the ping entry"
-$pinged = Start-Process ping.exe -ArgumentList "-n 30 127.0.0.1" -PassThru -WindowStyle Hidden
-Wait-Until { (Get-Process -Id $pinged.Id).ProcessorAffinity -eq 1 } 20 "ping's CPUs"
-Wait-Until { Select-String -Path $keepLog -Pattern "ping\.exe \(pid $($pinged.Id)\) started \d+ ms ago" -Quiet } 20 "the keeper's line about ping's start"
-Write-Output (Select-String -Path $keepLog -Pattern "\(pid $($pinged.Id)\)" | ForEach-Object { $_.Line })
-Stop-Process -Id $pinged.Id
+# The timed pass can meet one first, in the 0.1 s before Windows tells of its
+# start, and says nothing of the start then: up to three.
+$told = $false
+for ($n = 0; $n -lt 3 -and -not $told; $n++) {
+    $pinged = Start-Process ping.exe -ArgumentList "-n 30 127.0.0.1" -PassThru -WindowStyle Hidden
+    Wait-Until { (Get-Process -Id $pinged.Id).ProcessorAffinity -eq 1 } 20 "ping's CPUs"
+    Start-Sleep -Seconds 1
+    $told = [bool](Select-String -Path $keepLog -Pattern "ping\.exe \(pid $($pinged.Id)\) started \d+ ms ago" -Quiet)
+    Write-Output (Select-String -Path $keepLog -Pattern "\(pid $($pinged.Id)\)" | ForEach-Object { $_.Line })
+    Stop-Process -Id $pinged.Id
+}
+if (-not $told) { throw "the keeper heard of none of three starts of ping" }
 Remove-Item $site
 Start-Sleep -Seconds 5
 powercfg /setactive $planBefore

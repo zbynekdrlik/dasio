@@ -59,7 +59,8 @@ paths:
   splice (8192, 2030 of them before it) go to `clicks\<unix_ms>-<tone
   index>.txt` in the instance folder (`miss_watch/clip.rs`; log line `the
   samples around a watched test tone's splice are saved`). 64 files at most:
-  copy them off and delete them, or no new one is written. Subscription
+  the oldest goes for a new one once it is an hour old (`gone=` in the log
+  line), so copy off what you still need. Subscription
   changes and restarts of the device can leave one too.
 - Limits of the check (measured, keep them): the threshold never goes under
   four 24-bit steps (a clean 24-bit sine has residuals up to two), so under

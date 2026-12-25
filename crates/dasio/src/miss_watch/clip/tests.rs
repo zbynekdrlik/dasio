@@ -181,30 +181,126 @@ fn lost_packets_leave_no_clip() {
 }
 
 #[test]
-fn the_file_says_what_it_is_and_the_folder_has_a_limit() {
+fn the_file_says_what_it_is() {
     let clip = Taken {
         splice: 12,
         first: 10,
         samples: vec![-3, 0, 2_652],
     };
-    let t = text(&clip, "master", "PILOT L", 96_000);
     assert_eq!(
-        t,
+        text(&clip, "master", "PILOT L", 96_000),
         "# watch=master channel=PILOT L rate=96000 splice=12 first=10 (24-bit steps, one sample \
          a line)\n-3\n0\n2652\n"
     );
-    let dir = std::env::temp_dir().join(format!("dasio-clip-{}", std::process::id()));
+}
+
+/// An empty instance folder of the test `name`, and the names in its clips'
+/// folder.
+fn folder(name: &str) -> (PathBuf, impl Fn() -> Vec<String>) {
+    let dir = std::env::temp_dir().join(format!("dasio-clip-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for i in 0..MAX_FILES {
-        let path = save(&dir, 1_700 + i as u128, 1, &t).unwrap().expect("room");
-        assert_eq!(path, dir.join(DIR).join(format!("{}-1.txt", 1_700 + i)));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), t);
+    let clips = dir.join(DIR);
+    let names = move || {
+        let mut n: Vec<String> = std::fs::read_dir(&clips)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        n.sort();
+        n
+    };
+    (dir, names)
+}
+
+/// The first of [`MAX_FILES`] clips a millisecond apart.
+const FIRST: u128 = 1_798_000_000_000;
+
+fn fill(dir: &Path) {
+    for i in 0..MAX_FILES as u128 {
+        save(dir, FIRST + i, 1, "x\n").unwrap().expect("room");
     }
-    assert_eq!(
-        save(&dir, 9_999, 0, &t).unwrap(),
-        None,
-        "the folder is full"
-    );
-    assert_eq!(std::fs::read_dir(dir.join(DIR)).unwrap().count(), MAX_FILES);
+}
+
+#[test]
+fn a_full_folder_gives_up_its_oldest_file() {
+    let (dir, names) = folder("oldest");
+    // Written newest first: the name says the age, not the order.
+    for i in (0..MAX_FILES as u128).rev() {
+        let s = save(&dir, FIRST + i, 1, "x\n").unwrap().expect("room");
+        assert_eq!(s.file, dir.join(DIR).join(format!("{}-1.txt", FIRST + i)));
+        assert_eq!(std::fs::read_to_string(&s.file).unwrap(), "x\n");
+        assert!(s.gone.is_empty());
+    }
+    // What the watch did not write neither counts nor goes.
+    let others = [
+        "17-notes.txt",
+        "17-1.csv",
+        "2026-12.txt",
+        "+1798000000000-1.txt",
+        "1798000000000-01.txt",
+        "999999999999-1.txt",
+    ];
+    for o in others {
+        std::fs::write(dir.join(DIR).join(o), "").unwrap();
+    }
+    let s = save(&dir, FIRST + KEEP_MS, 0, "new\n").unwrap();
+    let s = s.expect("the oldest went");
+    assert_eq!(std::fs::read_to_string(s.file).unwrap(), "new\n");
+    let oldest = format!("{FIRST}-1.txt");
+    assert_eq!(s.gone, [oldest.as_str()]);
+    let left = names();
+    assert_eq!(left.len(), MAX_FILES + others.len());
+    assert!(!left.contains(&oldest));
+    for kept in others.map(String::from) {
+        assert!(left.contains(&kept), "{kept} is gone");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn two_channels_that_break_together_both_leave_their_clip() {
+    let (dir, names) = folder("together");
+    fill(&dir);
+    for round in 0..100 {
+        let now = FIRST + KEEP_MS * (round + 2);
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for channel in 0..2 {
+                let (dir, both) = (&dir, &both);
+                s.spawn(move || {
+                    both.wait();
+                    let kept = save(dir, now, channel, "x\n").unwrap();
+                    assert!(kept.is_some(), "round {round}, channel {channel}");
+                });
+            }
+        });
+        assert_eq!(names().len(), MAX_FILES);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_cannot_go_leaves_its_place_to_the_next_oldest() {
+    let (dir, names) = folder("held");
+    fill(&dir);
+    // No file can take the place of a folder: it stays as a held file does.
+    let held = dir.join(DIR).join(format!("{FIRST}-1.txt"));
+    std::fs::remove_file(&held).unwrap();
+    std::fs::create_dir(&held).unwrap();
+    let s = save(&dir, FIRST + 2 * KEEP_MS, 0, "x\n").unwrap();
+    assert_eq!(s.expect("room").gone, [format!("{}-1.txt", FIRST + 1)]);
+    assert_eq!(names().len(), MAX_FILES);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_storm_of_breaks_fills_the_folder_once_an_hour() {
+    let (dir, names) = folder("storm");
+    fill(&dir);
+    let before = names();
+    // The oldest is a millisecond short of an hour.
+    assert_eq!(save(&dir, FIRST + KEEP_MS - 1, 0, "x\n").unwrap(), None);
+    // A clock set back does not make it old.
+    assert_eq!(save(&dir, FIRST - 1, 0, "x\n").unwrap(), None);
+    assert_eq!(names(), before);
     std::fs::remove_dir_all(&dir).unwrap();
 }

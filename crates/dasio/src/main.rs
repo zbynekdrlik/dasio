@@ -710,6 +710,7 @@ fn pc_keep(path: &str) -> ExitCode {
     let mut starts: Option<Starts> = None;
     let mut watch_at = std::time::Duration::ZERO;
     let mut unwatched = None;
+    let mut woken_by = None;
     loop {
         if std::path::Path::new(keep::STOP_PATH).exists() {
             log("the stop file is there: the keeper ends");
@@ -763,10 +764,11 @@ fn pc_keep(path: &str) -> ExitCode {
             // The pinned power plan first: every sound on the PC needs it
             // (dasio#348).
             let kept = plan.pass(p, &dasio::pc_profile::windows::plan::Windows, now);
-            for line in kept
+            let kept = kept
                 .into_iter()
                 .chain(pass(p, &mut fights, &mut failed, now))
-            {
+                .collect();
+            for line in keep::pass_lines(woken_by.take(), kept) {
                 log(&line);
             }
         }
@@ -793,7 +795,7 @@ fn pc_keep(path: &str) -> ExitCode {
         let every = std::time::Duration::from_millis(keep::EVERY_MS);
         let woke = keep::next_pass(starts.as_ref().map(Starts::ids), every, wakes);
         if let Some((pid, (exe, age))) = woke.and_then(|pid| Some((pid, started(pid)?))) {
-            log(&keep::start_line(&exe, pid, age));
+            woken_by = Some(keep::start_line(&exe, pid, age));
         }
         if let Some(why) = starts.as_ref().and_then(Starts::ended) {
             log(&format!(
