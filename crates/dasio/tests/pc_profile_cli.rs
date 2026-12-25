@@ -1156,7 +1156,14 @@ fn the_keeper_hears_of_a_start_at_once_until_its_session_is_taken() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(first.ended().is_some());
-    assert_eq!(second.ended(), None);
+    // The first one's end leaves the second its session.
+    drop(first);
+    let mut child = sleeper();
+    let id = child.id();
+    let woke = next_pass(Some(second.ids()), Duration::from_secs(20), |pid| pid == id);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!((woke, second.ended()), (Some(id), None));
 }
 
 #[test]

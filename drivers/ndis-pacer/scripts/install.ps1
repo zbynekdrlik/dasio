@@ -15,8 +15,8 @@
 #   200 it failed none.
 #   -NicThreadPriority <n>: the card's own threads run at priority n, 16..23
 #   (Parameters NicThreadPriority, kept across reboots); 0 leaves them alone.
-#   Not given: the value of an earlier install, else 16 on a NetAdapterCx
-#   card (dasio#24). Only for such a card, any other is refused. The filter
+#   Not given: the value of an earlier install (netcfg -u deletes it: give a
+#   0 again then), else 16 on a NetAdapterCx card (dasio#24). Only for such a card, any other is refused. The filter
 #   reads it at its load, so it is stopped and started here when it is given
 #   or new: end dasio and every Dante app on this PC first.
 param(

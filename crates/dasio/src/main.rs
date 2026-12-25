@@ -707,9 +707,9 @@ fn pc_keep(path: &str) -> ExitCode {
     let start = std::time::Instant::now();
     // The starts of processes as they happen (dasio#24); without them the
     // keeper finds a new process at its next pass.
-    let mut starts = Starts::watch("dasio-pc-keep-starts")
-        .map_err(|e| log(&format!("starts of processes are not watched: {e}")))
-        .ok();
+    let mut starts: Option<Starts> = None;
+    let mut watch_at = std::time::Duration::ZERO;
+    let mut unwatched = None;
     loop {
         if std::path::Path::new(keep::STOP_PATH).exists() {
             log("the stop file is there: the keeper ends");
@@ -768,6 +768,21 @@ fn pc_keep(path: &str) -> ExitCode {
                 .chain(pass(p, &mut fights, &mut failed, now))
             {
                 log(&line);
+            }
+        }
+        if starts.is_none() && start.elapsed() >= watch_at {
+            watch_at = start.elapsed() + std::time::Duration::from_millis(keep::WATCH_AGAIN_MS);
+            match Starts::watch("dasio-pc-keep-starts") {
+                Ok(s) => {
+                    log("starts of processes are watched");
+                    (starts, unwatched) = (Some(s), None);
+                }
+                Err(why) => {
+                    if unwatched.as_ref() != Some(&why) {
+                        log(&format!("starts of processes are not watched: {why}"));
+                    }
+                    unwatched = Some(why);
+                }
             }
         }
         let wakes = |pid| {

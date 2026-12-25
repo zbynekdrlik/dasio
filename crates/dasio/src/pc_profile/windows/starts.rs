@@ -9,6 +9,8 @@
 //! runs for it while no process starts or ends but a look at one buffer
 //! every [`FLUSH_MS`]. Needs an administrator (the keeper runs as SYSTEM).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
@@ -18,8 +20,8 @@ use windows_sys::Win32::System::Diagnostics::Etw::{
     EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0,
     EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, EVENT_TRACE_PROPERTIES,
     EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
-    TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+    PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace, StartTraceW, TRACE_LEVEL_INFORMATION,
+    WNODE_FLAG_TRACED_GUID,
 };
 use windows_sys::core::GUID;
 
@@ -84,7 +86,10 @@ fn stop(name: &[u16]) {
 pub struct Starts {
     ids: Receiver<u32>,
     name: Vec<u16>,
-    reader: Option<JoinHandle<u32>>,
+    /// `None` once joined.
+    reader: Option<JoinHandle<()>>,
+    /// The Windows error the reader ended with, 0 for a plain end.
+    end: Arc<AtomicU32>,
 }
 
 impl Starts {
@@ -107,13 +112,11 @@ impl Starts {
         if e != ERROR_SUCCESS {
             return Err(format!("the event session does not start: {}", text(e)));
         }
-        let (tx, ids) = channel();
-        // From here on a drop ends the session.
-        let mut starts = Starts {
-            ids,
-            name,
-            reader: None,
-        };
+        Self::listen(session, name.clone()).inspect_err(|_| stop(&name))
+    }
+
+    /// The watch on the session just started as `name`.
+    fn listen(session: CONTROLTRACE_HANDLE, name: Vec<u16>) -> Result<Starts, String> {
         // SAFETY: the session just started and a static provider id.
         let e = unsafe {
             EnableTraceEx2(
@@ -130,48 +133,25 @@ impl Starts {
         if e != ERROR_SUCCESS {
             return Err(format!("Windows does not tell of processes: {}", text(e)));
         }
-        starts.reader = Some(starts.read(tx)?);
-        Ok(starts)
-    }
-
-    /// Opens the session's events and reads them on a thread of their own,
-    /// each start's process id into `tx`. The thread ends with the session
-    /// and returns why (a Windows error, 0 for its plain end).
-    fn read(&self, tx: Sender<u32>) -> Result<JoinHandle<u32>, String> {
-        let mut name = self.name.clone();
-        let context = Box::new(tx);
-        let mut log = EVENT_TRACE_LOGFILEW {
-            LoggerName: name.as_mut_ptr(),
-            Anonymous1: EVENT_TRACE_LOGFILEW_0 {
-                ProcessTraceMode: PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD,
-            },
-            Anonymous2: EVENT_TRACE_LOGFILEW_1 {
-                EventRecordCallback: Some(on_event),
-            },
-            Context: (&raw const *context).cast_mut().cast(),
-            ..Default::default()
-        };
-        // SAFETY: the name and the context (moved into the thread below, its
-        // heap place stays) outlive the call and every event of it.
-        let trace = unsafe { OpenTraceW(&mut log) };
-        if trace.Value == u64::MAX {
-            // SAFETY: no arguments; the open's error.
-            let e = unsafe { GetLastError() };
-            return Err(format!("the event session does not open: {}", text(e)));
-        }
-        let trace = trace.Value;
-        std::thread::Builder::new()
+        let (tx, ids) = channel();
+        let (opened, is_open) = channel();
+        let end = Arc::new(AtomicU32::new(0));
+        let (logger, ended) = (name.clone(), end.clone());
+        let reader = std::thread::Builder::new()
             .name("process-starts".into())
-            .spawn(move || {
-                let trace = PROCESSTRACE_HANDLE { Value: trace };
-                // SAFETY: the trace opened above; blocks until it ends.
-                let e = unsafe { ProcessTrace(&trace, 1, std::ptr::null(), std::ptr::null()) };
-                // SAFETY: closed once; no event comes after ProcessTrace.
-                unsafe { CloseTrace(trace) };
-                drop(context);
-                e
-            })
-            .map_err(|e| format!("no thread for the event session: {e}"))
+            .spawn(move || ended.store(read(logger, tx, opened), Ordering::Release))
+            .map_err(|e| format!("no thread for the event session: {e}"))?;
+        let starts = Starts {
+            ids,
+            name,
+            reader: Some(reader),
+            end,
+        };
+        match is_open.recv() {
+            Ok(ERROR_SUCCESS) => Ok(starts),
+            Ok(e) => Err(format!("the event session does not open: {}", text(e))),
+            Err(_) => Err("the event session's thread ended at its start".into()),
+        }
     }
 
     /// The ids of processes as they start.
@@ -179,21 +159,62 @@ impl Starts {
         &self.ids
     }
 
-    /// Why no start comes any more (something else ended the session);
-    /// `None` while it runs.
+    /// Why no start comes any more; `None` while it runs.
     pub fn ended(&self) -> Option<String> {
-        let ended = self.reader.as_ref().is_none_or(JoinHandle::is_finished);
-        ended.then(|| "something ended the event session".to_string())
+        let reader = self.reader.as_ref()?;
+        reader
+            .is_finished()
+            .then(|| match self.end.load(Ordering::Acquire) {
+                ERROR_SUCCESS => "something else ended the event session".into(),
+                e => text(e),
+            })
     }
 }
 
 impl Drop for Starts {
     fn drop(&mut self) {
-        stop(&self.name);
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+        let Some(reader) = self.reader.take() else {
+            return;
+        };
+        // A session that ended is not this one's any more: another keeper
+        // may run under its name by now.
+        if !reader.is_finished() {
+            stop(&self.name);
         }
+        let _ = reader.join();
     }
+}
+
+/// Reads the events of the session `name` until it ends, each start's
+/// process id into `tx`; `opened` gets the Windows error of its start (0:
+/// it reads). Returns the one it ended with. Everything Windows points to while it runs
+/// lives in this call.
+fn read(mut name: Vec<u16>, tx: Sender<u32>, opened: Sender<u32>) -> u32 {
+    let mut log = EVENT_TRACE_LOGFILEW {
+        LoggerName: name.as_mut_ptr(),
+        Anonymous1: EVENT_TRACE_LOGFILEW_0 {
+            ProcessTraceMode: PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD,
+        },
+        Anonymous2: EVENT_TRACE_LOGFILEW_1 {
+            EventRecordCallback: Some(on_event),
+        },
+        Context: (&raw const tx).cast_mut().cast(),
+        ..Default::default()
+    };
+    // SAFETY: the name and the context outlive the trace, closed below.
+    let trace = unsafe { OpenTraceW(&mut log) };
+    if trace.Value == u64::MAX {
+        // SAFETY: no arguments; the open's error.
+        let e = unsafe { GetLastError() };
+        let _ = opened.send(e);
+        return e;
+    }
+    let _ = opened.send(ERROR_SUCCESS);
+    // SAFETY: the trace opened above; blocks until its session ends.
+    let e = unsafe { ProcessTrace(&trace, 1, std::ptr::null(), std::ptr::null()) };
+    // SAFETY: closed once; no event comes after ProcessTrace.
+    unsafe { CloseTrace(trace) };
+    e
 }
 
 /// One event of the session, on its reader thread.

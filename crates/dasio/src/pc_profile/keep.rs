@@ -29,6 +29,10 @@ use super::{Problem, ProcEntry, ProcState, Profile, Reader, parse_mask};
 /// its start ([`next_pass`]).
 pub const EVERY_MS: u64 = 2000;
 
+/// How long after a failed or ended watch of process starts the keeper
+/// tries it again, in ms (dasio#24).
+pub const WATCH_AGAIN_MS: u64 = 600_000;
+
 /// The keeper's log: one line per change, size-bounded ([`LOG_MAX_BYTES`]).
 pub const LOG_PATH: &str = r"C:\ProgramData\dasio\pc-keep.log";
 
@@ -86,7 +90,8 @@ pub fn start_wakes(p: &Profile, exe: &str) -> bool {
 
 /// The keeper's wait between two passes, `every` long. `starts` gives the
 /// ids of processes as they start; one that `wakes` ends the wait at once
-/// and is returned. Without `starts`, or once it ended, the wait is the
+/// and is returned, with those told by then taken too: the pass after it
+/// reads the whole list. Without `starts`, or once it ended, the wait is the
 /// whole period.
 pub fn next_pass(
     starts: Option<&Receiver<u32>>,
@@ -97,7 +102,13 @@ pub fn next_pass(
     loop {
         let left = until.saturating_duration_since(Instant::now());
         match starts.map(|s| s.recv_timeout(left)) {
-            Some(Ok(pid)) if wakes(pid) => return Some(pid),
+            Some(Ok(pid)) if wakes(pid) => {
+                starts
+                    .into_iter()
+                    .flat_map(Receiver::try_iter)
+                    .for_each(drop);
+                return Some(pid);
+            }
             // Starts that never stop must not hold the pass back.
             Some(Ok(_)) if left.is_zero() => return None,
             Some(Ok(_)) => {}

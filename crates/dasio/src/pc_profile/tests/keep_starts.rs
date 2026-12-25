@@ -1,11 +1,11 @@
 //! The keeper's wait ends at the start of a process an entry gives CPUs to
 //! (dasio#24): Live counts its CPUs once, about a second after its start.
 
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::pc_profile::keep::{next_pass, start_wakes};
+use crate::pc_profile::keep::{next_pass, start_line, start_wakes};
 
 /// Longer than any wait that ends at a start may take, even on a busy PC.
 const LONG: Duration = Duration::from_secs(20);
@@ -36,8 +36,12 @@ fn the_start_of_a_held_app_ends_the_wait_at_once() {
     tx.send(5).unwrap();
     tx.send(7).unwrap();
     let began = Instant::now();
-    assert_eq!(next_pass(Some(&rx), LONG, |pid| pid == 7), Some(7));
+    // Its helpers, told by then: the one pass sees them too.
+    tx.send(8).unwrap();
+    tx.send(9).unwrap();
+    assert_eq!(next_pass(Some(&rx), LONG, |pid| pid >= 7), Some(7));
     assert!(began.elapsed() < LONG / 2, "{:?}", began.elapsed());
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
 }
 
 #[test]
@@ -50,6 +54,28 @@ fn starts_nobody_waits_for_never_end_nor_stretch_the_wait() {
     let began = Instant::now();
     assert_eq!(next_pass(Some(&rx), every, |_| false), None);
     assert!(began.elapsed() >= every, "{:?}", began.elapsed());
+}
+
+#[test]
+fn starts_that_never_stop_do_not_hold_the_pass_back() {
+    let (tx, rx) = channel();
+    tx.send(1).unwrap();
+    let began = Instant::now();
+    // Each look at one start brings the next; a wait that never ended would
+    // return the start of 5 s later.
+    let woke = next_pass(Some(&rx), Duration::from_millis(50), |_| {
+        tx.send(1).unwrap();
+        began.elapsed() > Duration::from_secs(5)
+    });
+    assert_eq!(woke, None);
+}
+
+#[test]
+fn the_log_names_the_start_and_how_young_the_process_was() {
+    assert_eq!(
+        start_line("Ableton Live 12 Suite.exe", 2000, 130),
+        "Ableton Live 12 Suite.exe (pid 2000) started 130 ms ago: a pass at once"
+    );
 }
 
 #[test]
