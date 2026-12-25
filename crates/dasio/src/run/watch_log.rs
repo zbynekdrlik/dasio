@@ -348,12 +348,13 @@ fn save_clip(dir: &Path, watch: &str, i: usize, name: &str, rate: u32, c: &clip:
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     match clip::save(dir, ms, i, &clip::text(c, watch, name, rate)) {
-        Ok(Some(file)) => info!(
+        Ok(Some(clip::Saved { file, gone })) => info!(
             watch = %watch,
             channel = %name,
             splice = c.splice,
             samples = c.samples.len(),
             file = %file.display(),
+            gone = %gone.join(", "),
             "the samples around a watched test tone's splice are saved (dasio#207)"
         ),
         Ok(None) => warn!(

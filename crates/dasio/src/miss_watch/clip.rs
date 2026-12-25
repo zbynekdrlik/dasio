@@ -152,6 +152,14 @@ fn written(name: &str) -> Option<u128> {
     ms.parse().ok()
 }
 
+/// A clip written to its file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub file: PathBuf,
+    /// The names of the older files that went for it.
+    pub gone: Vec<String>,
+}
+
 /// Writes `text` into the clips' folder of the instance folder `dir` as
 /// `<unix_ms>-<channel>.txt`. With [`MAX_FILES`] there the oldest goes
 /// first; `None`, and nothing written, when that one is not yet
@@ -161,7 +169,7 @@ pub fn save(
     unix_ms: u128,
     channel: usize,
     text: &str,
-) -> std::io::Result<Option<PathBuf>> {
+) -> std::io::Result<Option<Saved>> {
     let dir = dir.join(DIR);
     std::fs::create_dir_all(&dir)?;
     let mut files = Vec::new();
@@ -181,7 +189,10 @@ pub fn save(
     }
     let path = dir.join(format!("{unix_ms}-{channel}.txt"));
     std::fs::write(&path, text)?;
-    Ok(Some(path))
+    Ok(Some(Saved {
+        file: path,
+        gone: Vec::new(),
+    }))
 }
 
 #[cfg(test)]
