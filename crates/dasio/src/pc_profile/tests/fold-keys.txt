@@ -61,6 +61,7 @@ registry|HKLM\SYSTEM\CurrentControlSet\Services\AMD External Events Utility|Star
 registry|HKLM\SYSTEM\CurrentControlSet\Services\AMD Crash Defender Service|Start
 registry|HKLM\SYSTEM\CurrentControlSet\Control\Session Manager|DisableWpbtExecution
 registry|HKLM\SYSTEM\CurrentControlSet\Control\Power|HibernateEnabled
+registry|HKLM\SYSTEM\CurrentControlSet\Control\Power|PlatformAoAcOverride
 ini|C:\ProgramData\ProcessLasso\config\prolasso.ini|ConfigPasswordMD5
 ini|C:\ProgramData\ProcessLasso\config\prolasso.ini|OocOn
 ini|C:\ProgramData\ProcessLasso\config\prolasso.ini|ExcludeChildrenOfForeground

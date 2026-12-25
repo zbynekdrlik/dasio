@@ -300,6 +300,10 @@ impl Reader for Pc {
         Ok(Some(crate::cpu_sets::reserved_mask(&sets)))
     }
 
+    fn modern_standby(&self) -> Result<Option<bool>, String> {
+        plan::modern_standby().map(Some)
+    }
+
     fn devices(&self) -> &dyn Devices {
         self
     }

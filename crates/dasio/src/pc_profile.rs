@@ -93,6 +93,7 @@ pub(crate) mod power;
 mod process;
 pub mod reserved;
 pub mod single_nic;
+mod standby;
 #[cfg(windows)]
 pub mod windows;
 
@@ -430,6 +431,10 @@ pub trait Reader {
     /// `Allocated` flag), for a written `ReservedCpuSets` ([`reserved`],
     /// dasio#237); `Ok(None)` where there is nothing to read.
     fn reserved_cpus(&self) -> Result<Option<u64>, String>;
+    /// Whether Windows runs with Modern Standby now, for a written
+    /// `PlatformAoAcOverride` ([`standby`], dasio#351); `Ok(None)` where
+    /// there is nothing to read. Read only for a profile naming the value.
+    fn modern_standby(&self) -> Result<Option<bool>, String>;
     /// The PC's devices, for `[[device]]` ([`device`]) and whether a graphics
     /// card is off ([`gpu_driver`]).
     fn devices(&self) -> &dyn Devices;
@@ -1042,6 +1047,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(absent::check(&p.absent, r));
     out.extend(nic_restart::check(p, r));
     out.extend(reserved::check(p, r));
+    out.extend(standby::check(p, r));
     out.extend(single_nic::check(p, r));
     out.extend(networks::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, &p.nic_driver_deviation, r));
@@ -1219,6 +1225,11 @@ pub fn takes_effect(a: &Action) -> &'static str {
                 .to_ascii_lowercase()
                 .contains(r"\control\session manager") =>
         {
+            "a reboot"
+        }
+        // The power key's own values (Modern Standby, hibernation) are read
+        // at boot (dasio#351); the plans below it are handled above.
+        Action::Reg { key, .. } if key.to_ascii_lowercase().ends_with(r"\control\power") => {
             "a reboot"
         }
         // Virtualization-based security and HVCI are set up at boot
