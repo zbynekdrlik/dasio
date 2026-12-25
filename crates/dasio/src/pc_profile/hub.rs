@@ -88,7 +88,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     Some(Problem {
         what: "the PC's shared Dante name service (dmdns)".into(),
         found,
-        want: "running, health ok (http://127.0.0.1:8712/api/status)".into(),
+        want: "running with every dasio device on it (http://127.0.0.1:8712/api/status)".into(),
         why: "dstack's devices are found on the network through it; dasio's install.ps1 brings \
               it (dasio#361)"
             .into(),
@@ -109,7 +109,7 @@ fn devices(programs: &[String]) -> Vec<String> {
     out
 }
 
-/// What is wrong with a hub that is well and serves `apps`, beside the
+/// What is wrong with a hub that runs and serves `apps`, beside the
 /// running `programs`: a device looks for the hub at its start only, so one
 /// that started without it answers for itself until its next start.
 fn left_out(apps: &[serde_json::Value], programs: &[String]) -> Option<String> {
@@ -124,22 +124,25 @@ fn left_out(apps: &[serde_json::Value], programs: &[String]) -> Option<String> {
         .collect();
     (!out.is_empty()).then(|| {
         format!(
-            "health ok, but {} not on it: they started without it, restart them",
+            "{} not on it: they started without it, restart them",
             out.join(", ")
         )
     })
 }
 
 /// What is wrong with the hub that answers `text`; `None` when it is well.
+/// `warn` is a hub that runs and serves: it says so for ten minutes after it
+/// refused a lookup, which it does a few times after each start of its own,
+/// and the device asks again (dstack's `announce/link/relay.rs`).
 fn judge(text: &str, programs: impl FnOnce() -> Result<Vec<String>, String>) -> Option<String> {
     let status: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let word = |key: &str| status.get(key).and_then(serde_json::Value::as_str);
     match (word("app"), word("health")) {
-        (Some("dmdns"), Some("ok")) => {
+        (Some("dmdns"), Some("ok" | "warn")) => {
             let apps = status.get("apps")?.as_array()?;
             match programs() {
                 Ok(programs) => left_out(apps, &programs),
-                Err(e) => Some(format!("health ok, the PC's devices unknown ({e})")),
+                Err(e) => Some(format!("the PC's devices unknown ({e})")),
             }
         }
         (Some("dmdns"), Some(health)) => Some(format!("health {health}")),
