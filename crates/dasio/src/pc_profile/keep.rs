@@ -19,6 +19,9 @@
 //! The decision is here; listing, reading and setting processes is
 //! [`windows`](super::windows).
 
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
 use super::{Problem, ProcEntry, ProcState, Profile, Reader, parse_mask};
 
 /// How often the keeper looks at the process list, in ms: a process
@@ -64,6 +67,23 @@ impl Set {
 /// (`integrity` is only checked: a running process is never de-elevated).
 pub fn held(p: &Profile) -> Vec<&ProcEntry> {
     p.process.iter().filter(|e| e.holds()).collect()
+}
+
+/// Whether the start of a process named `exe` ends the keeper's wait
+/// (dasio#24): one an entry gives CPUs to.
+pub fn start_wakes(_p: &Profile, _exe: &str) -> bool {
+    false
+}
+
+/// The keeper's wait between two passes, `every` long. `starts` gives the
+/// ids of processes as they start.
+pub fn next_pass(
+    _starts: Option<&Receiver<u32>>,
+    every: Duration,
+    _wakes: impl Fn(u32) -> bool,
+) -> Option<u32> {
+    std::thread::sleep(every);
+    None
 }
 
 /// What `e` wants changed on a process in state `s`: each field only when

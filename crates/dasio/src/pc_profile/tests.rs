@@ -16,6 +16,7 @@ mod keep;
 mod keep_apps;
 mod keep_extras;
 mod keep_others;
+mod keep_starts;
 mod layout;
 mod must;
 mod networks;
