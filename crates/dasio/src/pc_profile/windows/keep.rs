@@ -27,7 +27,8 @@ use windows_sys::Win32::System::Threading::{
 use super::super::keep::{
     App, Fights, Note, Processes, Seen, Set, age_ms, app_class, app_line, app_wanted, apps,
     catch_all_takes, class_key, class_line, class_rests_line, held, line, mask_outside, others,
-    others_line, others_wanted, rests_line, sound_held, sound_line, sound_rests_line, wanted,
+    others_line, others_wanted, raise, rests_line, sound_held, sound_line, sound_rests_line,
+    wanted,
 };
 use super::super::{ProcEntry, ProcState, Profile};
 use super::{extras, from_wide, sound};
@@ -245,6 +246,8 @@ struct Pass<'a> {
     failed: &'a mut HashSet<(u32, String)>,
     lines: Vec<String>,
     alive: Vec<u32>,
+    /// The apps this pass took out of the realtime class.
+    lowered: Vec<u32>,
     now_ms: u64,
 }
 
@@ -294,17 +297,17 @@ impl Pass<'_> {
     }
 
     /// Takes the app `exe` on `instance` out of the realtime class
-    /// ([`app_class`]). Opened by itself, also while the app's CPUs rest: its
-    /// changes are counted under a key of their own ([`class_key`]).
+    /// ([`app_class`]), every time it is found there: after a fight only the
+    /// log line rests, counted under a key of its own ([`class_key`]).
     fn lower_class(&mut self, p: &Profile, instance: u32, pid: u32, exe: &str) {
         let key = class_key(pid);
         self.alive.extend([pid, key]);
-        if self.fights.rests(key, self.now_ms) {
-            return;
-        }
         let Ok(h) = Proc::open(pid) else { return };
         let found = h.priority();
-        let Some(want) = app_class(p, exe, found) else {
+        if found != "realtime" {
+            return;
+        }
+        let Some(want) = app_class(p, exe, found, &super::integrity(h.0)) else {
             return;
         };
         if !h.image_is(exe) {
@@ -317,6 +320,9 @@ impl Pass<'_> {
         // No affinity in it, so no CPUs to compare with.
         let (done, err) = h.set(None, &only, 0);
         if done.priority.is_some() {
+            self.lowered.push(pid);
+        }
+        if done.priority.is_some() && !self.fights.rests(key, self.now_ms) {
             self.lines.push(class_line(exe, pid, instance, found, want));
             if self.fights.note(key, self.now_ms) == Note::Rests {
                 self.lines.push(class_rests_line(exe, pid));
@@ -350,17 +356,21 @@ impl Pass<'_> {
             let Some((instance, pid, exe)) = apps.iter().find(|(_, pid, _)| *pid == t.pid) else {
                 continue;
             };
-            if self.fights.rests(t.tid, self.now_ms) {
+            let rests = |key| self.fights.rests(key, self.now_ms);
+            let lowered = self.lowered.contains(pid);
+            let Some(how) = raise(lowered, rests(t.tid), rests(class_key(*pid))) else {
                 continue;
-            }
+            };
             let Some(thread) = sound::Sound::open(t) else {
                 continue;
             };
             match thread.raise() {
                 Ok(()) => {
-                    self.lines
-                        .push(sound_line(exe, *pid, *instance, t.tid, t.base));
-                    if self.fights.note(t.tid, self.now_ms) == Note::Rests {
+                    if how.say {
+                        self.lines
+                            .push(sound_line(exe, *pid, *instance, t.tid, t.base));
+                    }
+                    if how.count && self.fights.note(t.tid, self.now_ms) == Note::Rests {
                         self.lines.push(sound_rests_line(exe, *pid, t.tid));
                     }
                 }
@@ -413,6 +423,7 @@ pub fn pass_over(
         failed,
         lines: Vec::new(),
         alive: Vec::new(),
+        lowered: Vec::new(),
         now_ms,
     };
     for e in held(p) {

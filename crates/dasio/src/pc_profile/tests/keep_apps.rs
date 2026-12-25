@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::pc_profile::keep::{
-    App, FIGHT_LIMIT, Fights, NEVER, Note, app_class, app_line, app_problems, app_wanted, apps,
-    class_key, class_line, class_rests_line, sound_held, sound_line, sound_low, sound_rests_line,
+    App, FIGHT_LIMIT, Fights, NEVER, Note, Raise, app_class, app_line, app_problems, app_wanted,
+    apps, class_key, class_line, class_rests_line, raise, sound_held, sound_line, sound_low,
+    sound_rests_line,
 };
 
 /// The songs PC: 12 CPUs, 1 instance (system 0-1, dasio 2-3, DAW 4-11).
@@ -173,14 +174,22 @@ fn an_app_in_the_realtime_class_goes_back_to_high() {
         12,
     );
     for exe in ["Arena.exe", "a.exe"] {
-        assert_eq!(app_class(&p, exe, "realtime"), Some("high"), "{exe}");
-        for found in ["high", "normal", "idle", "unknown"] {
-            assert_eq!(app_class(&p, exe, found), None, "{exe} {found}");
+        for token in [Ok("high"), Ok("medium"), Err("denied")] {
+            let token = token.map(String::from).map_err(String::from);
+            assert_eq!(app_class(&p, exe, "realtime", &token), Some("high"));
+            for found in ["high", "normal", "idle", "unknown"] {
+                assert_eq!(app_class(&p, exe, found, &token), None, "{exe} {found}");
+            }
+        }
+        // A service of Windows: it only has the id of an app that crashed.
+        for token in ["system", "protected"] {
+            assert_eq!(app_class(&p, exe, "realtime", &Ok(token.into())), None);
         }
     }
     // An entry's priority says how the app runs.
     for exe in NEVER.iter().chain(&["live.EXE", "dasio-x.exe"]) {
-        assert_eq!(app_class(&p, exe, "realtime"), None, "{exe}");
+        let token = Ok("high".to_string());
+        assert_eq!(app_class(&p, exe, "realtime", &token), None, "{exe}");
     }
 }
 
@@ -213,8 +222,39 @@ fn the_class_lines_name_the_app_the_change_and_the_instance() {
     );
     assert_eq!(
         class_rests_line("Arena.exe", 17028),
-        "the priority class of Arena.exe (pid 17028) rests: something else set it back 5 times within 10 min, the next try is after that time"
+        "the priority class of Arena.exe (pid 17028): something else set it back 5 times within 10 min; it is still taken out each time, the next line is after that time"
     );
+}
+
+#[test]
+fn a_sound_thread_the_class_change_lowered_is_raised_every_time() {
+    // Taking the app out of the realtime class puts its raised thread back
+    // to 15: nobody fights over it, so it is no reason to rest.
+    let own = |class_rests| raise(true, true, class_rests);
+    assert_eq!(
+        own(false),
+        Some(Raise {
+            count: false,
+            say: true
+        })
+    );
+    assert_eq!(
+        own(true),
+        Some(Raise {
+            count: false,
+            say: false
+        })
+    );
+    for class_rests in [false, true] {
+        assert_eq!(raise(false, true, class_rests), None);
+        assert_eq!(
+            raise(false, false, class_rests),
+            Some(Raise {
+                count: true,
+                say: true
+            })
+        );
+    }
 }
 
 fn plays(exe: &str, priority: &str, integrity: Result<&str, &str>) -> App {
@@ -249,23 +289,24 @@ fn named(text: &str, apps: &[App]) -> Vec<(String, String)> {
 fn the_check_names_an_app_that_runs_elevated_or_realtime() {
     let one = |what: &str, found: &str| vec![(what.to_string(), found.to_string())];
     let integrity = "app Arena.exe on instance 1, integrity";
-    for level in ["high", "system"] {
-        assert_eq!(
-            named("", &[plays("Arena.exe", "high", Ok(level))]),
-            one(integrity, &format!("{level} -> medium"))
-        );
-    }
+    assert_eq!(
+        named("", &[plays("Arena.exe", "high", Ok("high"))]),
+        one(integrity, "high -> medium")
+    );
     assert_eq!(
         named("", &[plays("Arena.exe", "high", Err("denied"))]),
         one(integrity, "unreadable (denied) -> medium")
     );
-    for level in ["medium", "medium plus", "low"] {
+    // A user starts no app as SYSTEM: that is a service which got the id of
+    // an app that crashed.
+    for level in ["medium", "medium plus", "low", "system", "protected"] {
         assert_eq!(
             named("", &[plays("Arena.exe", "high", Ok(level))]),
             [],
             "{level}"
         );
     }
+    assert_eq!(named("", &[plays("x.exe", "realtime", Ok("system"))]), []);
     assert_eq!(
         named("", &[plays("Arena.exe", "realtime", Ok("medium"))]),
         one("app Arena.exe on instance 1, priority", "realtime -> high")
@@ -274,6 +315,20 @@ fn the_check_names_an_app_that_runs_elevated_or_realtime() {
         named("", &[plays("Arena.exe", "realtime", Ok("high"))]).len(),
         2
     );
+}
+
+#[test]
+fn dasio_s_own_and_windows_core_processes_are_never_named() {
+    for exe in NEVER.iter().chain(&["dasio-x.exe", "dasio.exe"]) {
+        for level in ["high", "system"] {
+            assert_eq!(
+                named("", &[plays(exe, "realtime", Ok(level))]),
+                [],
+                "{exe} {level}"
+            );
+        }
+        assert_eq!(named("", &[plays(exe, "high", Err("denied"))]), [], "{exe}");
+    }
 }
 
 #[test]

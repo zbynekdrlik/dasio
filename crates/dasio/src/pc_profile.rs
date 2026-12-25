@@ -81,6 +81,7 @@ pub mod device;
 pub mod device_keys;
 pub mod gpu_driver;
 pub mod hold;
+pub mod hub;
 pub mod keep;
 pub mod layout;
 pub mod networks;
@@ -450,6 +451,13 @@ pub trait Reader {
     /// The app each of the profile's instances serves now
     /// ([`keep::app_problems`], dasio#351).
     fn apps(&self, p: &Profile) -> Result<Vec<keep::App>, String>;
+    /// The status text of the PC's shared Dante name service ([`hub`],
+    /// dasio#361), or why there is none; read only for a profile naming the
+    /// Dante NIC.
+    fn mdns_hub(&self) -> Result<String, String>;
+    /// The exe name of every running program, for the same check
+    /// ([`hub`]).
+    fn programs(&self) -> Result<Vec<String>, String>;
     /// Every network interface but a filter driver's, with its link state,
     /// for `single_nic` ([`single_nic`], dasio#26); read only for a profile
     /// setting it.
@@ -1052,6 +1060,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(nic_restart::check(p, r));
     out.extend(reserved::check(p, r));
     out.extend(standby::check(p, r));
+    out.extend(hub::check(p, r));
     out.extend(single_nic::check(p, r));
     out.extend(networks::check(p, r));
     out.extend(nic_driver::check(&p.nic_driver, &p.nic_driver_deviation, r));

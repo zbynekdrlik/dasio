@@ -42,6 +42,9 @@
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
+# - installs dstack's shared Dante name service dmdns, or updates an older
+#   one (dasio#361), before the instance is touched; the same or a newer one
+#   stays, and uninstall.ps1 leaves it (the PC's other dstack apps use it),
 # - copies dasio.exe, dasio_driver.dll and dstack's dante-leg.ps1 (the
 #   10-min check runs it, dasio#298) to C:\Program Files\dasio, and
 #   dasio.exe again as dasio-<device name>.exe, the instance's own binary
@@ -224,6 +227,8 @@ Get-Content $sumsFile | ForEach-Object {
 # The NIC driver step's guard and rollback (dasio#298), run from the bundle:
 # only a file SHA256SUMS lists, its hash and writers checked just above.
 if ($summed -notcontains "nic-driver-guard.ps1") { throw "SHA256SUMS does not list nic-driver-guard.ps1, which this install runs; nothing changed" }
+# Its shared name service step (dasio#361) comes after steps that change the PC.
+if ($summed -notcontains "dmdns.exe") { throw "SHA256SUMS does not list dmdns.exe, which this install brings; nothing changed" }
 . (Join-Path $here "nic-driver-guard.ps1")
 
 # The address is the PC's own: no extra address any more. An interface by
@@ -712,6 +717,57 @@ function Install-OverLoaded([string]$From, [string]$To) {
     }
     Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
 }
+
+# dstack's shared Dante name service, dmdns (dasio#361): one process per PC
+# answers for every dstack device, and where the Dante leg has the 5353 rule
+# only this service may. Its own `service install` copies it to Program
+# Files\dstack and makes, updates or repairs the service, and keeps the
+# options it has. The same or a newer one that runs stays untouched: other
+# apps of the PC use it too, and a start anew takes their names down for
+# about a second.
+function Get-HubVersion([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe)) { return $null }
+    # A file cut short is no program: starting it throws.
+    try { $said = "$(& $Exe --version)" } catch {
+        Write-Warning "$Exe does not start: $($_.Exception.Message)"
+        return $null
+    }
+    if ($said -notmatch '^dmdns (\d+\.\d+\.\d+)$') { return $null }
+    return [version]$Matches[1]
+}
+function Install-Hub {
+    $setup = Join-Path $here "dmdns.exe"
+    $installedHub = Join-Path $env:ProgramFiles "dstack\dmdns.exe"
+    $ours = Get-HubVersion $setup
+    if (-not $ours) { throw "the name service step: $setup does not tell its version; the instance was not touched" }
+    $have = Get-HubVersion $installedHub
+    $hub = Get-Service -Name "dmdns" -ErrorAction SilentlyContinue
+    if ($have -and $have -ge $ours) {
+        if ($hub -and $hub.Status -eq "Running") {
+            Write-Output "the shared name service dmdns $have runs (this bundle has $ours)"
+            return
+        }
+        # Never put back to the bundle's older one.
+        $setup = $installedHub
+    }
+    # The name the PC goes by on the rig: its profile's, else Windows'.
+    $hubArgs = @("service", "install")
+    if (-not $hub) {
+        $profileFile = Join-Path $env:ProgramData "dasio\pc-profile.toml"
+        $pcName = if (Test-Path $profileFile) { Get-TomlString $profileFile "name" } else { $null }
+        if (-not $pcName) { $pcName = $env:COMPUTERNAME.ToLower() }
+        $hubArgs += @("--machine", $pcName)
+    }
+    # 2>&1 on a native command throws under "Stop" in Windows PowerShell.
+    $ErrorActionPreference = "Continue"
+    $said = @(& $setup @hubArgs 2>&1 | ForEach-Object { "$_" })
+    $hubExit = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    $said | ForEach-Object { Write-Output "dmdns: $_" }
+    if ($hubExit -ne 0) { throw "the name service step: dmdns service install failed ($hubExit, the lines above); the instance was not touched" }
+    Write-Output "the shared name service dmdns $(Get-HubVersion $installedHub) installed (before: $(if ($have) { $have } else { 'none' }), $(if ($hub) { $hub.Status } else { 'no service' })); a dstack app that ran without it moves to it at its next start"
+}
+Install-Hub
 
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {

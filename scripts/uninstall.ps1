@@ -6,7 +6,9 @@
 # (task dasio-pc-keep, dasio-keep.exe, dasio#185) is removed,
 # unregisters its driver entry, removes the extra address an older install.ps1
 # added (installs now add none). The other
-# files in C:\Program Files\dasio stay (other instances use them); its
+# files in C:\Program Files\dasio stay (other instances use them), and so
+# does the PC's shared Dante name service dmdns (its other dstack apps use it:
+# `dmdns.exe service uninstall`); its
 # data folder stays (the device's names), except its shape record
 # (shape.rec, dasio#269): an instance number reused later must not show a DAW
 # the shape of the device that was here before.

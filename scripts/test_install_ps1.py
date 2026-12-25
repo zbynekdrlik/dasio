@@ -47,6 +47,35 @@ class InstallCopies(unittest.TestCase):
             self.assertRegex(CODE, needle)
 
 
+class InstallHub(unittest.TestCase):
+    """dstack's shared name service (dasio#361)."""
+
+    def test_it_comes_after_the_baseline_and_before_the_instance_s_stop(self):
+        step = CODE.index("\nInstall-Hub\n")
+        self.assertGreater(step, CODE.index("the baseline step: dasio pc-profile apply left must-have items"))
+        self.assertLess(step, CODE.index("Stop-Service -Name $service"))
+
+    def test_a_newer_one_is_never_replaced_and_a_failure_ends_the_install(self):
+        b = body("Install-Hub")
+        self.assertRegex(b, r"\$have -ge \$ours")
+        self.assertRegex(b, r'"--machine"')
+        self.assertIn("the instance was not touched", b)
+
+    def test_one_that_stands_still_is_installed_again_never_only_started(self):
+        # A disabled service cannot be started, and a half-made one has no
+        # restart actions: dmdns's own install repairs both.
+        self.assertNotIn("Start-Service", body("Install-Hub"))
+
+    def test_its_words_on_stderr_and_a_damaged_exe_do_not_end_the_install(self):
+        b = body("Install-Hub")
+        self.assertLess(b.index('$ErrorActionPreference = "Continue"'), b.index("2>&1"))
+        self.assertIn("catch", body("Get-HubVersion"))
+
+    def test_a_bundle_without_it_is_refused_before_anything_changes(self):
+        i = CODE.index('$summed -notcontains "dmdns.exe"')
+        self.assertLess(i, CODE.index('. (Join-Path $here "nic-driver-guard.ps1")'))
+
+
 class InstallStops(unittest.TestCase):
     def stops(self):
         return [i for i, l in enumerate(LINES) if "Stop-Service" in l]

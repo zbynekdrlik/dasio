@@ -638,7 +638,9 @@
   1.0.7+, `keep::app_class`): `dasio-keep` puts it back to high within 2 s
   (log: `priority realtime -> high (it plays through instance N)`), counted
   apart from the changes of its CPUs, and the check names one that runs
-  elevated (`app <exe> on instance N, integrity`). Not for an app whose entry
+  elevated (`app <exe> on instance N, integrity`). An app that asks again and
+  again is taken out every time; after five times in 10 min only the log line
+  rests. Not for an app whose entry
   names a `priority` (band Live on FOH wants realtime).
   - Why: Windows' MIDI library (`wdmaud2.drv`) asks for high and then
     realtime for the whole program wherever MMCSS is off, so on every PC of

@@ -11,6 +11,7 @@ mod device_kind;
 mod fold;
 mod gpu_driver;
 mod hold;
+mod hub;
 mod keep;
 mod keep_apps;
 mod keep_extras;
@@ -89,6 +90,13 @@ struct Pc {
     /// `apps_err`.
     apps: Vec<super::keep::App>,
     apps_err: Option<String>,
+    /// The hub's status text (`mdns_hub()` reads a well one without), or
+    /// the error it gives, and how often it was asked.
+    hub: Option<Result<String, String>>,
+    hub_reads: std::cell::Cell<u32>,
+    /// The exe names of the running programs, or why they are not known.
+    programs: Vec<String>,
+    programs_err: Option<String>,
     /// How often `processes()` was called.
     processes_reads: std::cell::Cell<u32>,
     /// The present PCI devices, for `{device:...}` keys; `pci_devices()`
@@ -222,6 +230,18 @@ impl Reader for Pc {
         match &self.apps_err {
             Some(e) => Err(e.clone()),
             None => Ok(self.apps.clone()),
+        }
+    }
+    fn mdns_hub(&self) -> Result<String, String> {
+        self.hub_reads.set(self.hub_reads.get() + 1);
+        self.hub
+            .clone()
+            .unwrap_or_else(|| Ok(hub::WELL.to_string()))
+    }
+    fn programs(&self) -> Result<Vec<String>, String> {
+        match &self.programs_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.programs.clone()),
         }
     }
     fn links(&self) -> Result<Vec<Link>, String> {

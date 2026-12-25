@@ -1323,10 +1323,24 @@ fn the_keeper_puts_the_app_on_an_instance_back_from_the_realtime_class() {
     let lines = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 0);
     let after = [class(&app), class(&other)];
     let again = pass_over(&p, &procs, &apps, &mut fights, &mut failed, 2_000);
+    // An app that asks for the class again and again is taken out each time;
+    // only the log line rests.
+    let mut said = Vec::new();
+    let mut held = Vec::new();
+    for round in 0..FIGHT_LIMIT + 2 {
+        // SAFETY: as above.
+        unsafe { SetPriorityClass(app.as_raw_handle(), REALTIME_PRIORITY_CLASS) };
+        let now = 4_000 + 2_000 * u64::from(round);
+        said.push(pass_over(&p, &procs, &apps, &mut fights, &mut failed, now).len());
+        held.push(class(&app));
+    }
     for c in [&mut app, &mut other] {
         c.kill().unwrap();
         c.wait().unwrap();
     }
+    assert_eq!(held, [HIGH_PRIORITY_CLASS; FIGHT_LIMIT as usize + 2]);
+    // The first change above was the first of five: the fifth says two lines.
+    assert_eq!(said, [1, 1, 1, 2, 0, 0, 0]);
     // The runner's account may set the realtime class.
     assert_eq!(before, [REALTIME_PRIORITY_CLASS; 2]);
     assert_eq!(
