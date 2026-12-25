@@ -301,6 +301,7 @@ mod tests {
             "mdns-service",
             "tokio-runtime-worker",
             "dstack-device",
+            "dstack-pc-watch",
         ] {
             assert!(!super::is_media_thread(name), "{name}");
         }
