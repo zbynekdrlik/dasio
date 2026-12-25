@@ -353,6 +353,10 @@ impl Reader for Pc {
         keep::apps_now(p)
     }
 
+    fn mdns_hub(&self) -> Result<String, String> {
+        super::hub::read(super::hub::STATUS_AT.into(), super::hub::READ_WAIT)
+    }
+
     fn links(&self) -> Result<Vec<super::Link>, String> {
         links::read()
     }
