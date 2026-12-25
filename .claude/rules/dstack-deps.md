@@ -33,6 +33,12 @@ paths:
 - Subscribe 2 channels at most. A 16-channel test receiver ran band-asio-dante out of TX flows ("No more flows (Tx)").
 - Two channels on separate flows separate the cases: a sender stall breaks both, a receiver's own lateness only one (dev1 runs at normal priority).
 - Live's Preferences Test Tone switches off when the Settings window closes.
+- `install.ps1` brings `dmdns` (the PC's one Dante name service, dasio#361) before it
+  touches the instance: missing or older = the bundle's `dmdns.exe service install`
+  (a new one with `--machine <PC name in lower case>`, an update keeps its options),
+  stopped = started, same or newer = left alone, because a start anew takes the names
+  of ALL the PC's dstack apps down. `uninstall.ps1` leaves it. On songs-snv no other
+  program may use UDP 5353 on the Dante leg, so without it the device has no name there.
 - `install.ps1` swaps `dtray.exe` and starts a running dtray anew in its session (from 1.0.5, dasio#357; before it, end it and start the new one with the MCP App tool: a window program never starts from the Shell). `dtray --settings` opens the per-instance settings window (dstack#246); on dsg it can open behind Process Lasso's licence reminder, so bring it up with the App tool's `switch` (`dasio Settings`) before a snapshot, and close it with Cancel (Apply restarts `dasio-N`). Its Apply writes device.toml through an elevated helper, restarts `dasio-N` and leaves `dtray-apply.result` in the instance folder.
 
 ## Moving the dstack tag
