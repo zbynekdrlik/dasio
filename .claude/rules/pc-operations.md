@@ -196,6 +196,13 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   before the stop (`Get-ServiceProcessInfo`), waits for that process to end (`Wait-ServiceProcessExit`, bounded), and
   copies through `Copy-FileRetry` (sharing/lock violation and access denied only, 10 tries, logged). Any new copy of a
   file a service runs goes through them; `scripts/test_install_ps1.py` guards it.
+- **An update of a PC is finished only after two checks there** (owner, 24.12.2026: "na co si to vsetko robil ked si to
+  neotestoval?", dasio#357; a notebook ran a day on the old driver file behind a new service):
+  1. The DAW has the new driver loaded: `Get-Process <DAW>` -> `Modules` -> the hash of the `dasio_driver.dll` it really
+     holds against the bundle's. `install.ps1` moves a held file aside, so the DAW needs one restart after it.
+  2. The load test: Live's own test tone at -70 dB and its CPU Usage Simulator at 80 % for four minutes, then every column
+     of `counters-<date>.csv` but `waited` at 0 (about 225,000 blocks at 64 frames). Note Live's values before and put them back.
+     On the FOH PC and mbc the tone stays off while the hall or the rig listens; the simulator alone loads the PC.
 - **An advanced script's param() default never reads `$PSScriptRoot`** (FOH 28.11.2026, PR #258): with
   `[Parameter()]` or `[CmdletBinding()]` in its param block, Windows PowerShell 5.1 leaves `$PSScriptRoot`
   (and `$PSCommandPath`) empty there, so trace-run.ps1 under its SYSTEM task failed at `Join-Path` (`Cannot bind
