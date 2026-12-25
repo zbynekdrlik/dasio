@@ -357,6 +357,10 @@ impl Reader for Pc {
         super::hub::read(super::hub::STATUS_AT.into(), super::hub::READ_WAIT)
     }
 
+    fn programs(&self) -> Result<Vec<String>, String> {
+        Ok(snapshot()?.into_iter().map(|(_, exe)| exe).collect())
+    }
+
     fn links(&self) -> Result<Vec<super::Link>, String> {
         links::read()
     }

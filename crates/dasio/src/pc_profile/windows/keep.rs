@@ -304,7 +304,10 @@ impl Pass<'_> {
         self.alive.extend([pid, key]);
         let Ok(h) = Proc::open(pid) else { return };
         let found = h.priority();
-        let Some(want) = app_class(p, exe, found) else {
+        if found != "realtime" {
+            return;
+        }
+        let Some(want) = app_class(p, exe, found, &super::integrity(h.0)) else {
             return;
         };
         if !h.image_is(exe) {

@@ -349,9 +349,17 @@ pub fn sound_rests_line(exe: &str, pid: u32, tid: u32) -> String {
 /// no program any more.
 ///
 /// Never one whose entry names a `priority`, a dasio exe or the [`NEVER`]
-/// list, as [`sound_held`].
-pub fn app_class(p: &Profile, exe: &str, found: &str) -> Option<&'static str> {
-    (found == "realtime" && sound_held(p, exe)).then_some("high")
+/// list, as [`sound_held`], nor one that runs as SYSTEM (`integrity`): a
+/// user starts no app so, it is a service of Windows that got the id of an
+/// app that crashed.
+pub fn app_class(
+    p: &Profile,
+    exe: &str,
+    found: &str,
+    integrity: &Result<String, String>,
+) -> Option<&'static str> {
+    let service = matches!(integrity.as_deref(), Ok("system" | "protected"));
+    (found == "realtime" && !service && sound_held(p, exe)).then_some("high")
 }
 
 /// The key a process's class changes are counted under ([`Fights`]), apart
@@ -430,7 +438,7 @@ pub fn app_problems(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
         if let Some(found) = elevated.filter(|_| !named) {
             out.push(problem(what("integrity"), found, "medium"));
         }
-        if let Some(want) = app_class(p, &a.exe, &a.state.priority) {
+        if let Some(want) = app_class(p, &a.exe, &a.state.priority, &a.state.integrity) {
             out.push(problem(what("priority"), a.state.priority.clone(), want));
         }
     }

@@ -10,6 +10,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use super::networks::Scan;
 use super::{Problem, Profile, Reader};
 
 /// Where the hub serves its status on the PC itself (dstack's
@@ -69,13 +70,19 @@ fn body(text: &str) -> Result<String, String> {
     }
 }
 
-/// The one problem of a PC whose hub is missing or not well: only for a
-/// profile that names its Dante NIC. The text holds none of the hub's
-/// counts: the service logs a problem again only when its text changes.
+/// The one problem of a PC whose hub is missing or not well, or without one
+/// of the PC's dasio devices: only for a profile that names its Dante NIC,
+/// and never at a device's start, which reads no networks either (it holds
+/// no must-have item, and Windows takes 2 s to refuse a closed port). The
+/// text holds none of the hub's counts: the service logs a problem again
+/// only when its text changes.
 pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     p.nic_guid.as_ref()?;
+    if p.networks == Scan::Off {
+        return None;
+    }
     let found = match r.mdns_hub() {
-        Ok(text) => judge(&text)?,
+        Ok(text) => judge(&text, || r.programs())?,
         Err(e) => format!("no answer ({e})"),
     };
     Some(Problem {
@@ -89,12 +96,52 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Option<Problem> {
     })
 }
 
+/// The dasio devices among the exe names `programs`, as the hub names them
+/// (without `.exe`): one exe per instance, `dasio-<device name>.exe`.
+fn devices(programs: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = programs
+        .iter()
+        .map(|exe| exe.to_ascii_lowercase())
+        .filter_map(|exe| exe.strip_suffix(".exe").map(str::to_string))
+        .filter(|exe| exe.starts_with("dasio-") && exe != "dasio-keep")
+        .collect();
+    out.sort();
+    out
+}
+
+/// What is wrong with a hub that is well and serves `apps`, beside the
+/// running `programs`: a device looks for the hub at its start only, so one
+/// that started without it answers for itself until its next start.
+fn left_out(apps: &[serde_json::Value], programs: &[String]) -> Option<String> {
+    let served = |device: &String| {
+        apps.iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|app| app.eq_ignore_ascii_case(device))
+    };
+    let out: Vec<String> = devices(programs)
+        .into_iter()
+        .filter(|d| !served(d))
+        .collect();
+    (!out.is_empty()).then(|| {
+        format!(
+            "health ok, but {} not on it: they started without it, restart them",
+            out.join(", ")
+        )
+    })
+}
+
 /// What is wrong with the hub that answers `text`; `None` when it is well.
-fn judge(text: &str) -> Option<String> {
+fn judge(text: &str, programs: impl FnOnce() -> Result<Vec<String>, String>) -> Option<String> {
     let status: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let word = |key: &str| status.get(key).and_then(serde_json::Value::as_str);
     match (word("app"), word("health")) {
-        (Some("dmdns"), Some("ok")) => None,
+        (Some("dmdns"), Some("ok")) => {
+            let apps = status.get("apps")?.as_array()?;
+            match programs() {
+                Ok(programs) => left_out(apps, &programs),
+                Err(e) => Some(format!("health ok, the PC's devices unknown ({e})")),
+            }
+        }
         (Some("dmdns"), Some(health)) => Some(format!("health {health}")),
         (Some("dmdns"), None) => Some("health not told".into()),
         (Some(app), _) => Some(format!("{app} answers there")),
