@@ -42,6 +42,9 @@
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
+# - installs dstack's shared Dante name service dmdns, or updates an older
+#   one (dasio#361), before the instance is touched; the same or a newer one
+#   stays, and uninstall.ps1 leaves it (the PC's other dstack apps use it),
 # - copies dasio.exe, dasio_driver.dll and dstack's dante-leg.ps1 (the
 #   10-min check runs it, dasio#298) to C:\Program Files\dasio, and
 #   dasio.exe again as dasio-<device name>.exe, the instance's own binary
@@ -712,6 +715,39 @@ function Install-OverLoaded([string]$From, [string]$To) {
     }
     Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
 }
+
+# dstack's shared Dante name service, dmdns (dasio#361): one process per PC
+# answers for every dstack device, and where the Dante leg has the 5353 rule
+# only this service may. Its own `service install` copies it to Program
+# Files\dstack and makes the service; an update keeps the options it has. The
+# same or a newer one that runs stays untouched: other apps of the PC use it
+# too, and a start anew takes their names down for about a second.
+function Get-HubVersion([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe)) { return $null }
+    $said = "$(& $Exe --version)"
+    if ($said -notmatch '^dmdns (\d+\.\d+\.\d+)$') { return $null }
+    return [version]$Matches[1]
+}
+function Install-Hub {
+    $bundled = Join-Path $here "dmdns.exe"
+    $ours = Get-HubVersion $bundled
+    if (-not $ours) { throw "the name service step: $bundled does not tell its version; the instance was not touched" }
+    $have = Get-HubVersion (Join-Path $env:ProgramFiles "dstack\dmdns.exe")
+    $hub = Get-Service -Name "dmdns" -ErrorAction SilentlyContinue
+    if ($hub -and $have -and $have -ge $ours) {
+        if ($hub.Status -ne "Running") {
+            Start-Service -Name "dmdns"
+            Write-Output "the shared name service dmdns $have was stopped: started"
+        } else {
+            Write-Output "the shared name service dmdns $have runs (this bundle has $ours)"
+        }
+        return
+    }
+    if ($hub) { & $bundled service install } else { & $bundled service install --machine $env:COMPUTERNAME.ToLower() }
+    if ($LASTEXITCODE -ne 0) { throw "the name service step: dmdns service install failed ($LASTEXITCODE, the lines above); the instance was not touched" }
+    Write-Output "the shared name service dmdns $ours installed (before: $(if ($have) { $have } else { 'none' }))"
+}
+Install-Hub
 
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
