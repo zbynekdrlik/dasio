@@ -356,10 +356,11 @@ $hubSite = Join-Path $env:ProgramData "dasio\pc-profile.toml"
 if (Test-Path $hubSite) { throw "a site profile is there already: this step would overwrite it" }
 Set-Content -Path $hubSite -Value @('name = "ci"', "nic_guid = ""$((Get-NetAdapter -Name $iface).InterfaceGuid)""")
 function Get-HubProblem { @(& (Join-Path $env:ProgramFiles "dasio\dasio.exe") pc-profile check | Where-Object { $_ -match "dmdns" }) }
-$well = Get-HubProblem
+$well = @(Get-HubProblem)
 if ($well.Count) { throw "the check names a well name service: $well" }
 Stop-Service dmdns
-$gone = Get-HubProblem
+# @() again: a function hands its one line over as a plain string.
+$gone = @(Get-HubProblem)
 if ($gone.Count -ne 1 -or $gone[0] -notmatch "no answer") { throw "the check does not name a missing name service: $gone" }
 Start-Service dmdns
 Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device back on the shared name service"

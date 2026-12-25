@@ -62,6 +62,10 @@ jobs:
       - name: closed-lid cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\closed-lid\test-closed-lid.ps1
+      # install.ps1's reader of names from a device's config and the PC's profile (dasio#361).
+      - name: install.ps1's TOML names (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\test-toml-string.ps1
 
   supply-chain:
     runs-on: ubuntu-24.04
