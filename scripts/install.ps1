@@ -338,7 +338,9 @@ Get-ChildItem $root -Directory -Filter "instance-*" -ErrorAction SilentlyContinu
 # the instance's own binary.
 function Get-TomlString([string]$Path, [string]$Key) {
     foreach ($line in Get-Content $Path) {
-        if ($line -match "^\s*$Key\s*=\s*([`"'])(.*)\1\s*$") { return $Matches[2] }
+        # From the first table on, a name is that table's.
+        if ($line -match "^\s*\[") { return $null }
+        if ($line -match "^\s*$Key\s*=\s*([`"'])(.*?)\1\s*(#.*)?$") { return $Matches[2] }
     }
     $null
 }
