@@ -296,7 +296,7 @@ why = "no hibernation, FOH dasio#1"
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Power'
 name = "PlatformAoAcOverride"
 dword = 0
-why = "no Modern Standby, which every `display off` starts, also one by command: songs-snv left the network by it until somebody pressed its button (25.12.2026, dasio#351); in effect from the next boot, `powercfg /a` then lists no available standby"
+why = "no Modern Standby, which every `display off` starts, also one by command: songs-snv left the network by it until somebody pressed its button (25.12.2026, dasio#351); in effect from the next boot"
 
 [[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Services\dasiopacer\Parameters'
