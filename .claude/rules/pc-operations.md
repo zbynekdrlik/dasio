@@ -202,7 +202,8 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
      holds against the bundle's. `install.ps1` moves a held file aside, so the DAW needs one restart after it.
   2. The load test: Live's own test tone at -70 dB and its CPU Usage Simulator at 80 % for four minutes, then every column
      of `counters-<date>.csv` but `waited` at 0 (about 225,000 blocks at 64 frames). Note Live's values before and put them back.
-     On the FOH PC and mbc the tone stays off while the hall or the rig listens; the simulator alone loads the PC.
+     The simulator does nothing while the tone is off (FOH 25.12.2026: block time 1.25 ms without the tone, 2.67 with it), and
+     the tone goes to every output of the set: on the FOH PC and mbc only in a slot agreed with the rig, volume set before "On".
 - **An advanced script's param() default never reads `$PSScriptRoot`** (FOH 28.11.2026, PR #258): with
   `[Parameter()]` or `[CmdletBinding()]` in its param block, Windows PowerShell 5.1 leaves `$PSScriptRoot`
   (and `$PSCommandPath`) empty there, so trace-run.ps1 under its SYSTEM task failed at `Join-Path` (`Cannot bind
