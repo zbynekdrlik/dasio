@@ -94,6 +94,9 @@ struct Pc {
     /// the error it gives, and how often it was asked.
     hub: Option<Result<String, String>>,
     hub_reads: std::cell::Cell<u32>,
+    /// The exe names of the running programs, or why they are not known.
+    programs: Vec<String>,
+    programs_err: Option<String>,
     /// How often `processes()` was called.
     processes_reads: std::cell::Cell<u32>,
     /// The present PCI devices, for `{device:...}` keys; `pci_devices()`
@@ -234,6 +237,12 @@ impl Reader for Pc {
         self.hub
             .clone()
             .unwrap_or_else(|| Ok(hub::WELL.to_string()))
+    }
+    fn programs(&self) -> Result<Vec<String>, String> {
+        match &self.programs_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.programs.clone()),
+        }
     }
     fn links(&self) -> Result<Vec<Link>, String> {
         self.links_reads.set(self.links_reads.get() + 1);

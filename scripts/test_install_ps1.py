@@ -58,9 +58,22 @@ class InstallHub(unittest.TestCase):
     def test_a_newer_one_is_never_replaced_and_a_failure_ends_the_install(self):
         b = body("Install-Hub")
         self.assertRegex(b, r"\$have -ge \$ours")
-        self.assertRegex(b, r"service install --machine")
-        self.assertEqual(b.count("$LASTEXITCODE -ne 0"), 1)
+        self.assertRegex(b, r'"--machine"')
         self.assertIn("the instance was not touched", b)
+
+    def test_one_that_stands_still_is_installed_again_never_only_started(self):
+        # A disabled service cannot be started, and a half-made one has no
+        # restart actions: dmdns's own install repairs both.
+        self.assertNotIn("Start-Service", body("Install-Hub"))
+
+    def test_its_words_on_stderr_and_a_damaged_exe_do_not_end_the_install(self):
+        b = body("Install-Hub")
+        self.assertLess(b.index('$ErrorActionPreference = "Continue"'), b.index("2>&1"))
+        self.assertIn("catch", body("Get-HubVersion"))
+
+    def test_a_bundle_without_it_is_refused_before_anything_changes(self):
+        i = CODE.index('$summed -notcontains "dmdns.exe"')
+        self.assertLess(i, CODE.index('. (Join-Path $here "nic-driver-guard.ps1")'))
 
 
 class InstallStops(unittest.TestCase):

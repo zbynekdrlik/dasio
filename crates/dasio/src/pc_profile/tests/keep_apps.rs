@@ -174,14 +174,22 @@ fn an_app_in_the_realtime_class_goes_back_to_high() {
         12,
     );
     for exe in ["Arena.exe", "a.exe"] {
-        assert_eq!(app_class(&p, exe, "realtime"), Some("high"), "{exe}");
-        for found in ["high", "normal", "idle", "unknown"] {
-            assert_eq!(app_class(&p, exe, found), None, "{exe} {found}");
+        for token in [Ok("high"), Ok("medium"), Err("denied")] {
+            let token = token.map(String::from).map_err(String::from);
+            assert_eq!(app_class(&p, exe, "realtime", &token), Some("high"));
+            for found in ["high", "normal", "idle", "unknown"] {
+                assert_eq!(app_class(&p, exe, found, &token), None, "{exe} {found}");
+            }
+        }
+        // A service of Windows: it only has the id of an app that crashed.
+        for token in ["system", "protected"] {
+            assert_eq!(app_class(&p, exe, "realtime", &Ok(token.into())), None);
         }
     }
     // An entry's priority says how the app runs.
     for exe in NEVER.iter().chain(&["live.EXE", "dasio-x.exe"]) {
-        assert_eq!(app_class(&p, exe, "realtime"), None, "{exe}");
+        let token = Ok("high".to_string());
+        assert_eq!(app_class(&p, exe, "realtime", &token), None, "{exe}");
     }
 }
 
@@ -298,6 +306,7 @@ fn the_check_names_an_app_that_runs_elevated_or_realtime() {
             "{level}"
         );
     }
+    assert_eq!(named("", &[plays("x.exe", "realtime", Ok("system"))]), []);
     assert_eq!(
         named("", &[plays("Arena.exe", "realtime", Ok("medium"))]),
         one("app Arena.exe on instance 1, priority", "realtime -> high")

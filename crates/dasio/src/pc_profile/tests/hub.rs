@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::pc_profile::hub::{READ_WAIT, STATUS_AT, check, read};
+use crate::pc_profile::networks::Scan;
 
 /// A hub that is well, cut down from the songs PC's (25.12.2026).
 pub(super) const WELL: &str =
-    r#"{"app":"dmdns","health":"ok","line":"1 device link (dasio-x)","version":"1.0.4"}"#;
+    r#"{"app":"dmdns","apps":["dasio-x","dtray"],"health":"ok","version":"1.0.4"}"#;
 
 fn pc(hub: Result<&str, &str>) -> Pc {
     Pc {
@@ -18,10 +19,21 @@ fn pc(hub: Result<&str, &str>) -> Pc {
     }
 }
 
+/// `text`, parsed and scanned as the check's profile is.
+fn whole(text: &str) -> Profile {
+    Profile {
+        networks: Scan::Whole,
+        ..parse(&format!("name = \"x\"\n{text}")).unwrap()
+    }
+}
+
 /// What the check finds on a PC of `profile` with the hub `hub`.
 fn found(profile: &str, hub: Result<&str, &str>) -> Option<String> {
-    let p = parse(&format!("name = \"x\"\n{profile}")).unwrap();
-    check(&p, &pc(hub)).map(|pr| {
+    found_on(profile, &pc(hub))
+}
+
+fn found_on(profile: &str, r: &Pc) -> Option<String> {
+    check(&whole(profile), r).map(|pr| {
         assert!(!pr.must && pr.why.contains("dasio#361"), "{pr:?}");
         assert!(pr.what.contains("dmdns"), "{pr:?}");
         pr.found
@@ -65,16 +77,61 @@ fn a_missing_hub_and_one_that_is_not_well_are_named() {
 }
 
 #[test]
-fn a_profile_without_a_dante_nic_asks_nobody() {
-    let p = parse("name = \"x\"\n").unwrap();
+fn a_device_that_is_not_on_the_hub_is_named() {
+    // A device looks for the hub at its start only: one that started before
+    // it answers for itself until its next start.
+    let with = |programs: &[&str]| Pc {
+        programs: programs.iter().map(|s| s.to_string()).collect(),
+        ..pc(Ok(WELL))
+    };
+    assert_eq!(
+        found_on(
+            DANTE,
+            &with(&["Dasio-X.exe", "dasio-keep.exe", "dasio.exe"])
+        ),
+        None
+    );
+    assert_eq!(
+        found_on(
+            DANTE,
+            &with(&["dasio-x.exe", "dasio-y.exe", "dasio-z.exe", "Live.exe"])
+        )
+        .as_deref(),
+        Some("health ok, but dasio-y, dasio-z not on it: they started without it, restart them")
+    );
+    // One whose status names no apps, and a PC whose programs are not known.
+    let old = Pc {
+        programs: vec!["dasio-y.exe".into()],
+        ..pc(Ok(r#"{"app":"dmdns","health":"ok"}"#))
+    };
+    assert_eq!(found_on(DANTE, &old), None);
+    let blind = Pc {
+        programs_err: Some("denied".into()),
+        ..pc(Ok(WELL))
+    };
+    assert_eq!(
+        found_on(DANTE, &blind).as_deref(),
+        Some("health ok, the PC's devices unknown (denied)")
+    );
+}
+
+#[test]
+fn a_profile_without_a_dante_nic_and_the_start_ask_nobody() {
     let r = pc(Err("connection refused"));
-    assert!(check(&p, &r).is_none());
+    assert!(check(&whole(""), &r).is_none());
+    // A device's start: it holds no must-have item, and a closed port takes
+    // Windows 2 s to refuse.
+    let start = Profile {
+        networks: Scan::Off,
+        ..whole(DANTE)
+    };
+    assert!(check(&start, &r).is_none());
     assert_eq!(r.hub_reads.get(), 0);
 }
 
 #[test]
 fn the_check_runs_it() {
-    let p = parse(&format!("name = \"x\"\n{DANTE}")).unwrap();
+    let p = whole(DANTE);
     let hubs = |r: &Pc| {
         crate::pc_profile::check(&p, r)
             .iter()
