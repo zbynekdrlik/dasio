@@ -107,6 +107,9 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   the trigger's moment; the log's `trace saved <path>` line names it) and no existing file is overwritten, an explicit
   `-Etl` too (`-2`, `-3` appended): 27.11.2026's 20:21Z TX-late trace was lost to the 21:27Z save of a fixed `event.etl`.
   Read the saved trace off the PC the same day. A run counts as no measurement: stop it (`event-trace.stop` flag) before any planned probe or test, and arm it again after (installed as below: delete the flag).
+- **A save does cost programs on processors 0-1** (mbc, 26.12.2026, dasio#24): writing 130 MB took 22 s and 32 s, and three sound programs of
+  another project there woke 25-48 ms late in that time. Late moments between the log's `trigger:` and `trace saved` lines are the trace's own:
+  compare the times before naming a cause to somebody.
 - A ring save does not cost band anything (FOH 6.12.2026, dasio#207): 5 saves of about 509 MB in 31-38 s, 3 idle and
   2 while band played, and band's late / driver_missed stayed flat across every one. The ring may run through a service.
 - `output jumped` fires on program content too: on 6.12.2026 mbc logged 2149 of them in one day, at 24-34 dB on

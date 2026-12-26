@@ -1023,7 +1023,7 @@ function Restart-Dtray {
 # Not dtray-cli's per-user value: the PCs install from a SYSTEM scheduled
 # task, whose HKCU is SYSTEM's own hive, which no one logs on with. A per-user
 # value an earlier install left (the same text) would start a second dtray,
-# which exits at once (dtray's per-session mutex Local\dtray); it goes from
+# which exits at once (dtray's lock, one per session); it goes from
 # every loaded hive, and a failure there only warns.
 $trayRun = '"' + (Join-Path $bin "dtray.exe") + '"'
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "dtray" -Value $trayRun

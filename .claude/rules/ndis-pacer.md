@@ -203,62 +203,39 @@ paths:
   (dlisten on mbc). After switching RxRingEnable, check every Dante
   receiver on the PC in dcontroller, not only dasio's, also after each
   app's next start.
-- dasio 0.1.214 on mbc, 16.12.2026: `RX kernel ring in use`, 10 M packets in
-  9 min, lost 0, but one gap on all 5 flows at 20:54:09Z, which that count
-  did not show.
-- The ring is OFF on mbc. Two trials went wrong with the same versions
-  (dasio 0.1.222, dstack v0.6.304, copy mode); the second only repeated
-  the first. Before touching RxRingEnable read dasio#27 and dstack#464.
-  - 18.12.2026 11:05-11:21Z, 5 RX flows: `RX packets missing from a flow`
-    on all flows at once every ~3 min, 35 lines in 16 min, audible tone
-    breaks, no TX restart. On sockets after it, the same version: 0 lines
-    in 30 min.
-  - 19.12.2026 08:12-09:44Z, 6 RX flows: 24-98 such lines per 10 min, and
-    7 single `the TX schedule starts again` lines on the flow to the
-    stream box, each about one 15.6 ms tick of oversleep. The stream box
-    got late frames (holes) at 4 of those 7 and camera-box's release E2E
-    failed. On sockets after it (dasio 0.1.229): 0 and 0 in 82 min, an E2E
-    running.
-  - Both times the gaps stopped when the ring went off. On 18.12 they
-    began with it. On 19.12 they had already risen with the ring off: 11
-    lines from 07:50Z, then 32 in 08:00-08:12Z, an E2E running. Ring off
-    overnight: about one event an hour. One more came at 18.12 10:31Z
-    (files copied to mbc). So something else can bring them too.
-  - Where the frames go is open. dstack's reader counted no loss (19.12:
-    172 M packets by 09:05Z, lost 0, full_reads 0). The filter's own probe
-    delivered every frame on 16.12 (15.8 M in 480 s). That points between
-    the ring and the reader's placement, but does not prove it.
-  - No third trial before dstack#464 names the cause and a version that
-    fixes it, except a measuring run dstack asks for. With that fixed
-    version, one trial by the before/after check below. The ring goes on
-    for good only if that shows no more gap lines and no more TX restarts
-    than without it.
-  - To find where a gap's frames went, compare counts from before and
-    after it, never a rate times the time (a gap is ~2 ms). Read two
-    things: dstack's status JSON `rx_ring` (`packets` = read from the
-    ring, `copies` = the same flows' socket datagrams, copy mode) and
-    `rxring.ps1 status`. Neither trial read the filter's counts.
-    - `packets` and `copies` rise alike: the frames reached neither the
-      ring nor the socket. Lost before the filter (NIC, USB, switch, or a
-      CRC failure: the NIC drops those, so read its receive errors), or
-      damaged.
-    - `copies` rises more: the frames passed the filter and were not read
-      from the ring. Delivered short as well: the ring did not get them.
-      Delivered complete: lost in dstack's reader.
-    - Full > 0: the ring was full, dstack's reader drained too late.
-    - BadChecksum > 0 (only frames whose headers still match a table): a
-      good Ethernet CRC, but the NIC's own IP/UDP checksum check failed.
-      The frame was damaged inside the NIC before that check, or before
-      the last CRC was written (the sender, a switch that rewrote it).
-      Damage after the NIC's check (USB transfer, driver) is never
-      flagged.
-    - Tagged or TooBig > 0: frames the ring left out.
-    - A frame with headers the filter cannot parse or match (damaged
-      anywhere, flagged by the NIC or not) shows in no count.
-  - `Get-NetAdapterStatistics` showed 0 discards and 0 receive errors in
-    one 45 s window with one gap. The chip's own RX-missed count
-    (`rx_missed` in Linux's r8152, dstack#408) is not known to be in
-    those statistics, so that does not clear the NIC.
+- **The ring stays off on every PC** (decided 26.12.2026, dasio#27, after a day with it on mbc between 14 h and 1 h without): it lost
+  nothing itself (dasio 1.0.9, dstack v1.0.5, `NicThreadPriority` 16, `PendingReceives` 64), and it prevents nothing, because our
+  losses arise below the filter (the card without interrupts) or at the sender. Steal mode starts above that point too. The trials
+  of 18., 19. and 22.12. lost about 1 ms of every flow again and again only while a ring was open; since dstack's fixes (dstack
+  issue 464) and the card's raised threads that has not come back. Do not switch it on again without a loss whose cause lies above the filter.
+- Every dstack program holds a ring handle, smixer's engine too, and smixer's server starts that engine again within 2 s:
+  disable the task `\smixer\engine` for the reload and enable it after (26.12.2026).
+- To find where a gap's frames went, compare counts from before and
+  after it, never a rate times the time (a gap is ~2 ms). Read two
+  things: dstack's status JSON `rx_ring` (`packets` = read from the
+  ring, `copies` = the same flows' socket datagrams, copy mode) and
+  `rxring.ps1 status`.
+  - `packets` and `copies` rise alike: the frames reached neither the
+    ring nor the socket. Lost before the filter (NIC, USB, switch, or a
+    CRC failure: the NIC drops those, so read its receive errors), or
+    damaged.
+  - `copies` rises more: the frames passed the filter and were not read
+    from the ring. Delivered short as well: the ring did not get them.
+    Delivered complete: lost in dstack's reader.
+  - Full > 0: the ring was full, dstack's reader drained too late.
+  - BadChecksum > 0 (only frames whose headers still match a table): a
+    good Ethernet CRC, but the NIC's own IP/UDP checksum check failed.
+    The frame was damaged inside the NIC before that check, or before
+    the last CRC was written (the sender, a switch that rewrote it).
+    Damage after the NIC's check (USB transfer, driver) is never
+    flagged.
+  - Tagged or TooBig > 0: frames the ring left out.
+  - A frame with headers the filter cannot parse or match (damaged
+    anywhere, flagged by the NIC or not) shows in no count.
+- `Get-NetAdapterStatistics` showed 0 discards and 0 receive errors in
+  one 45 s window with one gap. The chip's own RX-missed count
+  (`rx_missed` in Linux's r8152, dstack#408) is not known to be in
+  those statistics, so that does not clear the NIC.
 - Verify on mbc first (the trial PC; dsg is PP's production bridge since
   18.11, no trials there), copy mode: Delivered = the flow's packets,
   Full 0, the ring's times against dstack's arrivals, and the longest DPC
@@ -268,8 +245,7 @@ paths:
   319/320 frames included: compare the PTP follower's jitter with and
   without a ring open. A filter reinstall rebinds the
   NIC, and mbc's only NIC carries the remote path: a dead-man script at a
-  fixed time, or someone at mbc. FOH only with someone on site. (The
-  ring is held off on mbc, above.)
+  fixed time, or someone at mbc.
 - The before/after check, for a ring going on anywhere:
   - Count two lines per hour. One is `the TX schedule starts again`, per
     TX slot, single lines only (about a tick of oversleep). List the
