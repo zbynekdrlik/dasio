@@ -36,6 +36,11 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - Reading a trace on the PC that plays costs its sound (mbc, 22.12.2026: losses in the minutes of `xperf -a dumper`,
   and 2,736 frames at once while a 215 MB .etl was fetched). Dump only the few ms around a loss (`-range`, us), gzip, fetch
   that. Never count a version's losses over minutes with our own reads in them.
+- All flows late or lost at once, `socket_drops=0`, and the card's interrupts stop on every CPU while the other CPUs run on
+  (mbc, 26.12.2026, dasio#24): one CPU freed a big block of non-paged pool (`MiDeleteNonPagedPoolPte`, `MiCoalesceFreeSmallPages`
+  in the thread that happened to run there). Look for a reply of several MB of the fleet gateway in the seconds before.
+- An address `ntoskrnl.exe+X` to a name: the PDB's GUID and age from the PC's own ntoskrnl.exe (debug directory), then
+  `https://msdl.microsoft.com/download/symbols/ntkrnlmp.pdb/<GUID><age>/ntkrnlmp.pdb`, public symbols in stream `SymRecordStream`.
 - What code a thread is in for a few ms without a switch: `xperf -on PROC_THREAD+LOADER+DPC+PROFILE -stackwalk Profile
   -SetProfInt 1221`, then the addresses against Microsoft's public symbols on the dev box (dasio#27: dstack's peek).
 
@@ -92,7 +97,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   includes a waiting trigger trace (`txev-trigger.ps1`): analyse off the box, or stop the trigger first. Only one
   kernel trace runs at a time, so a stack probe also stops the trigger, and the trigger is armed again after.
 - During a service, `event-trace.ps1` holds the csw ring on the DAW PC, and mbc runs `tone-trigger.ps1` with its default `-Match`
-  (`a watched output broke`, `a watched test tone broke`, and `output looped` / `output jumped` with
+  (`a watched output broke`; `a watched test tone broke` as long as a host's own miss, 1 sample or a silent block of 128, 256 or
+  512: other lengths are the listening PC's lost packets, 3 of 5 saves on 26.12.2026; `output looped` / `output jumped` with
   `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026; loops took no floor until 0.1.193:
   mbc 29.11.2026 01:18:14Z, a 63-sample loop at -138.5 dBFS on a near-silent channel saved a ring). An RX stall's cuts (`a watched output was cut while RX
   packets were missing`, `a watched program audio step came while RX packets were missing`, several sources at once) are

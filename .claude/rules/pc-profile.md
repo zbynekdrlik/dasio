@@ -206,6 +206,12 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   FOH, so 0-1 are left), unless it has its own mask or asks for CPU sets. dstack's
   trial of dsend on CPUs 0-1 (24.12.2026) therefore changed nothing: it had been there before. Late wakes of such a program come from
   the crowd on those two CPUs, not from a DAW's threads.
+- **A USB Dante card shares its interrupts between all CPUs of its set** (mbc, 26.12.2026, dasio#24): Windows moves them to the
+  other CPU whenever the first is busy, and a stop of either one stops the card. At once, with no restart: `powercfg
+  /setacvalueindex SCHEME_CURRENT SUB_INTSTEER MODE 5` (all on CPU 0; 6 = CPU 1; 0 = default), the same with `/setdcvalueindex`,
+  then `/setactive`. Only with the other programs off that CPU does it help: large files stopped the card in 14 of 19 fetches by
+  default, in 2 of 5 with mode 5 alone, in 1 of 9 with mode 5 and `others_affinity` on CPU 1. Planned for mbc when smixer replaces
+  Live (zbynekdrlik/smixer#9): card alone on 0, programs on 1 and two of Live's CPUs; before that they do not fit on one CPU.
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.

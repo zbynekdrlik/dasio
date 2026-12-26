@@ -5,12 +5,14 @@
 # step the hall can hear: `output looped` / `output jumped` with `peak_dbfs` louder than -46 dBFS (-45.x up to 0.0, 27.11.2026;
 # tracing prints `-30.0`, the regex takes `-30` too; a loop at -138.5 dBFS saved a ring on 29.11.2026). An RX stall's cuts (`a watched output was cut while RX packets
 # were missing ...`, `a watched program audio step came while RX packets were missing ...`) are none of these. -Match narrows or widens it.
+# A tone break is taken when it is as long as a DAW host's own miss: `samples=1` (a repeated buffer: the sine steps) or a silent
+# block of 128, 256 or 512 samples (counted up to 8 short at the sine's zero crossing). Other lengths are this PC's lost packets.
 # -To is resolved (IPv4) at the start: a name that does not resolve ends the script at once with `FAILED: ...` in -Out, not at the
 # first hit.
 #   tone-trigger.ps1 -To <host or address of the recording PC> [-Port 39099] [-Minutes 40] [-Match <regex>] [-Out ...] [-Log ...]
 param([Parameter(Mandatory)][string]$To, [int]$Port = 39099, [int]$Minutes = 40, [string]$Out = 'C:\ProgramData\dasio\tmp\tone-trigger.txt',
       [string]$Log = 'C:\ProgramData\dasio\instance-1\dasio.log',
-      [string]$Match = 'a watched output broke|a watched test tone broke|(output looped|output jumped).*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)')
+      [string]$Match = 'a watched output broke|a watched test tone broke.*samples=(1|12[0-8]|24[89]|25[0-6]|50[4-9]|51[0-2])\b|(output looped|output jumped).*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)')
 $ErrorActionPreference = 'Stop'
 (Get-Process -Id $PID).ProcessorAffinity = 3
 "start $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Set-Content $Out
