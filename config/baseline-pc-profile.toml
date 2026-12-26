@@ -376,8 +376,8 @@ why = "each PCI audio card's interrupts on a fixed CPU set (IrqPolicySpecifiedPr
 [[registry]]
 key = '{device:class=MEDIA}\Interrupt Management\Affinity Policy'
 name = "AssignmentSetOverride"
-computed = "nic_cpus"
-why = "each PCI audio card's interrupts with the Dante NIC's, on the core no program runs on (dasio#333), else on the system CPUs; off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
+computed = "card_cpus"
+why = "each PCI audio card's interrupts on the Dante NIC's core, which no program runs on (dasio#333), but on its other CPU: a NIC interrupt inside the Yamaha card's DPC made the card play two blocks in the wrong order (FOH CPU 3, dasio#207); else on the system CPUs; off dasio's and the DAW's (dasio#26; the CPU layout, dasio#128)"
 
 [[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'

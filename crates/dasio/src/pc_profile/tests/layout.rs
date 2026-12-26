@@ -10,6 +10,7 @@ fn the_layout_is_what_foh_mbc_and_dsg_proved() {
     assert_eq!(foh.nic_own_mask(), 0xC);
     assert_eq!(foh.nic_irq_mask(), 0x4);
     assert_eq!(foh.rxd_cpu(), 3);
+    assert_eq!(foh.card_irq_mask(), 0x8);
     assert_eq!(foh.dasio_mask(1), Ok(0xF0));
     assert_eq!(foh.dasio_mask(2), Ok(0xF00));
     assert_eq!(foh.daw_mask(), Ok(0xFFFF_F000));
@@ -18,6 +19,7 @@ fn the_layout_is_what_foh_mbc_and_dsg_proved() {
     assert_eq!(mbc.system_mask(), 0x3);
     assert_eq!(mbc.nic_own_mask(), 0);
     assert_eq!(mbc.nic_irq_mask(), 0x3);
+    assert_eq!(mbc.card_irq_mask(), 0x3);
     assert_eq!(mbc.rxd_cpu(), 1);
     assert_eq!(mbc.dasio_mask(1), Ok(0xC));
     assert_eq!(mbc.daw_mask(), Ok(0xFF0));
@@ -25,6 +27,7 @@ fn the_layout_is_what_foh_mbc_and_dsg_proved() {
     let dsg = Layout::of(4, 1);
     assert_eq!(dsg.system_mask(), 0x1);
     assert_eq!(dsg.nic_irq_mask(), 0x1);
+    assert_eq!(dsg.card_irq_mask(), 0x1);
     assert_eq!(dsg.rxd_cpu(), 0);
     assert_eq!(dsg.dasio_mask(1), Ok(0x6));
     assert_eq!(dsg.daw_mask(), Ok(0x8));
@@ -442,8 +445,11 @@ fn the_nic_s_work_never_reaches_a_program_s_dasio_s_or_the_daw_s_cpus() {
             let l = Layout::of(cpus, instances);
             let at = format!("{cpus}/{instances}");
             assert_eq!(l.rss_cpu() % 2, 0, "{at}");
-            let work = 1 << l.rss_cpu() | 1 << l.rxd_cpu() | l.nic_irq_mask();
+            let work = 1 << l.rss_cpu() | 1 << l.rxd_cpu() | l.nic_irq_mask() | l.card_irq_mask();
             let shared = l.nic_own_mask() == 0;
+            // A PCI audio card never interrupts where the NIC does, once
+            // the NIC has a core (dasio#207, 26.12.2026).
+            assert_eq!(l.card_irq_mask() & l.nic_irq_mask() == 0, !shared, "{at}");
             assert_eq!(shared, l.system <= 2, "{at}");
             assert_eq!(work & l.system_mask() != 0, shared, "{at}");
             assert_eq!(work & !(l.system_mask() | l.nic_own_mask()), 0, "{at}");
