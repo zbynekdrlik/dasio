@@ -29,6 +29,11 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   1.37 s behind after 4 h 53 min, dasio#24; the first cut at the log's time showed the wrong moment and a wrong cause).
   Tie it down before you read: cut 2-3 s, take the bursts of dasio's 100 ms loop (the thread that wakes every ~100.4 ms)
   and match them to its log lines; the first run of `wpr.exe` = the save, just after the trigger's logged time.
+- **Master's audio thread in time in the whole trace, and yet a break: look at the card's DPC** (dasio#207, 26.12.2026).
+  For each DPC of `yaic128-d.sys` compare its end with the first run of the thread that starts in `yaic128-dasio_x64.dll`
+  (start and end as in `csw_dpc.py`'s `starts`). The driver wakes that thread about 1.8 us into the DPC and works on for
+  1 to 2 us; an interrupt nested there (NIC, 2.2 us) let the thread run 1.5 us before the DPC's end, once in 1731 and
+  once in 1995 blocks, exactly at the two breaks. Cure: the card's interrupts on a CPU no other device interrupts.
 - Whose loss is it: a flow of another sender that arrives on time at the same card proves PC, card and port innocent.
 - Stack profile `dasio-csw-stk.wprp`: 1.5 GB ring, heavy, seconds only. `etl-cut.ps1` writes K rows only for
   threads whose last wait was WrResource.
