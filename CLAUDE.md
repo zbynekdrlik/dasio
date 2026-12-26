@@ -13,6 +13,7 @@ Design: `docs/design/2026-10-29-dante-asio-design.md`; MVP plan: `docs/plans/202
 - Dante: never change another device's subscriptions; tests subscribe our own device to itself.
 - Dante code comes from dstack (zbynekdrlik/dstack#1): `dstack` and `dstack-audio-io` are git deps pinned to a tag in `crates/dasio/Cargo.toml`. A Dante protocol bug goes there as a ticket; this repo only moves the tag.
 - dantesync is the PC's only clock owner: it alone sets the system clock. The device follows Dante PTP in process by default (dstack's `ClockSource::Linked`, read only, needs Npcap; owner 4.11.2026), with the dsync service as its fallback; `--clock dsync` uses the service only.
+- A file over 1 MB never leaves an audio PC through the fleet gateway (`get`, a Shell that prints it): Windows frees the reply's kernel memory in one go and a USB card receives nothing for 1-4 ms, lost Dante packets (dasio#24, 26.12.2026: 14 of 19 fetches of 12 MB, 0 of 14 of 1 MB). Use `curl.exe -T` to a receiver on the dev box, until zbynekdrlik/remoteos-mcp#202 is proven.
 - Every message to the owner in Slovak; code, commits and docs in English.
 
 ## Playbook router
