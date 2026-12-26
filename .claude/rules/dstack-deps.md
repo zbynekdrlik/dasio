@@ -43,6 +43,11 @@ paths:
   runs without it (restart its service). Never an SCM dependency of `dasio-N` on
   `dmdns`: Windows then refuses the hub's own update (its stop, error 1051).
 - `install.ps1` swaps `dtray.exe` and starts a running dtray anew in its session (from 1.0.5, dasio#357; before it, end it and start the new one with the MCP App tool: a window program never starts from the Shell). `dtray --settings` opens the per-instance settings window (dstack#246); on dsg it can open behind Process Lasso's licence reminder, so bring it up with the App tool's `switch` (`dasio Settings`) before a snapshot, and close it with Cancel (Apply restarts `dasio-N`). Its Apply writes device.toml through an elevated helper, restarts `dasio-N` and leaves `dtray-apply.result` in the instance folder.
+- A device out of Dante discovery while its flows run on: read `mdns.top` in its
+  5-minute status line. Only its own address there = its socket no longer gets the
+  group 224.0.0.251 (dsg, whenever its second card's link came up, 26.12.2026,
+  dasio#372; the switch was not it). From dstack v1.1.6 the socket's owner, the device
+  or `dmdns`, asks, opens it again and shows `mdns_deaf_s`. A restart of the PC with that link up helped too.
 
 ## Moving the dstack tag
 
