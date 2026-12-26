@@ -80,7 +80,7 @@ pub enum Scan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Legs {
     /// Dante and the LAN share one adapter: the mDNS cap only (the
-    /// group's Block rules would cut the LAN).
+    /// group's Block rules would cut the LAN; [`left_over`] names them).
     One,
     /// Dante on a leg of its own: the whole firewall group.
     Two,
@@ -309,6 +309,43 @@ fn firewall(n: &Networks) -> Vec<Problem> {
     out
 }
 
+/// What a second network left behind on a PC with one: the group's Block
+/// rules cut such a PC off from everything but Dante and a few ports (dsg
+/// had no internet and no DNS for 24 days, dasio#325). The group and the
+/// task are the PC's, so every instance's adapter must say one network.
+/// Named only: with the LAN's cable out a two-network PC looks the same,
+/// and needs them.
+fn left_over(networks: &[Result<Networks, String>]) -> Vec<Problem> {
+    const GONE: &str = "when the second network is gone for good, not only its cable out";
+    let mut out = Vec::new();
+    let one = |n: &Result<Networks, String>| matches!(n, Ok(n) if n.legs == Ok(Legs::One));
+    let Some(Ok(n)) = networks.first() else {
+        return out;
+    };
+    if !networks.iter().all(one) {
+        return out;
+    }
+    if let Ok(rules @ 1..) = n.group_rules {
+        out.push(problem(
+            format!("the firewall group '{LEG_GROUP}'"),
+            format!("{rules} active Block rules on a PC with one network"),
+            // The uninstall takes the mDNS cap along, which one network keeps.
+            &format!(
+                "none ({LEG_SCRIPT} -Mode uninstall, then -Mode mdns-cap -InterfaceAlias '{}'), {GONE}",
+                n.adapter
+            ),
+        ));
+    }
+    if n.self_heal == Ok(true) {
+        out.push(problem(
+            format!("the task '{SELF_HEAL_TASK}'"),
+            "there on a PC with one network".into(),
+            &format!("none (lan-selfheal.ps1 -Mode uninstall), {GONE}"),
+        ));
+    }
+    out
+}
+
 fn self_heal(n: &Networks) -> Option<Problem> {
     let found = match &n.self_heal {
         Err(e) => format!("unreadable ({e})"),
@@ -338,13 +375,16 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     if p.networks == Scan::Off {
         return Vec::new();
     }
-    r.networks(p.networks)
-        .into_iter()
+    let networks = r.networks(p.networks);
+    let mut out: Vec<Problem> = networks
+        .iter()
         .flat_map(|n| match n {
-            Ok(n) => problems(&n),
-            Err(e) => vec![unread(&e)],
+            Ok(n) => problems(n),
+            Err(e) => vec![unread(e)],
         })
-        .collect()
+        .collect();
+    out.extend(left_over(&networks));
+    out
 }
 
 fn unread(e: &str) -> Problem {

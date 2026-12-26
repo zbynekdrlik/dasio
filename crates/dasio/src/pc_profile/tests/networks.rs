@@ -280,6 +280,78 @@ fn a_one_network_pc_is_held_to_the_mdns_cap_only() {
     );
 }
 
+/// What a whole check says of these adapters' networks.
+fn checked(networks: Vec<Result<Networks, String>>) -> Vec<Problem> {
+    let mut p = baseline_only(&baseline().unwrap());
+    p.networks = Scan::Whole;
+    let pc = Pc {
+        networks,
+        ..Pc::default()
+    };
+    let mut found = super::check(&p, &pc);
+    found.retain(|x| x.why.contains("dasio#298"));
+    assert!(found.iter().all(|x| !x.must), "{found:?}");
+    found
+}
+
+#[test]
+fn what_a_second_network_left_behind_is_a_finding_on_one() {
+    // dsg kept the group for 24 days after its LAN VLAN went: no internet,
+    // no DNS, and no check named it (dasio#325).
+    let said = |n: &[&Networks]| -> Vec<String> {
+        checked(n.iter().map(|n| Ok((*n).clone())).collect())
+            .iter()
+            .map(|p| format!("{}: {}", p.what, p.found))
+            .collect()
+    };
+    let mut n = good();
+    n.legs = Ok(Legs::One);
+    let group =
+        "the firewall group 'dstack Dante leg': 12 active Block rules on a PC with one network";
+    let task = "the task 'dstack LAN self-heal': there on a PC with one network";
+    // Once for the PC, however many instances it runs.
+    assert_eq!(said(&[&n, &n]), [group, task]);
+    let wants: Vec<String> = checked(vec![Ok(n.clone())])
+        .into_iter()
+        .map(|p| p.want)
+        .collect();
+    // The script's uninstall takes the mDNS cap along, which stays here.
+    assert!(
+        wants[0].contains(
+            "dante-leg.ps1 -Mode uninstall, then -Mode mdns-cap -InterfaceAlias 'Dante89'"
+        ),
+        "{wants:?}"
+    );
+    assert!(
+        wants[1].contains("lan-selfheal.ps1 -Mode uninstall"),
+        "{wants:?}"
+    );
+    // A cable that is out looks the same, and then they must stay.
+    assert!(wants.iter().all(|w| w.contains("cable")), "{wants:?}");
+    // The group and the task are the PC's: another instance on a network of
+    // its own needs them, and one not read or not known may.
+    assert!(said(&[&n, &good()]).is_empty());
+    assert!(said(&[&good(), &n]).is_empty());
+    let mut unknown = good();
+    unknown.legs = Err("no default route".into());
+    assert_eq!(said(&[&n, &unknown]).len(), 1);
+    assert_eq!(checked(vec![Ok(n.clone()), Err("x".into())]).len(), 1);
+    // install.ps1 asks for one address: not its question.
+    assert_eq!(
+        install_verdict(&Ok(n.clone())),
+        (vec!["NETWORKS 'Dante89': one network".into()], 0)
+    );
+    // Each for itself; one that cannot be read is no left-over.
+    n.self_heal = Ok(false);
+    assert_eq!(said(&[&n]), [group]);
+    n.group_rules = Err("x".into());
+    n.self_heal = Err("y".into());
+    assert!(said(&[&n]).is_empty());
+    n.group_rules = Ok(0);
+    n.self_heal = Ok(true);
+    assert_eq!(said(&[&n]), [task]);
+}
+
 #[test]
 fn one_or_two_not_known_is_a_finding_beside_the_cap_s() {
     let mut n = good();
