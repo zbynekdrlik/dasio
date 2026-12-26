@@ -80,7 +80,7 @@ pub enum Scan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Legs {
     /// Dante and the LAN share one adapter: the mDNS cap only (the
-    /// group's Block rules would cut the LAN).
+    /// group's Block rules would cut the LAN; [`left_over`] names them).
     One,
     /// Dante on a leg of its own: the whole firewall group.
     Two,
@@ -245,6 +245,9 @@ pub fn problems(n: &Networks) -> Vec<Problem> {
         out.extend(firewall(n));
         out.extend(self_heal(n));
     }
+    if n.legs == Ok(Legs::One) {
+        out.extend(left_over(n));
+    }
     out
 }
 
@@ -304,6 +307,30 @@ fn firewall(n: &Networks) -> Vec<Problem> {
             format!("the firewall group '{LEG_GROUP}'"),
             found,
             "the group of dstack's dante-leg.ps1",
+        ));
+    }
+    out
+}
+
+/// What a second network left behind on a PC with one: the group's Block
+/// rules cut such a PC off from everything but Dante and a few ports (dsg
+/// had no internet and no DNS for 24 days, dasio#325). Named only: with the
+/// LAN's cable out a two-network PC looks the same, and needs them.
+fn left_over(n: &Networks) -> Vec<Problem> {
+    const GONE: &str = "when the second network is gone for good, not only its cable out";
+    let mut out = Vec::new();
+    if let Ok(rules @ 1..) = n.group_rules {
+        out.push(problem(
+            format!("the firewall group '{LEG_GROUP}'"),
+            format!("{rules} active Block rules on a PC with one network"),
+            &format!("none ({LEG_SCRIPT} -Mode uninstall), {GONE}"),
+        ));
+    }
+    if n.self_heal == Ok(true) {
+        out.push(problem(
+            format!("the task '{SELF_HEAL_TASK}'"),
+            "there on a PC with one network".into(),
+            &format!("none (lan-selfheal.ps1 -Mode uninstall), {GONE}"),
         ));
     }
     out
