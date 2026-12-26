@@ -334,9 +334,9 @@ fn the_baseline_pins_gpu_hd_audio_nvme_and_audio_card_interrupts_off_the_audio_c
         let policy = find("DevicePolicy");
         assert_eq!(policy.dword, Some(4));
         let mask = find("AssignmentSetOverride");
-        // An audio card's with the Dante NIC's (dasio#333).
+        // An audio card's away from the Dante NIC's (dasio#207).
         let cpus = match s {
-            "{device:class=MEDIA}" => "nic_cpus",
+            "{device:class=MEDIA}" => "card_cpus",
             _ => "system_cpus",
         };
         assert_eq!(mask.computed.as_deref(), Some(cpus));

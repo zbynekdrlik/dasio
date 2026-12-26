@@ -9,8 +9,9 @@
 //!   1.4 ms at DISPATCH_LEVEL; on the NIC's CPU every packet of ours, in
 //!   and out, waited for it (FOH, kernel traces of 23.12.2026);
 //! - then each dasio instance's media threads: 4 CPUs on a PC of 16 or
-//!   more (FOH's spinning pump, rx, io and helpers), else 2 (mbc's
-//!   timer-waiting device);
+//!   more (FOH's spinning pump, rx, io and helpers; a PCI audio card's
+//!   interrupts on the last one, dasio#207), else 2 (mbc's timer-waiting
+//!   device);
 //! - the DAW the rest.
 //!
 //! It is what the PCs proved: FOH (32 CPUs, 1 instance) 0-1 / NIC 2-3 /
@@ -18,8 +19,9 @@
 //!
 //! A profile asks for it with `computed = "..."` on a registry entry:
 //! - `system_cpus`: a binary affinity mask, other devices' interrupts;
-//! - `nic_cpus`: the same for the Dante NIC's interrupts and a PCI audio
-//!   card's ([`Layout::nic_irq_mask`]);
+//! - `nic_cpus`: the same for the Dante NIC's interrupts
+//!   ([`Layout::nic_irq_mask`]);
+//! - `card_cpus`: the same for a PCI audio card's ([`Layout::card_irq_mask`]);
 //! - `reserved_cpus`: the kernel's `ReservedCpuSets` (dasio#120), a binary
 //!   mask of every CPU Windows keeps its threads off;
 //! - `rxd_cpu`: a dword, the filter's `RxdCpu`;
@@ -33,9 +35,10 @@
 use super::{Profile, parse_mask};
 
 /// The names `computed` takes.
-pub const COMPUTED: [&str; 5] = [
+pub const COMPUTED: [&str; 6] = [
     "system_cpus",
     "nic_cpus",
+    "card_cpus",
     "reserved_cpus",
     "rxd_cpu",
     "rss_cpu",
@@ -116,14 +119,28 @@ impl Layout {
         range(0, self.system) & !self.nic_own_mask()
     }
 
-    /// The CPUs of the interrupts audio waits for, the Dante NIC's and a
-    /// PCI audio card's: the CPU of [`Layout::rss_cpu`] on a NIC core of
-    /// its own, else the system CPUs.
+    /// The CPUs of the Dante NIC's interrupts: the CPU of
+    /// [`Layout::rss_cpu`] on a NIC core of its own, else the system CPUs.
     pub fn nic_irq_mask(&self) -> u64 {
         if self.nic_alone() {
             1 << NIC_CORE.0
         } else {
             self.system_mask()
+        }
+    }
+
+    /// The CPUs of a PCI audio card's interrupts: the last CPU of dasio's
+    /// instance 1 on a PC whose NIC has a core of its own, else the system
+    /// CPUs. Never the NIC's: FOH's Yamaha driver wakes the DAW's audio
+    /// thread before its DPC is done, and one of the NIC's 57 500 interrupts
+    /// a second in between let the thread read the old buffer half, so two
+    /// blocks played in the wrong order. Nor the filter's: one run of its DPC
+    /// held CPU 3 for 0.5 ms. FOH's CPU 7 saw no other device and no work
+    /// over 11 us (dasio#207, kernel traces of 23. and 26.12.2026).
+    pub fn card_irq_mask(&self) -> u64 {
+        match self.dasio_span(1) {
+            Ok((_, end)) if self.nic_alone() => 1 << (end - 1),
+            _ => self.system_mask(),
         }
     }
 
@@ -273,6 +290,7 @@ pub fn resolve(p: &mut Profile, cpus: usize) -> Result<(), String> {
             None => {}
             Some("system_cpus") => e.binary = Some(mask_hex(layout.system_mask())),
             Some("nic_cpus") => e.binary = Some(mask_hex(layout.nic_irq_mask())),
+            Some("card_cpus") => e.binary = Some(mask_hex(layout.card_irq_mask())),
             Some("reserved_cpus") => e.binary = Some(mask_hex(layout.reserved_mask())),
             Some("rxd_cpu") => e.dword = Some(layout.rxd_cpu()),
             Some("rss_cpu") => e.string = Some(layout.rss_cpu().to_string()),

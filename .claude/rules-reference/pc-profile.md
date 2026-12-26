@@ -74,15 +74,24 @@
   each dasio instance (4 CPUs on 16+, else 2), then the DAW. FOH 32/2 =
   0-3, 4-7, 8-11, 12-31; mbc 12/1 = 0-1, 2-3, 4-11; dsg 4/1 = 0, 1-2, 3.
   **With a second system core (17 CPUs or more, FOH) CPUs 2-3 are the Dante
-  NIC's alone** (0.1.241, dasio#333): 2 its interrupts, RSS and a PCI
-  audio card's interrupts, 3 the filter's DPC and rxd; the programs and the
+  NIC's alone** (0.1.241, dasio#333): 2 its interrupts and RSS, 3 the
+  filter's DPC and rxd; the programs and the
   other devices get 0-1, and Windows reserves 2-3 with dasio's CPUs. Why:
   a program's one large `send` (AbleSet to presenter, 1.6 MB) runs tcpip at
   DISPATCH_LEVEL for 1.4 ms, and on the NIC's CPU its DPC, so every packet
   of ours in and out, waits that long. Thread priorities cannot help.
+  The card was on 2 with the NIC until 1.0.14: the Yamaha driver wakes the
+  DAW's audio thread before its DPC is done, and a NIC interrupt in between
+  (57 500/s) let the thread read the old buffer half, so the card played two
+  blocks in the wrong order (dasio#207, FOH 24. to 26.12.2026). Since 1.0.15
+  it is on the last CPU of dasio's instance 1 (FOH 7: no other device, no
+  work over 11 us), not on 3: one run of the filter's `paceDpc` held that for
+  517 us at AbleSet's send. Never put a sound card's interrupts on a CPU
+  another device interrupts often.
   `dasio pc-profile layout` prints it. In a profile: `computed =
   "system_cpus"` (binary mask, 0-1 on FOH), `"nic_cpus"` (binary mask: the
-  NIC's CPU, else the system CPUs), `"reserved_cpus"` (binary mask: every
+  NIC's CPU, else the system CPUs), `"card_cpus"` (binary mask: a PCI audio
+  card's), `"reserved_cpus"` (binary mask: every
   instance's CPUs and the NIC's own) or `"rxd_cpu"` (dword) on a registry entry,
   `{system}` / `{dasio:N}` / `{daw}` as a process affinity, `instances = N`
   (default 1) in the site profile. Never write a CPU mask by hand where the
@@ -472,7 +481,7 @@
   `system_cpus` for `class=Display` (GPU), `service=HDAudBus` (the HD
   Audio controllers; their codecs are `HDAUDIO\`, not matched),
   `service=stornvme` (an NVMe on a vendor driver needs its own selector),
-  and `nic_cpus` for `class=MEDIA` (a PCI audio card, FOH's AIC128-D). Read at the driver's start: judge it after a reboot (FOH:
+  and `card_cpus` for `class=MEDIA` (a PCI audio card, FOH's AIC128-D). Read at the driver's start: judge it after a reboot (FOH:
   shutdown + WoL). Never a selector matching the Dante NIC: its
   `{nic_device}` entries already hold it.
 - **A one-leg PC: `single_nic = true`** (dasio#26, 0.1.201+; an older

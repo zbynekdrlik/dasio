@@ -62,6 +62,11 @@ paths:
   the oldest goes for a new one once it is an hour old (`gone=` in the log
   line), so copy off what you still need. Subscription
   changes and restarts of the device can leave one too.
+- The clip tells who was at fault on a card with a buffer of two blocks (FOH's Yamaha, 2 x 128, pilot 440 Hz), by
+  the tone's phase after the splice (dasio#207, 26.12.2026). **Late host:** 32 to 96 samples at -62 deg (a copy of the
+  samples 256 earlier), then right again: master wrote its block too late. **Wrong half:** 128 samples at -149 deg
+  (the NEXT block, a place too early), then 128 at -62 deg: master was in time and the card's driver named the wrong
+  half (its interrupt was disturbed, `.claude/rules/kernel-trace.md`). Load and Live's settings matter only for the first.
 - Limits of the check (measured, keep them): the threshold never goes under
   four 24-bit steps (a clean 24-bit sine has residuals up to two), so under
   -66 dBFS a click must be larger than -60 dB to show; under 40 Hz the fit
