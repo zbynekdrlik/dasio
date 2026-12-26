@@ -4,14 +4,14 @@
 //!   interrupts and the filter's work on other traffic; one per 8 CPUs, at
 //!   least one, and whole cores from two up;
 //! - of them, where there is a second core (17 CPUs or more), CPUs 2-3 for
-//!   the Dante NIC alone (dasio#333): 2 its interrupts, 3 the filter's DPC
-//!   and a PCI audio card's interrupts (dasio#207).
+//!   the Dante NIC alone (dasio#333): 2 its interrupts, 3 the filter's DPC.
 //!   A program that hands Windows 1.6 MB in one send held its CPU for
 //!   1.4 ms at DISPATCH_LEVEL; on the NIC's CPU every packet of ours, in
 //!   and out, waited for it (FOH, kernel traces of 23.12.2026);
 //! - then each dasio instance's media threads: 4 CPUs on a PC of 16 or
-//!   more (FOH's spinning pump, rx, io and helpers), else 2 (mbc's
-//!   timer-waiting device);
+//!   more (FOH's spinning pump, rx, io and helpers; a PCI audio card's
+//!   interrupts on the last one, dasio#207), else 2 (mbc's timer-waiting
+//!   device);
 //! - the DAW the rest.
 //!
 //! It is what the PCs proved: FOH (32 CPUs, 1 instance) 0-1 / NIC 2-3 /
@@ -129,18 +129,18 @@ impl Layout {
         }
     }
 
-    /// The CPUs of a PCI audio card's interrupts: the CPU of
-    /// [`Layout::rxd_cpu`] on a NIC core of its own, where no program runs
-    /// and no device interrupts, else the system CPUs. Never the NIC's: FOH's
-    /// Yamaha driver wakes the DAW's audio thread before its DPC is done, and
-    /// one of the NIC's 57 500 interrupts a second in between let the thread
-    /// read the old buffer half, so two blocks played in the wrong order
-    /// (dasio#207, kernel traces of 26.12.2026).
+    /// The CPUs of a PCI audio card's interrupts: the last CPU of dasio's
+    /// instance 1 on a PC whose NIC has a core of its own, else the system
+    /// CPUs. Never the NIC's: FOH's Yamaha driver wakes the DAW's audio
+    /// thread before its DPC is done, and one of the NIC's 57 500 interrupts
+    /// a second in between let the thread read the old buffer half, so two
+    /// blocks played in the wrong order. Nor the filter's: one run of its DPC
+    /// held CPU 3 for 0.5 ms. FOH's CPU 7 saw no other device and no work
+    /// over 11 us (dasio#207, kernel traces of 23. and 26.12.2026).
     pub fn card_irq_mask(&self) -> u64 {
-        if self.nic_alone() {
-            1 << self.rxd_cpu()
-        } else {
-            self.system_mask()
+        match self.dasio_span(1) {
+            Ok((_, end)) if self.nic_alone() => 1 << (end - 1),
+            _ => self.system_mask(),
         }
     }
 
