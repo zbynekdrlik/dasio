@@ -574,8 +574,10 @@ fn the_shipped_baseline_gives_the_dante_nic_a_core_of_its_own() {
     assert_eq!(reg(&foh, "HKLM", "RxdCpu"), Value::Dword(3));
     assert_eq!(reg(&foh, "HKLM", "ReservedCpuSets"), mask(0xFC));
     assert_eq!(dsync(&foh), "0x3");
-    // A PCI audio card has its audio thread's time too: with the NIC.
-    assert_eq!(reg(&foh, "{device:class=MEDIA}", pin), mask(0x4));
+    // A PCI audio card on the core's other CPU: a NIC interrupt inside the
+    // Yamaha card's DPC made it play two blocks in the wrong order
+    // (dasio#207, 26.12.2026).
+    assert_eq!(reg(&foh, "{device:class=MEDIA}", pin), mask(0x8));
     for other in [
         "{device:class=Display}",
         "{device:service=HDAudBus}",
