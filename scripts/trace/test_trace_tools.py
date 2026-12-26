@@ -559,11 +559,19 @@ class ToneTriggerDefault(unittest.TestCase):
     def test_the_breaks_and_loops_stop_it(self):
         for msg in (
             "a watched output broke like an ASIO host's missed buffer (dasio#207)",
-            "a watched test tone broke: click = samples off the sine",
+            "a watched test tone broke: click = samples off the sine (dasio#207) watch=master channel=TONE L "
+            'kind="click" at=16314957502 samples=1 db=-5.5 ago_ms=24',
             "a watched program output looped: the same samples came again lag=256 samples=252 ms=2.6 "
             "peak_dbfs=-12.0 grid=0",
         ):
             self.assertTrue(self.hit("WARN dasio " + msg), msg)
+
+    def test_a_tone_break_of_lost_packets_does_not(self):
+        # 26.12.2026: three of a night's five traces were the listening PC's own lost packets.
+        for samples in (16, 48, 64, 100, 1024):
+            line = (f'WARN a watched test tone broke: click = samples off the sine (dasio#207) watch=master '
+                    f'channel=TONE L kind="click" at=18884236992 samples={samples} db=-0.0 ago_ms=58')
+            self.assertFalse(self.hit(line), samples)
 
     def test_a_loop_the_hall_can_hear_stops_it(self):
         for peak in ("-45.0", "-30.2", "-6", "0.0"):
