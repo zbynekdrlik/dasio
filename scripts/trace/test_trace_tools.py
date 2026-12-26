@@ -568,10 +568,18 @@ class ToneTriggerDefault(unittest.TestCase):
 
     def test_a_tone_break_of_lost_packets_does_not(self):
         # 26.12.2026: three of a night's five traces were the listening PC's own lost packets.
-        for samples in (16, 48, 64, 100, 1024):
+        for samples in (16, 48, 64, 100, 112, 119, 129, 247, 257, 503, 513, 1024, 1280):
             line = (f'WARN a watched test tone broke: click = samples off the sine (dasio#207) watch=master '
                     f'channel=TONE L kind="click" at=18884236992 samples={samples} db=-0.0 ago_ms=58')
             self.assertFalse(self.hit(line), samples)
+
+    def test_a_tone_break_of_a_silent_block_stops_it(self):
+        # A host that missed its buffer plays silence for one or more blocks (128 samples, 256, 512). The check counts
+        # up to 8 fewer: near the sine's zero crossing silence is not off the sine.
+        for samples in (120, 124, 128, 248, 249, 250, 256, 504, 509, 510, 512):
+            line = (f'WARN a watched test tone broke: click = samples off the sine (dasio#207) watch=master '
+                    f'channel=TONE L kind="click" at=18884236992 samples={samples} db=-0.0 ago_ms=58')
+            self.assertTrue(self.hit(line), samples)
 
     def test_a_loop_the_hall_can_hear_stops_it(self):
         for peak in ("-45.0", "-30.2", "-6", "0.0"):
