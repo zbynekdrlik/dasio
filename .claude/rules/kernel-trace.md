@@ -97,7 +97,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   includes a waiting trigger trace (`txev-trigger.ps1`): analyse off the box, or stop the trigger first. Only one
   kernel trace runs at a time, so a stack probe also stops the trigger, and the trigger is armed again after.
 - During a service, `event-trace.ps1` holds the csw ring on the DAW PC, and mbc runs `tone-trigger.ps1` with its default `-Match`
-  (`a watched output broke`, `a watched test tone broke` with `samples=1`: a longer break is the listening PC's own lost packets, 3 of 5 saves on 26.12.2026, and `output looped` / `output jumped` with
+  (`a watched output broke`; `a watched test tone broke` as long as a host's own miss, 1 sample or a silent block of 128, 256 or
+  512: other lengths are the listening PC's lost packets, 3 of 5 saves on 26.12.2026; `output looped` / `output jumped` with
   `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026; loops took no floor until 0.1.193:
   mbc 29.11.2026 01:18:14Z, a 63-sample loop at -138.5 dBFS on a near-silent channel saved a ring). An RX stall's cuts (`a watched output was cut while RX
   packets were missing`, `a watched program audio step came while RX packets were missing`, several sources at once) are
