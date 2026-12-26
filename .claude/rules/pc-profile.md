@@ -208,7 +208,9 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   the crowd on those two CPUs, not from a DAW's threads.
 - **Level 15 does not protect a sound thread on processors 0-1** (mbc, 26.12.2026, dasio#24, dstack issue 696): Windows lends level 15 to any
   program that got no processor for about 5 s, for a time slice, and equal levels do not interrupt each other. In a trace a PowerShell of base
-  level 6 had processor 0 for 21.7 of 28 ms (`newPri` 15, `newWaitTime` 315 ticks) and a sound program slept 9.4 ms. So a sound program that is
+  level 6 had processor 0 for 21.7 of 28 ms (`newPri` 15, `newWaitTime` 315 ticks) and a sound program slept 9.4 ms.
+  Several level-15 sound threads on 0-1 also queue behind each other while a level-6 program runs on the other CPU: Windows does not move a
+  thread it has queued (21.6 ms, second trace). So a sound program that is
   not in the realtime class gets processors with room (0xFF0 beside Live), never 0-1; dasio and dsync run above 15 and are not hit.
 - **A USB Dante card shares its interrupts between all CPUs of its set** (mbc, 26.12.2026, dasio#24): Windows moves them to the
   other CPU whenever the first is busy, and a stop of either one stops the card. At once, with no restart: `powercfg
