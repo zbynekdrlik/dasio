@@ -75,3 +75,5 @@
 - 25.12.2026: #286 (stays open until dsg's update on 28.12.2026), PR #367 (1.0.12, merge 1c80e00): dstack v1.0.7 (a device that starts before its transmitter's channel record keeps its flow, dstack issue 689); `rx_work_margin` stays unset. 29 checks passed.
 - 26.12.2026: #207, #24 (both stay open: the service of 27.12.; a clean day of mbc), PR #368 (1.0.13, merge cee80c3): 0ed3966 [red] + 915a830 [green] the trace trigger ignores tone breaks of lost packets, d62eabb [red] + 2651f58 [green] it takes a silent block of the DAW host; rules for USB Dante cards. 29 checks passed.
 - 26.12.2026 (#27): the ring's day on mbc read and decided: the receive ring stays off on every PC, #27 closed. dasio 1.0.13 on mbc since 12:47 CET.
+- 26.12.2026: #286 (stays open until dsg's update on 28.12.2026), PR #369 (1.0.14, merge b05a093): dstack v1.1.3, dtray with the shared icon; rules from the ring's day.
+- 26.12.2026: #207 (stays open: the card's restart on FOH and the service of 27.12.), PR #370 (1.0.15, merge f8596b4): e65e501 + the second [red], 16fcc1e + the second [green]: a PCI audio card's interrupts on the last CPU of dasio's instance 1, off the Dante NIC's.
