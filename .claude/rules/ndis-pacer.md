@@ -280,6 +280,8 @@ paths:
 - Never set it for a card on `rt640x64`: that driver completes sends inside
   the sending thread, so a file server's system thread would be raised.
   `install.ps1` refuses it (the driver's file must name NetAdapterCx).
+- A script that runs the filter's `install.ps1` twice (a swap with a way back) starts each run in a PowerShell of its
+  own: `Add-Type` keeps `DasioRxd`, the second run in one process throws and leaves the receive thread off (27.12.2026).
 - `netcfg -u` deletes the service with all its Parameters: give every value
   again at the next install.
 - The CI build is the only full compile of the driver. A local

@@ -17,7 +17,7 @@ Design: `docs/design/2026-10-29-dante-asio-design.md`; MVP plan: `docs/plans/202
 - Every message to the owner in Slovak; code, commits and docs in English.
 
 ## Playbook router
-- switching a DAW onto an instance → `.claude/rules/daw-device-switch.md` (auto-loads on its `paths:`)
+- switching a DAW onto an instance; renaming a device (read it before the install under a new name) → `.claude/rules/daw-device-switch.md` (auto-loads on its `paths:`)
 - the NDIS filter, kernel TX, reinstalling it → `.claude/rules/ndis-pacer.md` (auto-loads on its `paths:`)
 - the PC profile (FOH Windows settings, Lasso) → `.claude/rules/pc-profile.md` (auto-loads on its `paths:`)
 - dstack deps, the device's address and port slot → `.claude/rules/dstack-deps.md` (auto-loads on its `paths:`)
