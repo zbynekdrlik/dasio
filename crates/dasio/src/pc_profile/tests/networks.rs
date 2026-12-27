@@ -411,6 +411,21 @@ fn a_program_the_firewall_shuts_out_is_a_finding() {
 }
 
 #[test]
+fn the_name_service_is_asked_about_beside_the_instances() {
+    // soundgrid-pp, 27.12.2026: the firewall dropped 43 of the 92 datagrams
+    // others sent dmdns, and the device was missing for whoever looked
+    // (dasio#372).
+    const HUB: &str = r"C:\Program Files\dstack\dmdns.exe";
+    let two = || vec![EXE.to_string(), "other.exe".to_string()];
+    let all = asked_about(two(), Some(HUB.into()));
+    assert_eq!(all, [EXE, "other.exe", HUB]);
+    // Not installed: the name service's own check says so.
+    assert_eq!(asked_about(two(), None), two());
+    // A PC without an instance is another app's.
+    assert!(asked_about(Vec::new(), Some(HUB.into())).is_empty());
+}
+
+#[test]
 fn what_a_second_network_left_behind_is_a_finding_on_one() {
     // dsg kept the group for 24 days after its LAN VLAN went: no internet,
     // no DNS, and no check named it (dasio#325).

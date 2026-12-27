@@ -784,7 +784,7 @@ function Add-ProgramRule([string]$Exe) {
     $there = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
     if ($there -and ("$($there.Enabled)" -eq "True") -and (($there | Get-NetFirewallApplicationFilter).Program -eq $Exe)) { return }
     if ($there) { Remove-NetFirewallRule -Name $name -ErrorAction Stop }
-    New-NetFirewallRule -ErrorAction Stop -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (UDP in)" -Description "Dante's audio and control for this dasio instance (install.ps1)" -Direction Inbound -Action Allow -Protocol UDP -Program $Exe -Profile Any | Out-Null
+    New-NetFirewallRule -ErrorAction Stop -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (UDP in)" -Description "What Dante devices send this program (dasio's install.ps1)" -Direction Inbound -Action Allow -Protocol UDP -Program $Exe -Profile Any | Out-Null
     Write-Output "the firewall lets in what comes for $Exe (UDP)"
 }
 # Every rule of a program that is gone, a hand-made one too (Windows'
@@ -799,6 +799,10 @@ function Remove-ProgramRule([string]$Exe) {
 }
 # Before the stop: a failure here changes nothing on the instance.
 Add-ProgramRule (Join-Path $bin $instExeName)
+# The name service answers for the device: without a rule it heard others only
+# for a while after its own questions, and the device was missing for whoever
+# looked in between (dasio#372). The rule stays at an uninstall, as dmdns does.
+Add-ProgramRule (Join-Path $env:ProgramFiles "dstack\dmdns.exe")
 
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
