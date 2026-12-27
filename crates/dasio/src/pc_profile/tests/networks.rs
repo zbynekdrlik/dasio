@@ -90,6 +90,7 @@ fn good() -> Networks {
         route: Ok(()),
         profiles_off: Ok(Vec::new()),
         group_rules: Ok(12),
+        shut_out: Ok(Vec::new()),
         self_heal: Ok(true),
         leg: Some(Ok(LegReport {
             exit: Ok(0),
@@ -292,6 +293,87 @@ fn checked(networks: Vec<Result<Networks, String>>) -> Vec<Problem> {
     found.retain(|x| x.why.contains("dasio#298"));
     assert!(found.iter().all(|x| !x.must), "{found:?}");
     found
+}
+
+const EXE: &str = r"C:\Program Files\dasio\dasio-x-pp.exe";
+
+/// A rule as New-NetFirewallRule writes it, with `more` fields.
+fn rule(more: &str) -> String {
+    format!(r"v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App={EXE}|Name=x (UDP in)|{more}")
+}
+
+#[test]
+fn a_rule_lets_a_program_in_when_it_is_active_and_not_narrowed() {
+    assert!(opens(&rule(""), EXE));
+    assert!(opens(&rule("Desc=y|EmbedCtxt=z|"), EXE));
+    assert!(opens(&rule(""), &EXE.to_uppercase()));
+    // Every protocol: the rule names none.
+    assert!(opens(&rule("").replace("Protocol=17|", ""), EXE));
+    for (from, to) in [
+        ("Action=Allow", "Action=Block"),
+        ("Active=TRUE", "Active=FALSE"),
+        ("Dir=In", "Dir=Out"),
+        ("Protocol=17", "Protocol=6"),
+        // The program's name of before (dasio#290).
+        ("dasio-x-pp.exe", "dasio-x.exe"),
+    ] {
+        assert!(!opens(&rule("").replace(from, to), EXE), "{to}");
+    }
+    for narrow in [
+        "LPort=4440|",
+        "RPort=9|",
+        "LA4=192.0.2.1|",
+        "RA4=LocalSubnet|",
+        "LA6=::1|",
+        "RA6=::1|",
+        "IF={0}|",
+        "IFType=Lan|",
+        "Profile=Private|",
+    ] {
+        assert!(!opens(&rule(narrow), EXE), "{narrow}");
+    }
+}
+
+#[test]
+fn a_profile_lets_in_only_by_its_own_word() {
+    assert!(lets_in(&[None, Some(Value::Dword(0))]));
+    // The policy decides before the PC's own value.
+    assert!(!lets_in(&[Some(Value::Dword(1)), Some(Value::Dword(0))]));
+    assert!(!lets_in(&[Some(Value::Dword(1))]));
+    // Windows blocks when nothing is set.
+    assert!(!lets_in(&[None, None]));
+}
+
+#[test]
+fn a_program_no_rule_lets_in_is_a_finding_on_one_network() {
+    // soundgrid-pp, 27.12.2026: listed in Dante, and no receiver got a flow
+    // (dasio#290).
+    let said = |n: &[&Networks]| -> Vec<String> {
+        checked(n.iter().map(|n| Ok((*n).clone())).collect())
+            .iter()
+            .map(|p| {
+                assert!(!p.must, "{p}");
+                assert!(p.want.contains("install.ps1"), "{p}");
+                format!("{}: {}", p.what, p.found)
+            })
+            .collect()
+    };
+    let mut n = good();
+    n.legs = Ok(Legs::One);
+    n.group_rules = Ok(0);
+    n.self_heal = Ok(false);
+    assert!(said(&[&n]).is_empty());
+    n.shut_out = Ok(vec![EXE.into()]);
+    let line = [format!("the Windows firewall: lets nothing in for {EXE}")];
+    // Once for the PC, however many instances it runs.
+    assert_eq!(said(&[&n, &n]), line);
+    // On two networks dstack's group is the firewall's part.
+    let mut two = good();
+    two.shut_out = Ok(vec![EXE.into()]);
+    assert!(said(&[&two]).is_empty());
+    assert_eq!(said(&[&two, &n]), line);
+    n.shut_out = Err("x".into());
+    assert_eq!(said(&[&n]), ["the Windows firewall: unreadable (x)"]);
 }
 
 #[test]

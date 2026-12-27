@@ -175,6 +175,10 @@ pub struct Networks {
     pub profiles_off: Result<Vec<String>, String>,
     /// The active Block rules of [`LEG_GROUP`].
     pub group_rules: Result<usize, String>,
+    /// The programs of the PC's instances the Windows firewall does not
+    /// let in ([`lets_in`], [`opens`]); empty where only an address is asked
+    /// for (install.ps1, before it writes the rule).
+    pub shut_out: Result<Vec<String>, String>,
     /// Whether the [`SELF_HEAL_TASK`] exists.
     pub self_heal: Result<bool, String>,
     /// The script's report, or why there is none; `None` when the scan
@@ -384,7 +388,34 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
         })
         .collect();
     out.extend(left_over(&networks));
+    out.extend(shut_out(&networks));
     out
+}
+
+/// The instances' programs the firewall drops everything for on a PC with
+/// one network: such a device is listed in Dante (dmdns announces it) and
+/// answers no receiver (dasio#290). On two networks the default lets in and
+/// [`firewall`] reads dstack's group. The programs are the PC's, so the
+/// first network says them.
+fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
+    let one = networks.iter().flatten().find(|n| n.legs == Ok(Legs::One));
+    let Some(n) = one else {
+        return Vec::new();
+    };
+    let said = |found: String| {
+        problem(
+            "the Windows firewall".into(),
+            found,
+            "an active rule that lets inbound UDP in for every instance's program (install.ps1 writes it)",
+        )
+    };
+    match &n.shut_out {
+        Err(e) => vec![said(format!("unreadable ({e})"))],
+        Ok(programs) => programs
+            .iter()
+            .map(|p| said(format!("lets nothing in for {p}")))
+            .collect(),
+    }
 }
 
 fn unread(e: &str) -> Problem {
@@ -434,6 +465,35 @@ pub fn is_leg_rule(rule: &str) -> bool {
     has("EmbedCtxt", LEG_GROUP) && has("Action", "Block") && has("Active", "TRUE")
 }
 
+/// Whether `rule`, a value of the registry's `FirewallRules`, lets inbound
+/// UDP in for the program `exe` from everywhere: active, and with no
+/// narrower part (a port, an address, an interface, a profile).
+pub fn opens(rule: &str, exe: &str) -> bool {
+    const NARROWS: [&str; 9] = [
+        "LPort", "RPort", "LA4", "RA4", "LA6", "RA6", "IF", "IFType", "Profile",
+    ];
+    let fields: Vec<(&str, &str)> = rule.split('|').filter_map(|f| f.split_once('=')).collect();
+    let is = |key: &str, value: &str| {
+        fields
+            .iter()
+            .any(|(k, v)| *k == key && v.eq_ignore_ascii_case(value))
+    };
+    let named = |key: &str| fields.iter().any(|(k, _)| *k == key);
+    is("Action", "Allow")
+        && is("Active", "TRUE")
+        && is("Dir", "In")
+        && is("App", exe)
+        && (is("Protocol", "17") || !named("Protocol"))
+        && !NARROWS.iter().any(|k| named(k))
+}
+
+/// Whether a firewall profile lets in what no rule names: the first of its
+/// `DefaultInboundAction` values that is there decides (0 = allow);
+/// Windows blocks when none is.
+pub fn lets_in(values: &[Option<Value>]) -> bool {
+    values.iter().flatten().next() == Some(&Value::Dword(0))
+}
+
 /// Whether a firewall profile is on: the first of its `EnableFirewall`
 /// values that is there decides (a Group Policy one before the PC's own).
 pub fn profile_on(values: &[Option<Value>]) -> bool {
@@ -462,7 +522,7 @@ pub fn place_of(
 
 /// A service's command line as install.ps1 writes it, split at spaces
 /// outside double quotes.
-fn split_args(line: &str) -> Vec<String> {
+pub(super) fn split_args(line: &str) -> Vec<String> {
     let mut args = vec![String::new()];
     let mut quoted = false;
     for c in line.chars() {

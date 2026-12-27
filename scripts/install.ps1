@@ -42,6 +42,9 @@
 #   pnputil gives the driver to every device its INF matches (a second
 #   Realtek NIC restarts too), and a running instance loses its NIC for
 #   those seconds (the step comes before the instance's stop),
+# - lets the instance's program in through the Windows firewall (inbound
+#   UDP, a rule of its own, dasio#290) before the instance is touched; the
+#   rules of a program that a rename replaced go with it,
 # - installs dstack's shared Dante name service dmdns, or updates an older
 #   one (dasio#361), before the instance is touched; the same or a newer one
 #   stays, and uninstall.ps1 leaves it (the PC's other dstack apps use it),
@@ -771,6 +774,30 @@ function Install-Hub {
 }
 Install-Hub
 
+# The Windows firewall drops what comes in for a program without a rule of
+# its own, unless its default lets everything in (dstack's dante-leg.ps1 sets
+# that on a PC with two networks). A bridge renamed on a PC with one network
+# was listed in Dante and answered no receiver: its hand-made rule named the
+# old program (dasio#290).
+function Add-ProgramRule([string]$Exe) {
+    $name = "dasio-udp-in-$(Split-Path -Leaf $Exe)"
+    $there = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+    if ($there -and ("$($there.Enabled)" -eq "True") -and (($there | Get-NetFirewallApplicationFilter).Program -eq $Exe)) { return }
+    if ($there) { Remove-NetFirewallRule -Name $name }
+    New-NetFirewallRule -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (UDP in)" -Description "Dante's audio and control for this dasio instance (install.ps1)" -Direction Inbound -Action Allow -Protocol UDP -Program $Exe -Profile Any | Out-Null
+    Write-Output "the firewall lets in what comes for $Exe (UDP)"
+}
+# Every rule of a program that is gone, a hand-made one too.
+function Remove-ProgramRule([string]$Exe) {
+    $rules = @(Get-NetFirewallApplicationFilter -Program $Exe -ErrorAction SilentlyContinue | Get-NetFirewallRule)
+    foreach ($r in $rules) {
+        Remove-NetFirewallRule -Name $r.Name
+        Write-Output "removed the firewall rule '$($r.DisplayName)' of $Exe"
+    }
+}
+# Before the stop: a failure here changes nothing on the instance.
+Add-ProgramRule (Join-Path $bin $instExeName)
+
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
     # The SCM's Stop: the device ends within its stop's 7 s.
@@ -1168,7 +1195,10 @@ Start-Service -Name $service
             New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
             Set-Content -LiteralPath $namedFile $beforeDevice
             # The new name's binary: no service runs it after the rollback.
-            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) { Remove-Item -LiteralPath $instExe -Force }
+            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) {
+                Remove-Item -LiteralPath $instExe -Force
+                Remove-ProgramRule $instExe
+            }
         } catch {
             Write-Warning "the rollback could not put back the old name's dtray files: $($_.Exception.Message)"
         }
@@ -1209,6 +1239,7 @@ if ($beforeExe -and ($beforeExe -ne $instExe) -and (Test-Path -LiteralPath $befo
         if ($runners.Count -eq 0) {
             try {
                 Remove-Item -LiteralPath $beforeExe -Force
+                Remove-ProgramRule $beforeExe
                 Write-Output "removed the instance's old binary $beforeExe (its service runs $instExeName now)"
             } catch {
                 Write-Warning "the instance's old binary $beforeExe could not be removed: $($_.Exception.Message)"
