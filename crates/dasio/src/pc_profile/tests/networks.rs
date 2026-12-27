@@ -90,6 +90,7 @@ fn good() -> Networks {
         route: Ok(()),
         profiles_off: Ok(Vec::new()),
         group_rules: Ok(12),
+        shut_out: Ok(Vec::new()),
         self_heal: Ok(true),
         leg: Some(Ok(LegReport {
             exit: Ok(0),
@@ -292,6 +293,121 @@ fn checked(networks: Vec<Result<Networks, String>>) -> Vec<Problem> {
     found.retain(|x| x.why.contains("dasio#298"));
     assert!(found.iter().all(|x| !x.must), "{found:?}");
     found
+}
+
+const EXE: &str = r"C:\Program Files\dasio\dasio-x-pp.exe";
+
+/// A rule as New-NetFirewallRule writes it, with `more` fields.
+fn rule(more: &str) -> String {
+    format!(r"v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App={EXE}|Name=x (UDP in)|{more}")
+}
+
+#[test]
+fn a_rule_lets_a_program_in_when_it_is_active_and_not_narrowed() {
+    for (from, to) in [
+        ("", ""),
+        ("Name=", "Desc=y|EmbedCtxt=z|Name="),
+        (EXE, &EXE.to_uppercase()),
+        // Every protocol: the rule names none.
+        ("Protocol=17|", ""),
+        // As Windows' firewall console writes the folder.
+        (r"C:\Program Files", "%ProgramFiles%"),
+        (r"C:\Program Files", "%programfiles%"),
+    ] {
+        let r = rule("").replacen(from, to, 1);
+        assert_eq!(verdict(&r, EXE), Verdict::Opens, "{r}");
+    }
+    for (from, to) in [
+        ("Active=TRUE", "Active=FALSE"),
+        ("Dir=In", "Dir=Out"),
+        ("Protocol=17", "Protocol=6"),
+        ("Action=Allow", "Action=ByPass"),
+        // The program's name of before (dasio#290).
+        ("dasio-x-pp.exe", "dasio-x.exe"),
+        (r"C:\Program Files\dasio", r"%ProgramFiles%\other"),
+        (r"C:\Program Files\dasio", "%ProgramFiles%"),
+    ] {
+        let r = rule("").replacen(from, to, 1);
+        assert_eq!(verdict(&r, EXE), Verdict::Nothing, "{r}");
+    }
+    for narrow in [
+        "LPort=4440|",
+        "RPort=9|",
+        "LA4=192.0.2.1|",
+        "RA4=LocalSubnet|",
+        "LA6=::1|",
+        "RA6=::1|",
+        "IF={0}|",
+        "IFType=Lan|",
+        "Profile=Private|",
+    ] {
+        assert_eq!(verdict(&rule(narrow), EXE), Verdict::Nothing, "{narrow}");
+    }
+}
+
+#[test]
+fn a_block_rule_shuts_a_program_out_also_in_part() {
+    // Windows writes such rules when somebody cancels its prompt.
+    let block = |more: &str| rule(more).replace("Action=Allow", "Action=Block");
+    for r in [block(""), block("Profile=Public|"), block("LPort=4455|")] {
+        assert_eq!(verdict(&r, EXE), Verdict::Shuts, "{r}");
+    }
+    let off = block("").replace("Active=TRUE", "Active=FALSE");
+    assert_eq!(verdict(&off, EXE), Verdict::Nothing);
+}
+
+#[test]
+fn a_block_beats_an_allow_and_the_default_decides_without_either() {
+    use Verdict::{Nothing, Opens, Shuts};
+    for default_blocks in [true, false] {
+        assert!(shut_by(&[Opens, Shuts], default_blocks));
+        assert!(!shut_by(&[Nothing, Opens], default_blocks));
+        assert_eq!(shut_by(&[Nothing], default_blocks), default_blocks);
+        assert_eq!(shut_by(&[], default_blocks), default_blocks);
+    }
+}
+
+#[test]
+fn a_profile_lets_in_only_by_its_own_word() {
+    assert!(lets_in(&[None, Some(Value::Dword(0))]));
+    // The policy decides before the PC's own value.
+    assert!(!lets_in(&[Some(Value::Dword(1)), Some(Value::Dword(0))]));
+    assert!(!lets_in(&[Some(Value::Dword(1))]));
+    // Windows blocks when nothing is set.
+    assert!(!lets_in(&[None, None]));
+}
+
+#[test]
+fn a_program_the_firewall_shuts_out_is_a_finding() {
+    // soundgrid-pp, 27.12.2026: listed in Dante, and no receiver got a flow
+    // (dasio#290).
+    let said = |n: &[&Networks]| -> Vec<String> {
+        checked(n.iter().map(|n| Ok((*n).clone())).collect())
+            .iter()
+            .map(|p| {
+                assert!(!p.must, "{p}");
+                assert!(p.want.contains("install.ps1"), "{p}");
+                format!("{}: {}", p.what, p.found)
+            })
+            .collect()
+    };
+    let mut n = good();
+    n.legs = Ok(Legs::One);
+    n.group_rules = Ok(0);
+    n.self_heal = Ok(false);
+    assert!(said(&[&n]).is_empty());
+    n.shut_out = Ok(vec![EXE.into()]);
+    let line = [format!("the Windows firewall: lets nothing in for {EXE}")];
+    // Once for the PC, however many instances it runs.
+    assert_eq!(said(&[&n, &n]), line);
+    // Whatever the networks, and beside an address that cannot be read.
+    let mut two = good();
+    two.shut_out = Ok(vec![EXE.into()]);
+    assert_eq!(said(&[&two]), line);
+    let found = checked(vec![Err("x".into()), Ok(two)]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    n.shut_out = Err("x".into());
+    assert_eq!(said(&[&n]), ["the Windows firewall: unreadable (x)"]);
 }
 
 #[test]

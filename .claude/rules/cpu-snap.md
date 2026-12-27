@@ -13,7 +13,9 @@ last CPU sample` line. It covers a span of at most ~1 s before the burst
 - **A burst at a play start: first ask how far right in the arrangement band was before.** Live prepares the set up to the
   play position once per load: a start beyond the furthest point reached so far costs about 1.1 to 1.5 ms per 1000
   beats, a start before it nothing, and a take recorded into the arrangement sets the point back (Model M, dasio#22, 24.11.2026,
-  again 23.12.2026: 39 blocks for 91,700 beats). So count starts only after one play behind the last song.
+  again 23.12.2026: 39 blocks for 91,700 beats). So count starts only after one play behind the last song. After every
+  reload before an event make that play yourself, hall muted: on 27.12.2026 it was left out, and the rehearsal's first play and its
+  furthest song lost 10 and 5 blocks (the service itself 0).
 - **`procs=`** lists the top 8 processes by CPU ms in the span. Divide by
   `span_ms` for cores: band Live at ~4.3-5.3 is ordinary playback on FOH,
   and it rose to 5.8-7.0 at the record-start bursts. A process new since the

@@ -5,7 +5,9 @@
 use std::process::Command;
 
 use dasio::pc_profile::networks::{Legs, Scan};
-use dasio::pc_profile::windows::networks::{group_rules, profiles_off, read_for, run_leg};
+use dasio::pc_profile::windows::networks::{
+    group_rules, profiles_off, read_for, run_leg, shut_out,
+};
 
 use crate::pinned_dstack;
 
@@ -56,6 +58,30 @@ fn an_active_block_rule_of_the_group_is_counted_and_a_disabled_one_is_not() {
     powershell("Get-NetFirewallRule -DisplayName 'dasio ci *' | Remove-NetFirewallRule");
     assert_eq!(with.unwrap(), before + 1);
     assert_eq!(group_rules().unwrap(), before);
+}
+
+#[test]
+fn a_program_is_shut_out_until_a_rule_lets_it_in() {
+    assert!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
+        "this test adds a firewall rule: a GitHub-hosted runner only"
+    );
+    // No such file: nothing is let in for real. The rule's name is outside
+    // `dasio ci *`, which the test above removes while this one runs.
+    let exe = [r"C:\Program Files\dasio\dasio-ci-no-such.exe".to_string()];
+    let blocks = powershell(
+        "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { \"$($_.DefaultInboundAction)\" -ne 'Allow' }).Count",
+    );
+    assert_ne!(blocks, "0", "the runner's firewall lets everything in");
+    assert_eq!(shut_out(&exe), Ok(exe.to_vec()));
+    powershell(&format!(
+        "$ErrorActionPreference = 'Stop'; [void](New-NetFirewallRule -Name dasio-ci-no-such -DisplayName 'dasio-ci-no-such' -Direction Inbound -Action Allow -Protocol UDP -Program '{}' -Profile Any)",
+        exe[0]
+    ));
+    let with = shut_out(&exe);
+    powershell("Remove-NetFirewallRule -Name dasio-ci-no-such");
+    assert_eq!(with, Ok(Vec::new()));
+    assert_eq!(shut_out(&exe), Ok(exe.to_vec()));
 }
 
 #[test]

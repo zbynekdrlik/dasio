@@ -104,7 +104,11 @@ A switch is done only when all four steps below are checked.
   new device to Ableton, which enables only 1/2 and drops the rest of its Input/Output Config.
 - The instance exe follows the Dante name (`dasio-<name>.exe`). Update the site PC profile's `[[process]]` entry
   for it in the same step: `install.ps1`'s CPU step (`pc-profile instance-cpus --exe <new exe>`) refuses while
-  the old exe's entry still holds the instance's CPUs.
+  the old exe's entry still holds the instance's CPUs. Ask it before the stop, with `--profile <the changed copy>`
+  (soundgrid-pp, 27.12.2026: asked after the stop, the bridge was silent until the old version was started by hand).
+- The Windows firewall rule follows the exe too (`install.ps1` from 1.0.18 on, dasio#290). With an older one, on a PC
+  whose firewall blocks by default (Windows' own state), the renamed device is listed in Dante and every receiver says "Transmitter setup failed", its
+  own page `0x1000: no reply`: point the old rule at the new exe (`Set-NetFirewallRule -Program`).
 - The install removes the old name's dtray file (`dstack\devices\<old>.device`) and the old exe once the new
   service runs (`renamed from ...`, `removed the instance's old binary ...`); a rollback puts the old name back.
 - The order: dcontroller renames the device in Dante first, then the config gets the same `name` and the install

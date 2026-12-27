@@ -29,7 +29,8 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::networks::{
     DefaultRoute, LEG_COMMAND, LEG_LIMIT_S, LEG_SCRIPT, LegReport, Legs, Networks, SELF_HEAL_TASK,
-    Scan, addresses, is_leg_rule, legs, parse_leg, place_of, profile_on, settle, stored,
+    Scan, addresses, is_leg_rule, legs, lets_in, parse_leg, place_of, profile_on, settle, shut_by,
+    split_args, stored, verdict,
 };
 use super::super::{Layout, Value};
 use super::{cpu_count, file_there, links, resume, system_root, system32, wide};
@@ -43,28 +44,73 @@ const FIREWALL_POLICY: &str = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
 /// The networks of each address an enabled instance serves on.
 pub fn read(scan: Scan) -> Vec<Result<Networks, String>> {
     let found = (1..=INSTANCES).filter_map(instance_address).collect();
+    let programs: Vec<String> = (1..=INSTANCES).filter_map(instance_program).collect();
+    let shut = shut_out(&programs);
     addresses(found)
         .into_iter()
-        .map(|ip| read_for(ip?, scan))
+        .map(|ip| {
+            read_for(ip?, scan).map(|n| Networks {
+                shut_out: shut.clone(),
+                ..n
+            })
+        })
         .collect()
+}
+
+/// The program instance `n`'s service runs; `None` when it is not
+/// installed, disabled or unreadable ([`instance_address`] says why then).
+fn instance_program(n: u32) -> Option<String> {
+    let path = enabled_service(n).ok()??;
+    split_args(&path).into_iter().next()
+}
+
+/// The programs of `programs` the firewall does not let in, in a profile
+/// that is on ([`shut_by`]).
+pub fn shut_out(programs: &[String]) -> Result<Vec<String>, String> {
+    const PROFILES: usize = 3;
+    let off = profiles_off()?;
+    if off.len() == PROFILES {
+        return Ok(Vec::new());
+    }
+    let blocks = profiles_without("DefaultInboundAction", lets_in)?
+        .iter()
+        .any(|p| !off.contains(p));
+    let mut found = vec![Vec::new(); programs.len()];
+    each_rule(|rule| {
+        for (exe, verdicts) in programs.iter().zip(&mut found) {
+            verdicts.push(verdict(rule, exe));
+        }
+    })?;
+    let shut = programs.iter().zip(&found);
+    Ok(shut
+        .filter(|(_, verdicts)| shut_by(verdicts, blocks))
+        .map(|(exe, _)| exe.clone())
+        .collect())
+}
+
+/// The command line of instance `n`'s service; `None` when it is not
+/// installed or disabled.
+fn enabled_service(n: u32) -> Result<Option<String>, String> {
+    const DISABLED: u32 = 4;
+    let key = format!(r"SYSTEM\CurrentControlSet\Services\dasio-{n}");
+    match super::read(&key, "ImagePath")? {
+        None => Ok(None),
+        Some(Value::String(path)) => {
+            let disabled = super::read(&key, "Start") == Ok(Some(Value::Dword(DISABLED)));
+            Ok((!disabled).then_some(path))
+        }
+        Some(other) => Err(format!("its service's path reads {other:?}")),
+    }
 }
 
 /// Instance `n`'s address now; `None` when it is not installed, disabled,
 /// or on the test clock.
 fn instance_address(n: u32) -> Option<Result<Ipv4Addr, String>> {
-    const DISABLED: u32 = 4;
-    let key = format!(r"SYSTEM\CurrentControlSet\Services\dasio-{n}");
-    let place = match super::read(&key, "ImagePath") {
+    let place = match enabled_service(n) {
         Ok(None) => return None,
-        Ok(Some(Value::String(path))) => {
-            if super::read(&key, "Start") == Ok(Some(Value::Dword(DISABLED))) {
-                return None;
-            }
-            place_of(&path, |config| {
-                std::fs::read_to_string(config).map_err(|e| format!("{config}: {e}"))
-            })
-        }
-        Ok(Some(other)) => Err(format!("its service's path reads {other:?}")),
+        Ok(Some(path)) => place_of(&path, |config| {
+            std::fs::read_to_string(config).map_err(|e| format!("{config}: {e}"))
+        }),
         Err(e) => Err(e),
     };
     match place {
@@ -122,6 +168,7 @@ pub fn read_for(ip: Ipv4Addr, scan: Scan) -> Result<Networks, String> {
         },
         profiles_off,
         group_rules,
+        shut_out: Ok(Vec::new()),
         self_heal: system32().and_then(|dir| file_there(&format!(r"{dir}\Tasks\{SELF_HEAL_TASK}"))),
         leg,
         adapter,
@@ -165,6 +212,15 @@ fn default_routes(ifaces: &[links::Iface]) -> Result<Vec<DefaultRoute>, String> 
 
 /// The firewall profiles that are off, by Windows' names.
 pub fn profiles_off() -> Result<Vec<String>, String> {
+    profiles_without("EnableFirewall", profile_on)
+}
+
+/// The firewall profiles whose `value` (a policy's first, then the PC's
+/// own) is not as `holds` wants it, by Windows' names.
+fn profiles_without(
+    value: &str,
+    holds: fn(&[Option<Value>]) -> bool,
+) -> Result<Vec<String>, String> {
     // The private profile is `StandardProfile` in the PC's own store, and
     // either name in a policy.
     let profiles: [(&str, &[&str], &str); 3] = [
@@ -180,16 +236,10 @@ pub fn profiles_off() -> Result<Vec<String>, String> {
     for (name, policy, own) in profiles {
         let mut values = Vec::new();
         for p in policy {
-            values.push(super::read(
-                &format!(r"{FIREWALL_POLICY}\{p}"),
-                "EnableFirewall",
-            )?);
+            values.push(super::read(&format!(r"{FIREWALL_POLICY}\{p}"), value)?);
         }
-        values.push(super::read(
-            &format!(r"{FIREWALL}\{own}"),
-            "EnableFirewall",
-        )?);
-        if !profile_on(&values) {
+        values.push(super::read(&format!(r"{FIREWALL}\{own}"), value)?);
+        if !holds(&values) {
             off.push(name.to_string());
         }
     }
@@ -198,6 +248,13 @@ pub fn profiles_off() -> Result<Vec<String>, String> {
 
 /// The active Block rules of dstack's group in the PC's own rule store.
 pub fn group_rules() -> Result<usize, String> {
+    let mut count = 0;
+    each_rule(|rule| count += usize::from(is_leg_rule(rule)))?;
+    Ok(count)
+}
+
+/// Every rule of the PC's own rule store.
+fn each_rule(mut see: impl FnMut(&str)) -> Result<(), String> {
     let path = format!(r"{FIREWALL}\FirewallRules");
     let mut h: HKEY = std::ptr::null_mut();
     let k = wide(&path);
@@ -206,7 +263,6 @@ pub fn group_rules() -> Result<usize, String> {
     if r != ERROR_SUCCESS {
         return Err(format!(r"HKLM\{path}: os error {r}"));
     }
-    let mut count = 0;
     // The longest value name Windows allows, and a rule far past any real
     // one (a longer value is an error, never skipped).
     let mut name = vec![0u16; 16_384];
@@ -233,14 +289,14 @@ pub fn group_rules() -> Result<usize, String> {
             end = r;
             break;
         }
-        if kind == REG_SZ && is_leg_rule(&super::from_wide(&data[..bytes as usize / 2])) {
-            count += 1;
+        if kind == REG_SZ {
+            see(&super::from_wide(&data[..bytes as usize / 2]));
         }
     }
     // SAFETY: opened above, closed once.
     unsafe { RegCloseKey(h) };
     match end {
-        ERROR_NO_MORE_ITEMS => Ok(count),
+        ERROR_NO_MORE_ITEMS => Ok(()),
         ERROR_MORE_DATA => Err(format!(r"HKLM\{path}: a value longer than 128 KiB")),
         r => Err(format!(r"HKLM\{path}: os error {r}")),
     }

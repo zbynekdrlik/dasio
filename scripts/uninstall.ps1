@@ -1,6 +1,7 @@
 # dasio: remove one instance (plan Task 9). Run as administrator:
 #   .\uninstall.ps1 -Instance 1 [-Ip <its address>]
-# Stops and removes its service and its own binary (and a logon task an
+# Stops and removes its service and its own binary with that program's
+# firewall rules (and a logon task an
 # older install made) and its expected-device file for dtray; with the last
 # instance gone, dtray no longer starts at logon and the process keeper
 # (task dasio-pc-keep, dasio-keep.exe, dasio#185) is removed,
@@ -36,6 +37,11 @@ if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
 }
 if ($own -and (Test-Path $own)) {
     Remove-Item -Force $own
+}
+# Every firewall rule of that program (dasio#290).
+if ($own) {
+    $spelled = $own, $own.Replace($env:ProgramFiles, "%ProgramFiles%")
+    Get-NetFirewallApplicationFilter -Program $spelled -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
 }
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
     if (Test-Path $exe) {
