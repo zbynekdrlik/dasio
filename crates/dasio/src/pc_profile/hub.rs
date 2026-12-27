@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use super::networks::Scan;
 use super::{Problem, Profile, Reader};
 
+/// The Windows service the hub runs as.
+pub const SERVICE: &str = "dmdns";
+
 /// Where the hub serves its status on the PC itself (dstack's
 /// `announce::link::API_PORT`).
 pub const STATUS_AT: ([u8; 4], u16) = ([127, 0, 0, 1], 8712);

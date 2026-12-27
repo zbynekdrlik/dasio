@@ -6,7 +6,7 @@ use std::process::Command;
 
 use dasio::pc_profile::networks::{Legs, Scan};
 use dasio::pc_profile::windows::networks::{
-    group_rules, profiles_off, read_for, run_leg, shut_out,
+    group_rules, profiles_off, read_for, run_leg, service_program, shut_out,
 };
 
 use crate::pinned_dstack;
@@ -82,6 +82,13 @@ fn a_program_is_shut_out_until_a_rule_lets_it_in() {
     powershell("Remove-NetFirewallRule -Name dasio-ci-no-such");
     assert_eq!(with, Ok(Vec::new()));
     assert_eq!(shut_out(&exe), Ok(exe.to_vec()));
+}
+
+#[test]
+fn a_service_s_program_is_read_without_its_arguments() {
+    let dhcp = service_program("Dhcp").unwrap().to_lowercase();
+    assert!(dhcp.ends_with(r"\system32\svchost.exe"), "{dhcp}");
+    assert_eq!(service_program("dasio-no-such"), None);
 }
 
 #[test]

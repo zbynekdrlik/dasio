@@ -29,10 +29,10 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::networks::{
     DefaultRoute, LEG_COMMAND, LEG_LIMIT_S, LEG_SCRIPT, LegReport, Legs, Networks, SELF_HEAL_TASK,
-    Scan, addresses, is_leg_rule, legs, lets_in, parse_leg, place_of, profile_on, settle, shut_by,
-    split_args, stored, verdict,
+    Scan, addresses, asked_about, is_leg_rule, legs, lets_in, parse_leg, place_of, profile_on,
+    settle, shut_by, split_args, stored, verdict,
 };
-use super::super::{Layout, Value};
+use super::super::{Layout, Value, hub};
 use super::{cpu_count, file_there, links, resume, system_root, system32, wide};
 
 /// The most instances a PC has (install.ps1's `-Instance` range).
@@ -44,8 +44,10 @@ const FIREWALL_POLICY: &str = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
 /// The networks of each address an enabled instance serves on.
 pub fn read(scan: Scan) -> Vec<Result<Networks, String>> {
     let found = (1..=INSTANCES).filter_map(instance_address).collect();
-    let programs: Vec<String> = (1..=INSTANCES).filter_map(instance_program).collect();
-    let shut = shut_out(&programs);
+    let instances = (1..=INSTANCES)
+        .filter_map(|n| service_program(&instance_service(n)))
+        .collect();
+    let shut = shut_out(&asked_about(instances, service_program(hub::SERVICE)));
     addresses(found)
         .into_iter()
         .map(|ip| {
@@ -57,10 +59,15 @@ pub fn read(scan: Scan) -> Vec<Result<Networks, String>> {
         .collect()
 }
 
-/// The program instance `n`'s service runs; `None` when it is not
-/// installed, disabled or unreadable ([`instance_address`] says why then).
-fn instance_program(n: u32) -> Option<String> {
-    let path = enabled_service(n).ok()??;
+fn instance_service(n: u32) -> String {
+    format!("dasio-{n}")
+}
+
+/// The program the service `name` runs; `None` when it is not installed,
+/// disabled or unreadable ([`instance_address`] and the hub's own check say
+/// why then).
+pub fn service_program(name: &str) -> Option<String> {
+    let path = enabled_service(name).ok()??;
     split_args(&path).into_iter().next()
 }
 
@@ -88,11 +95,11 @@ pub fn shut_out(programs: &[String]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// The command line of instance `n`'s service; `None` when it is not
-/// installed or disabled.
-fn enabled_service(n: u32) -> Result<Option<String>, String> {
+/// The command line of the service `name`; `None` when it is not installed
+/// or disabled.
+fn enabled_service(name: &str) -> Result<Option<String>, String> {
     const DISABLED: u32 = 4;
-    let key = format!(r"SYSTEM\CurrentControlSet\Services\dasio-{n}");
+    let key = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
     match super::read(&key, "ImagePath")? {
         None => Ok(None),
         Some(Value::String(path)) => {
@@ -106,7 +113,7 @@ fn enabled_service(n: u32) -> Result<Option<String>, String> {
 /// Instance `n`'s address now; `None` when it is not installed, disabled,
 /// or on the test clock.
 fn instance_address(n: u32) -> Option<Result<Ipv4Addr, String>> {
-    let place = match enabled_service(n) {
+    let place = match enabled_service(&instance_service(n)) {
         Ok(None) => return None,
         Ok(Some(path)) => place_of(&path, |config| {
             std::fs::read_to_string(config).map_err(|e| format!("{config}: {e}"))

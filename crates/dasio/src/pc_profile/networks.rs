@@ -175,9 +175,9 @@ pub struct Networks {
     pub profiles_off: Result<Vec<String>, String>,
     /// The active Block rules of [`LEG_GROUP`].
     pub group_rules: Result<usize, String>,
-    /// The programs of the PC's instances the Windows firewall does not
-    /// let in ([`shut_by`]); empty where only an address is asked
-    /// for (install.ps1, before it writes the rule).
+    /// The programs of [`asked_about`] the Windows firewall does not let
+    /// in ([`shut_by`]); empty where only an address is asked for
+    /// (install.ps1, before it writes the rules).
     pub shut_out: Result<Vec<String>, String>,
     /// Whether the [`SELF_HEAL_TASK`] exists.
     pub self_heal: Result<bool, String>,
@@ -392,10 +392,11 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out
 }
 
-/// The instances' programs the firewall drops everything for: such a
+/// The programs the firewall drops everything for. An instance's: the
 /// device is listed in Dante (dmdns announces it) and answers no receiver
-/// (dasio#290). The programs are the PC's, so the first network that was
-/// read says them.
+/// (dasio#290). dmdns: the device is missing for whoever looks for it, but
+/// for a while after dmdns's own questions (dasio#372). The programs are the
+/// PC's, so the first network that was read says them.
 fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
     let Some(n) = networks.iter().flatten().next() else {
         return Vec::new();
@@ -404,7 +405,7 @@ fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
         problem(
             "the Windows firewall".into(),
             found,
-            "an active rule that lets inbound UDP in for every instance's program (install.ps1 writes it)",
+            "an active rule that lets inbound UDP in for every instance's program and for dmdns (install.ps1 writes them)",
         )
     };
     match &n.shut_out {
@@ -416,9 +417,11 @@ fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
     }
 }
 
-/// The programs the firewall is asked about: each instance's.
-pub fn asked_about(instances: Vec<String>, _hub: Option<String>) -> Vec<String> {
-    instances
+/// The programs the firewall is asked about: each instance's, and that of
+/// the installed name service `hub`, which answers for them (dasio#372).
+pub fn asked_about(instances: Vec<String>, hub: Option<String>) -> Vec<String> {
+    let hub = hub.filter(|_| !instances.is_empty());
+    instances.into_iter().chain(hub).collect()
 }
 
 fn unread(e: &str) -> Problem {
