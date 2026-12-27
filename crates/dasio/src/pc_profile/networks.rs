@@ -416,6 +416,11 @@ fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
     }
 }
 
+/// The programs the firewall is asked about: each instance's.
+pub fn asked_about(instances: Vec<String>, _hub: Option<String>) -> Vec<String> {
+    instances
+}
+
 fn unread(e: &str) -> Problem {
     problem(
         "the Dante adapter".into(),

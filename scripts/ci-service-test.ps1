@@ -361,6 +361,8 @@ if ($hub.app -ne "dmdns" -or $hub.health -ne "ok") { throw "the name service is 
 if ($hub.machine.name -cne $env:COMPUTERNAME.ToLower()) { throw "the name service calls this PC '$($hub.machine.name)'" }
 Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device on the shared name service"
 Write-Output "the shared name service: $((Get-Hub).line)"
+# ... and is let in by the firewall as the device's program is (dasio#372).
+Assert-ProgramRule $hubExe 1 "after the install"
 # The PC profile check reads the same service: silent while the device is on
 # it, named when it does not run.
 $hubSite = Join-Path $env:ProgramData "dasio\pc-profile.toml"
@@ -815,6 +817,7 @@ Wait-Until { -not (Get-Service -Name "dasio-$second" -ErrorAction SilentlyContin
 if (Test-Path $own2) { throw "uninstall left the second instance's binary" }
 Assert-ProgramRule $own2 0 "after the uninstall"
 Assert-ProgramRule $ownExe 1 "after the other instance's uninstall"
+Assert-ProgramRule $hubExe 1 "after an uninstall, which leaves the name service"
 # Another instance is left: the process keeper stays (dasio#185).
 if (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) { throw "the process keeper stopped with an instance still installed" }
 
