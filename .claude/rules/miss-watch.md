@@ -67,6 +67,12 @@ paths:
   samples 256 earlier), then right again: master wrote its block too late. **Wrong half:** 128 samples at -149 deg
   (the NEXT block, a place too early), then 128 at -62 deg: master was in time and the card's driver named the wrong
   half (its interrupt was disturbed, `.claude/rules/kernel-trace.md`). Load and Live's settings matter only for the first.
+- **A change in master's running set breaks its output by itself** (traced 27.12.2026 01:33 CET, dasio#207): a plug-in loaded,
+  removed or rerouted costs one or more breaks in that second, as pieces of 160 to 191 samples at -54 to -62 deg or a lasting
+  phase shift. The trace showed one block of 2.06 ms in one piece (period 1.33 ms), the card and dasio clean. So ask who worked
+  in the set (Live's Log.txt, fohmixer) before looking for a cause, and leave such breaks out of a count.
+- **No breaks is no proof while the tone is quiet:** on 27.12.2026 PILOT's fader stood at -21 dB through the whole service, the tone
+  lay under -80 dBFS and nothing was checked. Read `checked=` and `amp_max_dbfs` (-70 is right) at the rehearsal.
 - Limits of the check (measured, keep them): the threshold never goes under
   four 24-bit steps (a clean 24-bit sine has residuals up to two), so under
   -66 dBFS a click must be larger than -60 dB to show; under 40 Hz the fit
