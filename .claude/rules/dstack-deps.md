@@ -48,6 +48,11 @@ paths:
   group 224.0.0.251 (dsg, whenever its second card's link came up, 26.12.2026,
   dasio#372; the switch was not it). From dstack v1.1.6 the socket's owner, the device
   or `dmdns`, asks, opens it again and shows `mdns_deaf_s`. A restart of the PC with that link up helped too.
+- The same symptom has a second cause: no inbound firewall rule for `dmdns.exe` on a PC whose firewall blocks by
+  default (`install.ps1` makes it from 1.0.19 on, dasio#372). The sign: after dcontroller's own start the device
+  comes into its list up to half a minute after all others, while its flows run on. To tell the causes apart use
+  `pktmon` (filter UDP 5353): `INET: receive inspection` is the firewall. A listening PowerShell script cannot: Windows
+  answers its first bind with a Block rule for `powershell.exe`.
 
 ## Moving the dstack tag
 
