@@ -208,6 +208,17 @@ Set-Content -Path $cfg -Value $text
 # Refused before anything changes: an address the PC does not have (no
 # extra addresses), then a config whose ports clash with an installed
 # instance's (several instances share the PC's address).
+# The firewall lets in what comes for an instance's program, and nothing
+# stays of a program that is gone (dasio#290): on a PC with one network
+# Windows drops it otherwise, and the device gives no flow.
+function Assert-ProgramRule([string]$Exe, [int]$Want, [string]$When) {
+    $rules = @(Get-NetFirewallApplicationFilter -Program $Exe -ErrorAction SilentlyContinue | Get-NetFirewallRule)
+    if ($rules.Count -ne $Want) { throw "${When}: $($rules.Count) firewall rules of $Exe, not $Want" }
+    foreach ($r in $rules) {
+        $udp = ($r | Get-NetFirewallPortFilter).Protocol
+        if ("$($r.Direction) $($r.Action) $($r.Enabled) $($r.Profile) $udp" -ne "Inbound Allow True Any UDP") { throw "${When}: the rule of $Exe is $($r.Direction) $($r.Action) enabled=$($r.Enabled) $($r.Profile) $udp" }
+    }
+}
 function Assert-Refused([scriptblock]$Install, [string]$Why) {
     $refused = $false
     try { & $Install } catch { $refused = $_.Exception.Message -match $Why; Write-Output "refused: $($_.Exception.Message)" }
@@ -566,6 +577,8 @@ Write-Output "each instance runs the new binary after its own install"
 $devicesDir = Join-Path $env:ProgramData "dstack\devices"
 $oldMarker2 = Join-Path $devicesDir "dasio-ci-2.device"
 if (-not (Test-Path -LiteralPath $oldMarker2)) { throw "no expected-device file for dasio-ci-2 before the rename" }
+# A rule somebody made by hand for the old program goes with it.
+New-NetFirewallRule -DisplayName "dasio ci by hand" -Direction Inbound -Action Allow -Protocol UDP -Program $own2 | Out-Null
 $renamed2 = (Get-Content $cfg2) | ForEach-Object { if ($_ -match '^name ') { 'name = "dasio-ci-2-snv"' } else { $_ } }
 Set-Content -Path $cfg2 -Value $renamed2
 # Its state as dcontroller's rename leaves it: the new name in Dante, still
@@ -583,6 +596,8 @@ Set-Content -Path $stateWin2 -Value @(
 $first2 = Get-ServicePid
 & (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
 $renamedExe2 = Join-Path $env:ProgramFiles "dasio\dasio-ci-2-snv.exe"
+Assert-ProgramRule $renamedExe2 1 "after the rename"
+Assert-ProgramRule $own2 0 "after the rename"
 if ((Get-Service "dasio-$second").Status -ne "Running") { throw "dasio-$second is not running after its rename" }
 if ((Get-CimInstance Win32_Service -Filter "Name='dasio-$second'").PathName -notlike "`"$renamedExe2`"*") { throw "dasio-$second does not run its renamed binary" }
 if (Test-Path -LiteralPath $own2) { throw "the rename left the old binary $own2 (dasio#271)" }
@@ -786,11 +801,14 @@ if ((Get-Service -Name $service).Status -ne "Running") { throw "$service is $((G
 if ((Get-CimInstance Win32_Service -Filter "Name='$service'").PathName -ne $cmdBefore) { throw "$service's command changed in a failed install" }
 if ((Get-FileHash $ownExe).Hash -ne $exeBefore) { throw "the instance's binary is not the one it ran before the failed install" }
 if ((Get-FileHash $cfgInstalled).Hash -ne $cfgBefore) { throw "the instance's config changed in a failed install" }
+Assert-ProgramRule $ownExe 1 "after a failed install"
 Write-Output "a failed install: the instance runs again as it was ($why)"
 
 & (Join-Path $newer "uninstall.ps1") -Instance $second -Ip $ip -Name "ci-asio-dante-2"
 Wait-Until { -not (Get-Service -Name "dasio-$second" -ErrorAction SilentlyContinue) } 15 "the second service's removal"
 if (Test-Path $own2) { throw "uninstall left the second instance's binary" }
+Assert-ProgramRule $own2 0 "after the uninstall"
+Assert-ProgramRule $ownExe 1 "after the other instance's uninstall"
 # Another instance is left: the process keeper stays (dasio#185).
 if (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) { throw "the process keeper stopped with an instance still installed" }
 

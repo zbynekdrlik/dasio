@@ -542,6 +542,25 @@ class DriverFixDelivery(unittest.TestCase):
         # The CI test renames a running device.
         self.assertIn('name = "dasio-ci-2-snv"', CI_TEST)
 
+    def test_the_instance_s_program_is_let_in_by_the_firewall(self):
+        # dasio#290: on a one-network PC Windows drops what comes in for a program without a rule of its own, so a
+        # renamed device was listed in Dante and gave no flow.
+        add = CODE.index("Add-ProgramRule (Join-Path $bin $instExeName)")
+        self.assertLess(add, CODE.index("Stop-Service -Name $service"), "before the stop: a failure changes nothing")
+        rule = CODE[CODE.index("function Add-ProgramRule") : CODE.index("function Remove-ProgramRule")]
+        for part in ("-Direction Inbound", "-Action Allow", "-Protocol UDP", "-Program $Exe", "-Profile Any"):
+            self.assertIn(part, rule)
+        # A program that went away takes every rule of its own along, a hand-made one too: after a rename, in the
+        # rollback of one, and at an uninstall.
+        tail = CODE[CODE.index("Remove-Item -Recurse -Force $rollback") :]
+        self.assertIn("Remove-ProgramRule $beforeExe", tail)
+        catch = CODE[CODE.index("} catch {\n    $failure = $_.Exception.Message") : CODE.index("Remove-Item -Recurse -Force $rollback")]
+        self.assertIn("Remove-ProgramRule $instExe", catch)
+        self.assertGreater(catch.index("Remove-ProgramRule $instExe"), catch.index("Start-Service -Name $service"))
+        self.assertIn("Get-NetFirewallApplicationFilter -Program $own", UNINSTALL)
+        # The runner reads it with Windows' own cmdlets.
+        self.assertEqual(CI_TEST.count("Assert-ProgramRule "), 5)
+
 
 if __name__ == "__main__":
     unittest.main()
