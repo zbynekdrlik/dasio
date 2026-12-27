@@ -548,7 +548,7 @@ class DriverFixDelivery(unittest.TestCase):
         add = CODE.index("Add-ProgramRule (Join-Path $bin $instExeName)")
         self.assertLess(add, CODE.index("Stop-Service -Name $service"), "before the stop: a failure changes nothing")
         rule = CODE[CODE.index("function Add-ProgramRule") : CODE.index("function Remove-ProgramRule")]
-        for part in ("-Direction Inbound", "-Action Allow", "-Protocol UDP", "-Program $Exe", "-Profile Any"):
+        for part in ("New-NetFirewallRule -ErrorAction Stop", "-Direction Inbound", "-Action Allow", "-Protocol UDP", "-Program $Exe", "-Profile Any"):
             self.assertIn(part, rule)
         # A program that went away takes every rule of its own along, a hand-made one too: after a rename, in the
         # rollback of one, and at an uninstall.
@@ -557,9 +557,9 @@ class DriverFixDelivery(unittest.TestCase):
         catch = CODE[CODE.index("} catch {\n    $failure = $_.Exception.Message") : CODE.index("Remove-Item -Recurse -Force $rollback")]
         self.assertIn("Remove-ProgramRule $instExe", catch)
         self.assertGreater(catch.index("Remove-ProgramRule $instExe"), catch.index("Start-Service -Name $service"))
-        self.assertIn("Get-NetFirewallApplicationFilter -Program $own", UNINSTALL)
+        self.assertIn("Get-NetFirewallApplicationFilter -Program $spelled", UNINSTALL)
         # The runner reads it with Windows' own cmdlets.
-        self.assertEqual(CI_TEST.count("Assert-ProgramRule "), 5)
+        self.assertEqual(CI_TEST.count("Assert-ProgramRule "), 6)
 
 
 if __name__ == "__main__":

@@ -176,7 +176,7 @@ pub struct Networks {
     /// The active Block rules of [`LEG_GROUP`].
     pub group_rules: Result<usize, String>,
     /// The programs of the PC's instances the Windows firewall does not
-    /// let in ([`lets_in`], [`opens`]); empty where only an address is asked
+    /// let in ([`shut_by`]); empty where only an address is asked
     /// for (install.ps1, before it writes the rule).
     pub shut_out: Result<Vec<String>, String>,
     /// Whether the [`SELF_HEAL_TASK`] exists.
@@ -392,14 +392,12 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out
 }
 
-/// The instances' programs the firewall drops everything for on a PC with
-/// one network: such a device is listed in Dante (dmdns announces it) and
-/// answers no receiver (dasio#290). On two networks the default lets in and
-/// [`firewall`] reads dstack's group. The programs are the PC's, so the
-/// first network says them.
+/// The instances' programs the firewall drops everything for: such a
+/// device is listed in Dante (dmdns announces it) and answers no receiver
+/// (dasio#290). The programs are the PC's, so the first network that was
+/// read says them.
 fn shut_out(networks: &[Result<Networks, String>]) -> Vec<Problem> {
-    let one = networks.iter().flatten().find(|n| n.legs == Ok(Legs::One));
-    let Some(n) = one else {
+    let Some(n) = networks.iter().flatten().next() else {
         return Vec::new();
     };
     let said = |found: String| {
@@ -465,26 +463,57 @@ pub fn is_leg_rule(rule: &str) -> bool {
     has("EmbedCtxt", LEG_GROUP) && has("Action", "Block") && has("Active", "TRUE")
 }
 
-/// Whether `rule`, a value of the registry's `FirewallRules`, lets inbound
-/// UDP in for the program `exe` from everywhere: active, and with no
-/// narrower part (a port, an address, an interface, a profile).
-pub fn opens(rule: &str, exe: &str) -> bool {
+/// What a value of the registry's `FirewallRules` does to inbound UDP for
+/// one program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing, or lets it in only in part (a port, an address, an
+    /// interface, a profile).
+    Nothing,
+    /// Lets it in from everywhere.
+    Opens,
+    /// Blocks it, wholly or in part: a Block rule beats every Allow rule.
+    Shuts,
+}
+
+/// What `rule` does to inbound UDP for the program `exe`.
+pub fn verdict(rule: &str, exe: &str) -> Verdict {
     const NARROWS: [&str; 9] = [
         "LPort", "RPort", "LA4", "RA4", "LA6", "RA6", "IF", "IFType", "Profile",
     ];
     let fields: Vec<(&str, &str)> = rule.split('|').filter_map(|f| f.split_once('=')).collect();
-    let is = |key: &str, value: &str| {
-        fields
-            .iter()
-            .any(|(k, v)| *k == key && v.eq_ignore_ascii_case(value))
-    };
-    let named = |key: &str| fields.iter().any(|(k, _)| *k == key);
-    is("Action", "Allow")
-        && is("Active", "TRUE")
-        && is("Dir", "In")
-        && is("App", exe)
-        && (is("Protocol", "17") || !named("Protocol"))
-        && !NARROWS.iter().any(|k| named(k))
+    let value = |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    let is = |key: &str, want: &str| value(key).is_some_and(|v| v.eq_ignore_ascii_case(want));
+    let udp = value("Protocol").is_none_or(|p| p == "17");
+    let about = value("App").is_some_and(|app| same_program(app, exe));
+    if !(about && udp && is("Active", "TRUE") && is("Dir", "In")) {
+        Verdict::Nothing
+    } else if is("Action", "Block") {
+        Verdict::Shuts
+    } else if is("Action", "Allow") && NARROWS.iter().all(|k| value(k).is_none()) {
+        Verdict::Opens
+    } else {
+        Verdict::Nothing
+    }
+}
+
+/// Whether a rule's program is `exe`: Windows' firewall console writes
+/// `%ProgramFiles%` for the folder.
+fn same_program(app: &str, exe: &str) -> bool {
+    let (app, exe) = (app.to_ascii_lowercase(), exe.to_ascii_lowercase());
+    match app.strip_prefix("%programfiles%") {
+        Some(rest) => exe
+            .strip_suffix(rest)
+            .is_some_and(|folder| folder.ends_with(r"\program files")),
+        None => app == exe,
+    }
+}
+
+/// Whether a firewall with these rules' verdicts on a program shuts it
+/// out: a Block rule does, and without an Allow rule so does a default that
+/// blocks.
+pub fn shut_by(verdicts: &[Verdict], default_blocks: bool) -> bool {
+    verdicts.contains(&Verdict::Shuts) || (default_blocks && !verdicts.contains(&Verdict::Opens))
 }
 
 /// Whether a firewall profile lets in what no rule names: the first of its

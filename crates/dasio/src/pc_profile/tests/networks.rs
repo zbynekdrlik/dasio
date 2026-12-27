@@ -304,20 +304,31 @@ fn rule(more: &str) -> String {
 
 #[test]
 fn a_rule_lets_a_program_in_when_it_is_active_and_not_narrowed() {
-    assert!(opens(&rule(""), EXE));
-    assert!(opens(&rule("Desc=y|EmbedCtxt=z|"), EXE));
-    assert!(opens(&rule(""), &EXE.to_uppercase()));
-    // Every protocol: the rule names none.
-    assert!(opens(&rule("").replace("Protocol=17|", ""), EXE));
     for (from, to) in [
-        ("Action=Allow", "Action=Block"),
+        ("", ""),
+        ("Name=", "Desc=y|EmbedCtxt=z|Name="),
+        (EXE, &EXE.to_uppercase()),
+        // Every protocol: the rule names none.
+        ("Protocol=17|", ""),
+        // As Windows' firewall console writes the folder.
+        (r"C:\Program Files", "%ProgramFiles%"),
+        (r"C:\Program Files", "%programfiles%"),
+    ] {
+        let r = rule("").replacen(from, to, 1);
+        assert_eq!(verdict(&r, EXE), Verdict::Opens, "{r}");
+    }
+    for (from, to) in [
         ("Active=TRUE", "Active=FALSE"),
         ("Dir=In", "Dir=Out"),
         ("Protocol=17", "Protocol=6"),
+        ("Action=Allow", "Action=ByPass"),
         // The program's name of before (dasio#290).
         ("dasio-x-pp.exe", "dasio-x.exe"),
+        (r"C:\Program Files\dasio", r"%ProgramFiles%\other"),
+        (r"C:\Program Files\dasio", "%ProgramFiles%"),
     ] {
-        assert!(!opens(&rule("").replace(from, to), EXE), "{to}");
+        let r = rule("").replacen(from, to, 1);
+        assert_eq!(verdict(&r, EXE), Verdict::Nothing, "{r}");
     }
     for narrow in [
         "LPort=4440|",
@@ -330,7 +341,29 @@ fn a_rule_lets_a_program_in_when_it_is_active_and_not_narrowed() {
         "IFType=Lan|",
         "Profile=Private|",
     ] {
-        assert!(!opens(&rule(narrow), EXE), "{narrow}");
+        assert_eq!(verdict(&rule(narrow), EXE), Verdict::Nothing, "{narrow}");
+    }
+}
+
+#[test]
+fn a_block_rule_shuts_a_program_out_also_in_part() {
+    // Windows writes such rules when somebody cancels its prompt.
+    let block = |more: &str| rule(more).replace("Action=Allow", "Action=Block");
+    for r in [block(""), block("Profile=Public|"), block("LPort=4455|")] {
+        assert_eq!(verdict(&r, EXE), Verdict::Shuts, "{r}");
+    }
+    let off = block("").replace("Active=TRUE", "Active=FALSE");
+    assert_eq!(verdict(&off, EXE), Verdict::Nothing);
+}
+
+#[test]
+fn a_block_beats_an_allow_and_the_default_decides_without_either() {
+    use Verdict::{Nothing, Opens, Shuts};
+    for default_blocks in [true, false] {
+        assert!(shut_by(&[Opens, Shuts], default_blocks));
+        assert!(!shut_by(&[Nothing, Opens], default_blocks));
+        assert_eq!(shut_by(&[Nothing], default_blocks), default_blocks);
+        assert_eq!(shut_by(&[], default_blocks), default_blocks);
     }
 }
 
@@ -345,7 +378,7 @@ fn a_profile_lets_in_only_by_its_own_word() {
 }
 
 #[test]
-fn a_program_no_rule_lets_in_is_a_finding_on_one_network() {
+fn a_program_the_firewall_shuts_out_is_a_finding() {
     // soundgrid-pp, 27.12.2026: listed in Dante, and no receiver got a flow
     // (dasio#290).
     let said = |n: &[&Networks]| -> Vec<String> {
@@ -367,11 +400,12 @@ fn a_program_no_rule_lets_in_is_a_finding_on_one_network() {
     let line = [format!("the Windows firewall: lets nothing in for {EXE}")];
     // Once for the PC, however many instances it runs.
     assert_eq!(said(&[&n, &n]), line);
-    // On two networks dstack's group is the firewall's part.
+    // Whatever the networks, and beside an address that cannot be read.
     let mut two = good();
     two.shut_out = Ok(vec![EXE.into()]);
-    assert!(said(&[&two]).is_empty());
-    assert_eq!(said(&[&two, &n]), line);
+    assert_eq!(said(&[&two]), line);
+    let found = checked(vec![Err("x".into()), Ok(two)]);
+    assert_eq!(found.len(), 2, "{found:?}");
     n.shut_out = Err("x".into());
     assert_eq!(said(&[&n]), ["the Windows firewall: unreadable (x)"]);
 }

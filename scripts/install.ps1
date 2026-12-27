@@ -774,24 +774,26 @@ function Install-Hub {
 }
 Install-Hub
 
-# The Windows firewall drops what comes in for a program without a rule of
-# its own, unless its default lets everything in (dstack's dante-leg.ps1 sets
-# that on a PC with two networks). A bridge renamed on a PC with one network
-# was listed in Dante and answered no receiver: its hand-made rule named the
-# old program (dasio#290).
+# The Windows firewall as Windows ships it drops what comes in for a program
+# without a rule of its own. A renamed bridge was listed in Dante and
+# answered no receiver: its hand-made rule named the old program (dasio#290).
+# -ErrorAction Stop on each call: these cmdlets are a module's functions,
+# which do not see this script's "Stop".
 function Add-ProgramRule([string]$Exe) {
     $name = "dasio-udp-in-$(Split-Path -Leaf $Exe)"
     $there = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
     if ($there -and ("$($there.Enabled)" -eq "True") -and (($there | Get-NetFirewallApplicationFilter).Program -eq $Exe)) { return }
-    if ($there) { Remove-NetFirewallRule -Name $name }
-    New-NetFirewallRule -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (UDP in)" -Description "Dante's audio and control for this dasio instance (install.ps1)" -Direction Inbound -Action Allow -Protocol UDP -Program $Exe -Profile Any | Out-Null
+    if ($there) { Remove-NetFirewallRule -Name $name -ErrorAction Stop }
+    New-NetFirewallRule -ErrorAction Stop -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (UDP in)" -Description "Dante's audio and control for this dasio instance (install.ps1)" -Direction Inbound -Action Allow -Protocol UDP -Program $Exe -Profile Any | Out-Null
     Write-Output "the firewall lets in what comes for $Exe (UDP)"
 }
-# Every rule of a program that is gone, a hand-made one too.
+# Every rule of a program that is gone, a hand-made one too (Windows'
+# firewall console writes %ProgramFiles% for the folder).
 function Remove-ProgramRule([string]$Exe) {
-    $rules = @(Get-NetFirewallApplicationFilter -Program $Exe -ErrorAction SilentlyContinue | Get-NetFirewallRule)
+    $spelled = $Exe, $Exe.Replace($env:ProgramFiles, "%ProgramFiles%")
+    $rules = @(Get-NetFirewallApplicationFilter -Program $spelled -ErrorAction SilentlyContinue | Get-NetFirewallRule)
     foreach ($r in $rules) {
-        Remove-NetFirewallRule -Name $r.Name
+        Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop
         Write-Output "removed the firewall rule '$($r.DisplayName)' of $Exe"
     }
 }
@@ -1195,8 +1197,8 @@ Start-Service -Name $service
             New-Item -ItemType File -Force (Join-Path $dtrayDir "$beforeDevice.device") | Out-Null
             Set-Content -LiteralPath $namedFile $beforeDevice
             # The new name's binary: no service runs it after the rollback.
-            if (($instExe -ne $beforeExe) -and (Test-Path -LiteralPath $instExe)) {
-                Remove-Item -LiteralPath $instExe -Force
+            if ($instExe -ne $beforeExe) {
+                if (Test-Path -LiteralPath $instExe) { Remove-Item -LiteralPath $instExe -Force }
                 Remove-ProgramRule $instExe
             }
         } catch {

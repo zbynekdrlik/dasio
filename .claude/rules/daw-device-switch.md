@@ -107,7 +107,7 @@ A switch is done only when all four steps below are checked.
   the old exe's entry still holds the instance's CPUs. Ask it before the stop, with `--profile <the changed copy>`
   (soundgrid-pp, 27.12.2026: asked after the stop, the bridge was silent until the old version was started by hand).
 - The Windows firewall rule follows the exe too (`install.ps1` from 1.0.18 on, dasio#290). With an older one, on a PC
-  with one network, the renamed device is listed in Dante and every receiver says "Transmitter setup failed", its
+  whose firewall blocks by default (Windows' own state), the renamed device is listed in Dante and every receiver says "Transmitter setup failed", its
   own page `0x1000: no reply`: point the old rule at the new exe (`Set-NetFirewallRule -Program`).
 - The install removes the old name's dtray file (`dstack\devices\<old>.device`) and the old exe once the new
   service runs (`renamed from ...`, `removed the instance's old binary ...`); a rollback puts the old name back.

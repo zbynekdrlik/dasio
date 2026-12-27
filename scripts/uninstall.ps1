@@ -40,7 +40,8 @@ if ($own -and (Test-Path $own)) {
 }
 # Every firewall rule of that program (dasio#290).
 if ($own) {
-    Get-NetFirewallApplicationFilter -Program $own -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
+    $spelled = $own, $own.Replace($env:ProgramFiles, "%ProgramFiles%")
+    Get-NetFirewallApplicationFilter -Program $spelled -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
 }
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
     if (Test-Path $exe) {

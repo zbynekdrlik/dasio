@@ -29,8 +29,8 @@ use windows_sys::Win32::System::Threading::{
 
 use super::super::networks::{
     DefaultRoute, LEG_COMMAND, LEG_LIMIT_S, LEG_SCRIPT, LegReport, Legs, Networks, SELF_HEAL_TASK,
-    Scan, addresses, is_leg_rule, legs, lets_in, opens, parse_leg, place_of, profile_on, settle,
-    split_args, stored,
+    Scan, addresses, is_leg_rule, legs, lets_in, parse_leg, place_of, profile_on, settle, shut_by,
+    split_args, stored, verdict,
 };
 use super::super::{Layout, Value};
 use super::{cpu_count, file_there, links, resume, system_root, system32, wide};
@@ -64,15 +64,28 @@ fn instance_program(n: u32) -> Option<String> {
     split_args(&path).into_iter().next()
 }
 
-/// The programs of `programs` that nothing in the firewall lets in: no
-/// rule, with a profile whose default blocks.
+/// The programs of `programs` the firewall does not let in, in a profile
+/// that is on ([`shut_by`]).
 pub fn shut_out(programs: &[String]) -> Result<Vec<String>, String> {
-    if profiles_without("DefaultInboundAction", lets_in)?.is_empty() {
+    const PROFILES: usize = 3;
+    let off = profiles_off()?;
+    if off.len() == PROFILES {
         return Ok(Vec::new());
     }
-    let mut left = programs.to_vec();
-    each_rule(|rule| left.retain(|exe| !opens(rule, exe)))?;
-    Ok(left)
+    let blocks = profiles_without("DefaultInboundAction", lets_in)?
+        .iter()
+        .any(|p| !off.contains(p));
+    let mut found = vec![Vec::new(); programs.len()];
+    each_rule(|rule| {
+        for (exe, verdicts) in programs.iter().zip(&mut found) {
+            verdicts.push(verdict(rule, exe));
+        }
+    })?;
+    let shut = programs.iter().zip(&found);
+    Ok(shut
+        .filter(|(_, verdicts)| shut_by(verdicts, blocks))
+        .map(|(exe, _)| exe.clone())
+        .collect())
 }
 
 /// The command line of instance `n`'s service; `None` when it is not
