@@ -66,7 +66,8 @@ fn a_program_is_shut_out_until_a_rule_lets_it_in() {
         std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
         "this test adds a firewall rule: a GitHub-hosted runner only"
     );
-    // No such file: nothing is let in for real.
+    // No such file: nothing is let in for real. The rule's name is outside
+    // `dasio ci *`, which the test above removes while this one runs.
     let exe = [r"C:\Program Files\dasio\dasio-ci-no-such.exe".to_string()];
     let blocks = powershell(
         "@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { \"$($_.DefaultInboundAction)\" -ne 'Allow' }).Count",
@@ -74,7 +75,7 @@ fn a_program_is_shut_out_until_a_rule_lets_it_in() {
     assert_ne!(blocks, "0", "the runner's firewall lets everything in");
     assert_eq!(shut_out(&exe), Ok(exe.to_vec()));
     powershell(&format!(
-        "$ErrorActionPreference = 'Stop'; [void](New-NetFirewallRule -Name dasio-ci-no-such -DisplayName 'dasio ci program' -Direction Inbound -Action Allow -Protocol UDP -Program '{}' -Profile Any)",
+        "$ErrorActionPreference = 'Stop'; [void](New-NetFirewallRule -Name dasio-ci-no-such -DisplayName 'dasio-ci-no-such' -Direction Inbound -Action Allow -Protocol UDP -Program '{}' -Profile Any)",
         exe[0]
     ));
     let with = shut_out(&exe);
