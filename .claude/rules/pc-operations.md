@@ -141,12 +141,13 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
   ran before.
 - **A PC where no program starts or ends any more** (the songs PC, 24., 25. and 28.12.2026, dasio#351): first look at
-  dasio's counts line. `attached=1` with `ack` standing still and `late` rising by every block = an app that is being
-  ended and cannot finish. Before 1.0.23 dasio itself held it: the pump waited for that app without giving its processor
-  away, and a closing program with graphics contexts has to run on every processor (`KeFlushQueuedDpcs`) under a lock of
-  the graphics kernel. Cure there: `KillProcess` on `dasio-<device>.exe`; all of the 86 waiting programs were gone in the
-  same second, dasio was back in 4 s, no reboot. From 1.0.23 the wait has a limit (`bridge/patience.rs`, `wait_rests` in
-  the counts line), so the same picture then has another cause.
+  dasio's counts line. `attached=1` with `ack` standing still and `late` rising by every block = an app that does not
+  answer: it hangs, is being ended and cannot finish, or is gone without letting go (only the driver clears the flag, so
+  a crash leaves the same line on a healthy PC; ListProcesses says which). Before 1.0.23 dasio then kept a processor for
+  itself: the pump waited for each block without yielding, and a closing program with graphics contexts has to run on
+  every processor (`KeFlushQueuedDpcs`) under a lock of the graphics kernel. Cure there: `KillProcess` on
+  `dasio-<device>.exe`; on 28.12. all 86 waiting programs were gone within 2 s, dasio was back in 4 s, no reboot. From
+  1.0.23 the wait yields once the app is behind (`bridge/patience.rs`, `wait_gives` in the counts line).
   - Read such a PC with the agent's calls that start no program: ListProcesses, NetConnections, FileRead, FileList,
     FileDownload, RegRead, GetSystemInfo, Snapshot. Shell, EventLog, ServiceList, TaskList and App each leave one more hung
     process. Windows' event logs are readable as files (`FileDownload` of `winevt\Logs\...evtx`, python-evtx).
@@ -356,10 +357,10 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
 - With one graphics card the code does not run: mbc has the same copy in its driver (31.0.21923.11000), takes remote
   calls all day and has no crash dump. FOH has one AMD card, dsg an Intel one. Nothing to change there.
 - **A thread that never yields on a processor of its own stops Windows as soon as a program with graphics contexts
-  closes** (songs-snv with Resolume, dasio#351): Windows moves the closing thread onto every processor in turn. Two causes
-  that were named before (Defender's driver KslD, Resolume in the realtime class) were not it, though both stay off. Any
-  new wait in dasio's media threads needs a bound or a yield; a spin that ends "at the deadline" is no bound when the next
-  block is due by then.
+  closes** (songs-snv with Resolume, dasio#351): Windows moves the closing thread onto every processor in turn. Proven for
+  28.12.2026; Defender's KslD and Resolume in the realtime class, named before, were both off then and stay off. The
+  `ResourceTimeout` reports from March 2025 on, before dasio was there, stay unexplained. Any new wait in dasio's media
+  threads must yield in the end; a spin "until the deadline" does not when the next block is due by then.
 - **Installing it** (19.12.2026, 41 s plus two reboots). The install itself is the one remote shell work the old driver
   has to bear: nothing else before it, few calls, files through the agent's upload, the reboot right after.
   1. AMD's download answers only with the header `Referer: https://www.amd.com/`. Compare the file with the MD5 on

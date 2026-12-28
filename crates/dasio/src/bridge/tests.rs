@@ -442,9 +442,9 @@ fn waits(
             slow_block(b, 4 * n);
             let looks = reads.load(Ordering::Relaxed) - looks;
             let given = GIVEN.get() - given;
-            // The last look ends the wait: no turn after it.
+            // The look that finds the deadline gone has no turn after it.
             assert!(
-                given == 0 || given + 1 == looks,
+                given == 0 || looks - given <= 1,
                 "all turns or none: {given} of {looks}"
             );
             (looks > 0).then_some(given > 0)
@@ -470,13 +470,53 @@ fn an_app_that_stopped_answering_does_not_keep_the_processor() {
 fn a_slow_app_that_answers_now_and_then_does_not_keep_it_either() {
     // Two late, one in time, for ever (a callback of 1.5 block periods).
     let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
-    let w = waits(&mut b, &t, &reads, 1..301, |n| u64::from(n % 3 != 0));
+    let w = waits(&mut b, &t, &reads, 0..300, |n| u64::from(n % 3 != 0));
     let kept = w
         .split(|x| *x == Some(true))
         .map(|run| run.len())
         .max()
         .unwrap();
-    assert!(kept <= 16, "{kept} blocks in a row gave nothing: {w:?}");
+    // The first of all until the score is full; later two of every three.
+    assert_eq!(kept, 17, "blocks in a row gave nothing: {w:?}");
+    let given = w.iter().filter(|x| **x == Some(true)).count();
+    assert_eq!(given, 95, "one of every three after them");
+}
+
+#[test]
+fn an_answer_that_comes_while_the_wait_gives_is_played() {
+    // Eight in vain (the last wait ends at clock 42), then the answer comes
+    // at 44, inside the wait of the block that starts at 36.
+    let (mut b, t, reads) = slow(0, 10, 9, 44);
+    let (gives, waited) = (b.gives_counter(), b.waited_counter());
+    let w = waits(&mut b, &t, &reads, 0..10, |_| 100);
+    assert_eq!(w[9], Some(true));
+    assert_eq!(waited.load(Ordering::Relaxed), 1);
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 8);
+    assert_eq!(gives.load(Ordering::Relaxed), 1);
+    // The score is at its bound still: the next one gives too.
+    assert_eq!(waits(&mut b, &t, &reads, 10..11, |_| 100), [Some(true)]);
+}
+
+#[test]
+fn an_app_that_is_back_in_time_is_waited_for_as_ever() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    waits(&mut b, &t, &reads, 0..50, |n| n);
+    assert_eq!(waits(&mut b, &t, &reads, 50..51, |_| 0), [None]);
+    assert_eq!(waits(&mut b, &t, &reads, 51..52, |_| 1), [Some(false)]);
+}
+
+#[test]
+fn an_app_that_attaches_anew_starts_without_a_score() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    waits(&mut b, &t, &reads, 0..20, |n| n);
+    b.link.attached.store(false, Ordering::Relaxed);
+    assert_eq!(waits(&mut b, &t, &reads, 20..21, |n| n), [None]);
+    b.link.attached.store(true, Ordering::Relaxed);
+    assert_eq!(
+        waits(&mut b, &t, &reads, 21..29, |n| n),
+        [Some(false); 8],
+        "all of the first eight"
+    );
 }
 
 /// A bridge on `Fake` with concealment for 1 output of `frames`.

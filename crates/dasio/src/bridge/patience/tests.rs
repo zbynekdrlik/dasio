@@ -1,58 +1,62 @@
 use super::*;
 
-/// `n` waits in vain with the app standing at `ack`; whether each began a rest.
-fn vain(p: &mut Patience, n: u32, ack: u64) -> Vec<bool> {
-    (0..n)
-        .map(|_| {
-            assert!(p.waits(ack));
-            p.in_vain(ack)
-        })
-        .collect()
+/// The blocks until the wait gives, `None` when 1000 are not enough.
+fn until_it_gives(mut p: Patience, mut block: impl FnMut(u32, &mut Patience)) -> Option<u32> {
+    (0..1_000).find(|&n| {
+        let gives = p.gives();
+        block(n, &mut p);
+        gives
+    })
 }
 
 #[test]
-fn a_rest_begins_with_the_eighth_wait_in_vain() {
-    let mut p = Patience::default();
+fn it_gives_after_eight_waits_in_vain() {
     assert_eq!(
-        vain(&mut p, 8, 5),
-        [false, false, false, false, false, false, false, true]
+        until_it_gives(Patience::default(), |_, p| p.in_vain()),
+        Some(8)
     );
-    assert!(!p.waits(5));
 }
 
 #[test]
-fn an_answer_in_time_starts_the_count_again() {
-    let mut p = Patience::default();
-    vain(&mut p, 7, 5);
-    p.answered();
-    assert_eq!(vain(&mut p, 7, 6), [false; 7]);
-    assert!(p.waits(6));
+fn it_gives_when_every_answer_has_to_be_waited_for() {
+    // The pump is behind by up to its margin all the time.
+    assert_eq!(
+        until_it_gives(Patience::default(), |_, p| p.waited()),
+        Some(24)
+    );
 }
 
 #[test]
-fn an_app_that_stands_is_not_waited_for_again() {
-    let mut p = Patience::default();
-    vain(&mut p, 8, 5);
-    assert!((0..1_000).all(|_| !p.waits(5)));
-    assert!(p.waits(6), "it returned a block: waited for again");
-    assert_eq!(vain(&mut p, 7, 6), [false; 7], "with a count of its own");
+fn it_gives_for_an_app_that_is_in_time_every_third_block() {
+    let n = until_it_gives(Patience::default(), |n, p| match n % 3 {
+        2 => p.at_once(),
+        _ => p.in_vain(),
+    });
+    assert_eq!(n, Some(14));
 }
 
 #[test]
-fn a_slow_app_gets_the_wait_back_after_a_rest() {
-    // It returns every block, each too late.
-    let mut p = Patience::default();
-    vain(&mut p, 8, 5);
-    let waited: Vec<bool> = (6..15).map(|ack| p.waits(ack)).collect();
-    assert_eq!(waited[..8], [false; 8], "the rest");
-    assert!(waited[8]);
+fn a_late_answer_now_and_then_never_makes_it_give() {
+    // Every fourth block in vain; or every second one waited for.
+    let vain = until_it_gives(Patience::default(), |n, p| match n % 4 {
+        0 => p.in_vain(),
+        _ => p.at_once(),
+    });
+    assert_eq!(vain, None);
+    let waited = until_it_gives(Patience::default(), |n, p| match n % 2 {
+        0 => p.waited(),
+        _ => p.at_once(),
+    });
+    assert_eq!(waited, None);
 }
 
 #[test]
-fn an_answer_in_time_ends_a_rest_at_once() {
+fn the_first_answer_in_time_ends_it_however_long_it_lasted() {
     let mut p = Patience::default();
-    vain(&mut p, 8, 5);
-    assert!(!p.waits(5));
-    p.answered();
-    assert!(p.waits(5));
+    (0..100_000).for_each(|_| p.in_vain());
+    assert!(p.gives());
+    p.at_once();
+    assert!(!p.gives());
+    p.waited();
+    assert!(p.gives(), "and one more late answer begins it again");
 }

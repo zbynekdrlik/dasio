@@ -150,7 +150,7 @@ the start-up counts.
   it holds the rest.
 - NOT split: peaks (`late_max_us`, `gap_max_ms`, `max_process_us`);
   progress counts (`blocks`, `callbacks`, `to_asio_pulls`, `seq`/`ack`,
-  `latency_reads`); gauges; the `from_asio_pull` view; dstack's own status
+  `latency_reads`, `wait_gives`); gauges; the `from_asio_pull` view; dstack's own status
   and dcontroller's figures; the per-minute CSV (already per-minute
   deltas).
 - A counter that went down restarted: a new driver run (the runner's counts

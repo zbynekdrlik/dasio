@@ -1,70 +1,57 @@
-//! How long the bridge goes on waiting for an app that does not answer
-//! (dasio#351).
+//! When the bridge's wait gives the processor away (dasio#351).
 //!
-//! The wait for a missing answer (`Bridge::wait_for`) does not give the
-//! processor away: a yield there may cost the block it is to save. That is
-//! right for one late answer. An app that hangs, or was ended and cannot
-//! finish, stays attached and never answers: every block is waited for up to
-//! its deadline, the next one is due by then, and the pump never comes to
+//! The wait for a missing answer (`Bridge::wait_for`) keeps the processor:
+//! a yield may cost the very block it is to save. That is right for a late
+//! answer now and then. An app that hangs, or was ended and cannot finish,
+//! stays attached and never answers: every block is waited for up to its
+//! deadline, the next one is due by then, and the pump never comes to
 //! dstack's own wait, which yields. One processor of the PC is then gone
 //! for everything else, and a program that ends has to run on each: Windows
-//! stood for 14 minutes on the songs PC (28.12.2026).
+//! stood for 14 minutes on the songs PC (28.12.2026). An app that is too
+//! slow for its block does the same while it lasts.
 //!
-//! So the patience is limited: after [`VAIN_MAX`] blocks waited for in vain
-//! in a row the bridge rests, for [`REST`] blocks at least and until the app
-//! has returned a block. A slow app that answers every block too late gets
-//! the wait back after each rest, and the PC its processor in each.
+//! So the wait keeps a score of the app's answers. Once the app is behind
+//! for some blocks, the wait goes on as before but yields between its looks,
+//! as dstack's does. A thread of lower priority that is ready on the pump's
+//! processor may then hold it for its slice (1.4 to 1.7 ms measured) and
+//! cost a block; it happens only while the app misses blocks anyway.
 
-/// Blocks in a row waited for in vain before the bridge rests: 5 ms at 64
-/// samples and 96 kHz, 21 ms at 256.
-pub const VAIN_MAX: u32 = 8;
+/// The score from which the wait gives: 8 blocks in a row in vain (5.9 ms at
+/// 64 samples and 96 kHz with a margin of 128, 23.9 ms at 256 with 512).
+pub const LIMIT: u32 = 24;
 
-/// The blocks a rest lasts at least. The first few only bring the pump back
-/// on time (it is behind by up to the work margin), in the others it waits
-/// yielding.
-pub const REST: u32 = 8;
+/// What a wait in vain adds; an answer waited for adds 1, one that was there
+/// takes 1 off. An app that answers every third block in time still
+/// reaches the limit; one that is late now and then never does.
+const VAIN: u32 = 3;
 
-/// The state of the wait, one per bridge, on the pump's thread.
+/// The score, one per bridge, on the pump's thread.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Patience {
-    /// Blocks in a row waited for in vain.
-    vain: u32,
-    /// A rest: the blocks it still lasts, and the app's newest block when
-    /// it began.
-    rest: Option<(u32, u64)>,
-}
+pub struct Patience(u32);
 
 impl Patience {
-    /// Whether to wait for a missing answer; `ack` is the newest block the
-    /// app returned.
-    pub fn waits(&mut self, ack: u64) -> bool {
-        match &mut self.rest {
-            None => true,
-            Some((0, stood_at)) if *stood_at != ack => {
-                *self = Patience::default();
-                true
-            }
-            Some((left, _)) => {
-                *left = left.saturating_sub(1);
-                false
-            }
-        }
+    /// Whether the next wait gives the processor away between its looks.
+    pub fn gives(self) -> bool {
+        self.0 >= LIMIT
     }
 
-    /// An answer was in time, with the wait or without it.
-    pub fn answered(&mut self) {
-        *self = Patience::default();
+    /// A block's answer was there, no wait.
+    pub fn at_once(&mut self) {
+        self.0 = self.0.saturating_sub(1);
     }
 
-    /// A wait ended without the answer; `ack` as in [`Patience::waits`].
-    /// Whether a rest begins with it.
-    pub fn in_vain(&mut self, ack: u64) -> bool {
-        self.vain += 1;
-        let rests = self.vain >= VAIN_MAX;
-        if rests {
-            self.rest = Some((REST, ack));
-        }
-        rests
+    /// A block's answer came while it was waited for.
+    pub fn waited(&mut self) {
+        self.add(1);
+    }
+
+    /// A block's answer did not come in time.
+    pub fn in_vain(&mut self) {
+        self.add(VAIN);
+    }
+
+    fn add(&mut self, n: u32) {
+        self.0 = (self.0 + n).min(LIMIT);
     }
 }
 
