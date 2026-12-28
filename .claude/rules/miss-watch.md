@@ -73,6 +73,9 @@ paths:
   removed or rerouted costs one or more breaks in that second, as pieces of 160 to 191 samples at -54 to -62 deg or a lasting
   phase shift. The trace showed one block of 2.06 ms in one piece (period 1.33 ms), the card and dasio clean. So ask who worked
   in the set (Live's Log.txt, fohmixer) before looking for a cause, and leave such breaks out of a count.
+- **A set opened by a double click on FOH cracks the master** (28.12.2026, dasio#207): `.als` opens there in `AbletonLiveMaster.exe`,
+  so the keeper gives the second Live the master's processors 8-15. 370 breaks in 16 minutes, `samples=1`, all on one `at % 64`, no
+  packet lost, 0 after it was closed. `pc-keep.log` names every start with its CPUs; a copy is opened by the band's starter only.
 - **No breaks is no proof while the tone is quiet:** on 27.12.2026 PILOT's fader stood at -21 dB through the whole service, the tone
   lay under -80 dBFS and nothing was checked. Read `checked=` and `amp_max_dbfs` (-70 is right) at the rehearsal.
 - Limits of the check (measured, keep them): the threshold never goes under
