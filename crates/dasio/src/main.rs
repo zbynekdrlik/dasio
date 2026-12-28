@@ -5,8 +5,8 @@
 //! one instance's Dante device and its shared memory for the driver;
 //! `dasio service ...` (same flags): the same, as the SCM starts it.
 //! `dasio register --instance <n> --dll <path> [--name <shown to DAWs>]` and
-//! `dasio unregister --instance <n>`: the driver's registry entries
-//! (administrator).
+//! `dasio unregister --instance <n> [--name <shown to DAWs> | --all]`: the
+//! driver's registry entries (administrator).
 
 use std::process::ExitCode;
 
@@ -24,7 +24,7 @@ fn usage() -> ExitCode {
          dasio pc-profile instance-cpus --instance <n> --exe <instance exe> [--profile <file>]\n       \
          dasio pc-profile networks --ip <address>\n       \
          dasio pc-profile nic-driver [--profile <file>] --hardware-id <id>... --file <name>=<sha256>... --signature <status> --signer <subject>\n       \
-         dasio unregister --instance <n> [--name <shown to DAWs>]\n       \
+         dasio unregister --instance <n> [--name <shown to DAWs> | --all]\n       \
          dasio --version"
     );
     ExitCode::from(2)
@@ -176,7 +176,11 @@ fn main() -> ExitCode {
             };
             probe(instance, seconds, affinity, rate)
         }
+        // `--all`: under whatever name (an instance that keeps the PC only).
         "unregister" => match listed().map(|on_pc| {
+            if args.iter().any(|a| a == "--all") {
+                return dasio::register::unregister_all_keys(instance, &on_pc);
+            }
             dasio::register::unregister_keys(instance, flag(&args, "--name").as_deref(), &on_pc)
         }) {
             Ok(Some(keys)) => remove(&keys),

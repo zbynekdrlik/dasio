@@ -71,6 +71,21 @@ pub fn unregister_keys(
     })
 }
 
+/// The keys `unregister --all` removes for instance `n`: its class and every
+/// ASIO entry on the PC that names it, whatever its name.
+pub fn unregister_all_keys(n: u32, listed: &[(String, String)]) -> Option<Vec<String>> {
+    let guid = braced(&clsid(n)?);
+    let entries = listed
+        .iter()
+        .filter(|(_, g)| g.eq_ignore_ascii_case(&guid))
+        .map(|(name, _)| format!("SOFTWARE\\ASIO\\{name}"));
+    Some(
+        std::iter::once(format!("SOFTWARE\\Classes\\CLSID\\{guid}"))
+            .chain(entries)
+            .collect(),
+    )
+}
+
 #[cfg(windows)]
 pub use win::{apply, listed, remove};
 
@@ -292,6 +307,21 @@ mod tests {
         // Nothing listed at all (an entry already gone): the class goes.
         assert_eq!(unregister_keys(1, Some("mbc-snv"), &[]).unwrap().len(), 2);
         assert_eq!(unregister_keys(0, None, &[]), None);
+    }
+
+    #[test]
+    fn an_instance_without_a_driver_keeps_no_entry_under_any_name() {
+        let on_pc = listed(&[
+            ("dasio 1", G1),
+            ("mbc-snv", &G1.to_lowercase()),
+            ("UMC ASIO Driver", "{0351302F-B1F1-4A5D-8613-787F77C20EA4}"),
+        ]);
+        assert_eq!(
+            unregister_all_keys(1, &on_pc).unwrap(),
+            [CLASS1, "SOFTWARE\\ASIO\\dasio 1", "SOFTWARE\\ASIO\\mbc-snv"]
+        );
+        assert_eq!(unregister_all_keys(1, &[]).unwrap(), [CLASS1]);
+        assert_eq!(unregister_all_keys(0, &on_pc), None);
     }
 
     #[test]

@@ -299,5 +299,28 @@ impl BridgeConfig {
     }
 }
 
+/// The exe names in `programs` without those of the instances that have no
+/// device (`pc_only` in one of the `configs`): the name service never sees
+/// them.
+pub fn with_a_device(mut programs: Vec<String>, configs: &[String]) -> Vec<String> {
+    for text in configs {
+        if kind(text) != Ok(Kind::PcOnly) {
+            continue;
+        }
+        let table: Option<toml::Table> = text.parse().ok();
+        let name = table.as_ref().and_then(|t| t.get("name")?.as_str());
+        let Some(name) = name.map(str::to_ascii_lowercase) else {
+            continue;
+        };
+        // install.ps1's name for the instance's own program.
+        let exe = match name.strip_prefix("dasio-") {
+            Some(_) => format!("{name}.exe"),
+            None => format!("dasio-{name}.exe"),
+        };
+        programs.retain(|p| !p.eq_ignore_ascii_case(&exe));
+    }
+    programs
+}
+
 #[cfg(test)]
 mod tests;

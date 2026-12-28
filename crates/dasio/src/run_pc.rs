@@ -12,14 +12,15 @@ use tracing::info;
 use crate::run::StopEvent;
 use crate::run::profile::ProfileWatch;
 
-/// Runs instance `instance` until its stop event or `stop_asked`; the checks
-/// stay off the CPUs in `own`. A must-have item that is missing is a WARN
-/// here as every other finding: there is no device to stop for it.
-pub(crate) fn run(instance: u32, own: usize, stop_asked: &AtomicBool) -> Result<(), String> {
+/// Runs instance `instance` until its stop event or `stop_asked`. A
+/// must-have item that is missing is a WARN here as every other finding:
+/// there is no device to stop for it. The config's CPUs are no longer this
+/// instance's, so the checks go where Windows puts them.
+pub(crate) fn run(instance: u32, stop_asked: &AtomicBool) -> Result<(), String> {
     info!("this instance keeps the PC only (pc_only in its config): no Dante device, no driver");
     let stop_event = StopEvent::create(instance).map_err(|e| format!("the stop event: {e}"))?;
     let problems = Arc::new(AtomicU32::new(u32::MAX));
-    let profile = ProfileWatch::new(own);
+    let profile = ProfileWatch::new(0);
     let (mut last, mut checks) = (None::<Instant>, 0u32);
     loop {
         let now = Instant::now();

@@ -10,6 +10,7 @@
 //! service call them.
 
 use std::net::Ipv4Addr;
+use std::path::Path;
 
 use dstack::daemon::{IfAddr, Place, pick_interface};
 use dstack::device::DeviceConfig;
@@ -214,7 +215,8 @@ pub enum SlotFrom {
     /// The config names at least one of [`SLOT_KEYS`]: it is kept as
     /// written (the stack's default for any key it leaves out).
     Config,
-    /// The config names none: the first free slot, written into it.
+    /// The config names none: the slot of last time or the first free one,
+    /// written into it.
     Picked,
     /// The config names none and no slot was free: the stack's defaults
     /// (the start then names the port it cannot bind).
@@ -223,13 +225,14 @@ pub enum SlotFrom {
 
 /// The device config in `text`, with dstack's checks: as written when it
 /// names any of [`SLOT_KEYS`] (explicit ports win); else with the slot
-/// `pick` gives (`slots::pick` on the device's address), or dstack's
+/// `pick` gives for the device's state file (`slots::pick` on its address:
+/// the slot it had last time, else the first free one), or dstack's
 /// defaults when it gives none. `pick` runs only for a config that names
 /// none and passes the checks as written; a picked slot the checks refuse
 /// is named in the error.
 pub fn device_config(
     text: &str,
-    pick: impl FnOnce() -> Option<Slot>,
+    pick: impl FnOnce(&Path) -> Option<Slot>,
 ) -> Result<(DeviceConfig, SlotFrom), String> {
     let mut table: toml::Table = match text.parse() {
         Ok(table) => table,
@@ -257,7 +260,7 @@ pub fn device_config(
     if SLOT_KEYS.iter().any(|k| table.contains_key(*k)) {
         return Ok((written, SlotFrom::Config));
     }
-    let Some(slot) = pick() else {
+    let Some(slot) = pick(&written.state_file) else {
         return Ok((written, SlotFrom::Defaults));
     };
     for (key, value) in SLOT_KEYS
@@ -575,11 +578,16 @@ mod tests {
 
     #[test]
     fn a_config_without_ports_takes_the_picked_slot() {
-        let (cfg, from) = device_config(DEVICE, || Some(SLOT_1)).unwrap();
+        let written = DeviceConfig::from_toml(DEVICE).unwrap();
+        let (cfg, from) = device_config(DEVICE, |state| {
+            // The device's slot is kept beside its state (dstack 1.5.0).
+            assert_eq!(state, written.state_file);
+            Some(SLOT_1)
+        })
+        .unwrap();
         assert_eq!(from, SlotFrom::Picked);
         assert_eq!(slot_of(&cfg), SLOT_1);
         // The rest of the config is as written.
-        let written = DeviceConfig::from_toml(DEVICE).unwrap();
         assert_eq!(cfg.name, written.name);
         assert_eq!(cfg.rx, written.rx);
         assert_eq!(cfg.tx, written.tx);
@@ -590,7 +598,7 @@ mod tests {
     fn explicit_ports_are_kept_and_nothing_is_picked() {
         for key in SLOT_KEYS {
             let text = format!("{key} = 7\n{DEVICE}");
-            let (cfg, from) = device_config(&text, || panic!("picked for {key}")).unwrap();
+            let (cfg, from) = device_config(&text, |_| panic!("picked for {key}")).unwrap();
             assert_eq!(from, SlotFrom::Config);
             let written = DeviceConfig::from_toml(&text).unwrap();
             assert_eq!(slot_of(&cfg), slot_of(&written), "{key}");
@@ -599,7 +607,7 @@ mod tests {
 
     #[test]
     fn no_free_slot_keeps_the_stack_s_defaults() {
-        let (cfg, from) = device_config(DEVICE, || None).unwrap();
+        let (cfg, from) = device_config(DEVICE, |_| None).unwrap();
         assert_eq!(from, SlotFrom::Defaults);
         assert_eq!(
             slot_of(&cfg),
@@ -619,7 +627,7 @@ mod tests {
         // would be written by hand.
         let text = format!("rx_port_base = 4456\n{DEVICE}");
         assert!(DeviceConfig::from_toml(&text).is_ok());
-        let e = device_config(&text, || Some(SLOT_1)).unwrap_err();
+        let e = device_config(&text, |_| Some(SLOT_1)).unwrap_err();
         assert!(e.contains("rx_port_base"), "{e}");
         let named = "the free slot picked for it \
                      (arc_port 4441, cmc_port 8801, flows_port 4456, process_id 1): ";
@@ -628,11 +636,11 @@ mod tests {
 
     #[test]
     fn a_broken_config_is_refused_without_a_pick() {
-        let e = device_config("name = ", || panic!("picked")).unwrap_err();
+        let e = device_config("name = ", |_| panic!("picked")).unwrap_err();
         assert!(e.starts_with("device config: "), "{e}");
         // TOML, but not a device config as written: refused before a pick.
         let text = format!("timing = \"fast\"\n{DEVICE}");
-        let e = device_config(&text, || panic!("picked")).unwrap_err();
+        let e = device_config(&text, |_| panic!("picked")).unwrap_err();
         assert!(e.starts_with("device config: "), "{e}");
     }
 
@@ -688,7 +696,7 @@ mod tests {
         // dstack alone refuses the key it does not know ...
         assert!(DeviceConfig::from_toml(&text).is_err());
         // ... device_config takes it out and keeps everything else.
-        let (cfg, from) = device_config(&text, || Some(SLOT_1)).unwrap();
+        let (cfg, from) = device_config(&text, |_| Some(SLOT_1)).unwrap();
         assert_eq!(from, SlotFrom::Picked);
         let written = DeviceConfig::from_toml(DEVICE).unwrap();
         assert_eq!(cfg.name, written.name);
@@ -697,7 +705,7 @@ mod tests {
         assert_eq!(slot_of(&cfg), SLOT_1);
         // With explicit ports too.
         let text = format!("iface = \"Ethernet 3\"\narc_port = 7\n{DEVICE}");
-        let (cfg, from) = device_config(&text, || panic!("picked")).unwrap();
+        let (cfg, from) = device_config(&text, |_| panic!("picked")).unwrap();
         assert_eq!(from, SlotFrom::Config);
         assert_eq!(cfg.arc_port, 7);
     }
@@ -711,7 +719,7 @@ mod tests {
             Ok(crate::kind::Kind::PcOnly),
             "dasio reads it from the same text"
         );
-        let (cfg, _) = device_config(&text, || None).unwrap();
+        let (cfg, _) = device_config(&text, |_| None).unwrap();
         assert_eq!(cfg.name, DeviceConfig::from_toml(DEVICE).unwrap().name);
     }
 
@@ -734,7 +742,7 @@ mod tests {
                 Ok(crate::kind::Kind::Bridge(b)) => assert_eq!(b.converter_taps, Some(48)),
                 other => panic!("{other:?}"),
             }
-            let (cfg, from) = device_config(&text, || Some(SLOT_1)).unwrap();
+            let (cfg, from) = device_config(&text, |_| Some(SLOT_1)).unwrap();
             assert_eq!(from, SlotFrom::Picked);
             assert_eq!(cfg.name, written.name);
             assert_eq!(cfg.rx, written.rx);

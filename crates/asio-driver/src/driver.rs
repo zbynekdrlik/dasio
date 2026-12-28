@@ -530,8 +530,10 @@ unsafe extern "system" fn start(this: *mut c_void) -> ASIOError {
                     if time_info {
                         s.header().note_use(HostUse::TimeInfo);
                     }
-                    s.header().host_attached.store(1, Ordering::Release);
+                    // The id first: the device takes the buffers from an
+                    // app that ended by its id (`Shared::app_ended`).
                     s.set_host_pid(std::process::id());
+                    s.header().host_attached.store(1, Ordering::Release);
                 }
                 ASE_OK
             }

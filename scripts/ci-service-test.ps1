@@ -326,6 +326,8 @@ $otherRun = '"C:\dasio-ci-other\dtray.exe"'
 foreach ($k in $runKey, $runSystem) { if (-not (Test-Path $k)) { New-Item -Path $k | Out-Null } }
 Set-ItemProperty -Path $runSystem -Name "dtray" -Value $wantRun
 Set-ItemProperty -Path $runKey -Name "dtray" -Value $otherRun
+# The rule dasio 1.0.19 to 1.0.24 made for the name service (dasio#372).
+New-NetFirewallRule -Name "dasio-udp-in-dmdns.exe" -DisplayName "dmdns.exe (UDP in)" -Direction Inbound -Action Allow -Protocol UDP -Program (Join-Path $env:ProgramFiles "dstack\dmdns.exe") -Profile Any | Out-Null
 & (Join-Path $Bundle "install.ps1") -Instance $instance -Iface $iface -Config $cfg -Name "ci-asio-dante" -TestClock
 # dasio's data folder: protected from what ProgramData passes down (users
 # may add files and folders there); users read it and change nothing in it.
@@ -361,7 +363,8 @@ if ($hub.app -ne "dmdns" -or $hub.health -ne "ok") { throw "the name service is 
 if ($hub.machine.name -cne $env:COMPUTERNAME.ToLower()) { throw "the name service calls this PC '$($hub.machine.name)'" }
 Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device on the shared name service"
 Write-Output "the shared name service: $((Get-Hub).line)"
-# ... and is let in by the firewall as the device's program is (dasio#372).
+# ... and is let in by the firewall through its own rule: the one an older
+# install.ps1 made for it is gone (dasio#372).
 Assert-ProgramRule $hubExe 1 "after the install"
 # The PC profile check reads the same service: silent while the device is on
 # it, named when it does not run.
@@ -466,7 +469,7 @@ if ($readers -notcontains "BUILTIN\Users") { throw "the shape record cannot be r
 # On its interface's address, its control ports the first free slot (its
 # config names none, dasio#89; nothing else holds slot 0 on the runner).
 Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match "the device's address ip=$([regex]::Escape($ip)) place=" } 20 "the device on its interface's address"
-Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match "the device's control ports: the first slot free on its address arc=4440 cmc=8800 flows=4455 process_id=0" } 20 "the device's picked control ports"
+Wait-Until { (Get-Content (Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log") -ErrorAction SilentlyContinue) -match "the device's control ports: the set it had last time, else the first free on its address arc=4440 cmc=8800 flows=4455 process_id=0" } 20 "the device's picked control ports"
 Start-Sleep -Seconds 2
 $probe = (& $exe probe --instance $instance --seconds 3) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw "probe failed ($LASTEXITCODE):`n$probe" }

@@ -71,7 +71,7 @@ pub fn plan(text: &str) -> Plan {
     match kind {
         Kind::Bridge(_) => Plan::NoDriver,
         Kind::PcOnly => Plan::NoDevice,
-        Kind::Daw => match crate::place::device_config(text, || None) {
+        Kind::Daw => match crate::place::device_config(text, |_| None) {
             Err(e) => Plan::Unreadable(e),
             Ok((cfg, _)) => {
                 // A count too large for u32 is refused with the rest by

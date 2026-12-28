@@ -133,6 +133,24 @@ class CiHeldCase(unittest.TestCase):
 
 
 class RollbackNamesMixedState(unittest.TestCase):
+    def test_an_instance_for_the_pc_only_loses_its_driver_after_it_runs(self):
+        """The rollback puts neither the driver's entry nor dtray's files back: they go once nothing can fail any more."""
+        done = CODE.index("Remove-Item -Recurse -Force $rollback")
+        self.assertGreater(CODE.index("unregister --instance $Instance --all"), done)
+        self.assertEqual(CODE.count("unregister --instance"), 1)
+        after = CODE[done:]
+        gone = after[after.index("if ($pcOnly)") :]
+        for needle in ("$deviceName.device", "dtray-device", "Write-Warning"):
+            self.assertIn(needle, gone)
+        self.assertRegex(CODE, r"\} elseif \(\$deviceName -and -not \$pcOnly\) \{|if \(\$deviceName -and -not \$pcOnly\) \{")
+
+    def test_a_pc_only_the_service_would_refuse_is_refused_before_anything_changes(self):
+        stop = CODE.index("Stop-Service")
+        for needle in ("pc_only beside [bridge]", "pc_only under a table", "pc_only is neither true nor false"):
+            self.assertLess(CODE.index(needle), stop)
+        # TOML's true is lower case.
+        self.assertIn(r"$pcOnly = $line -cmatch '^\s*pc_only\s*=\s*true\s*(#.*)?$'", CODE)
+
     def test_a_rollback_names_the_instances_left_on_the_new_shared_exe(self):
         # the shared dasio.exe is not rolled back: the paused instances it restarted run it
         # only after the shared copy finished; a failed copy left them on the old exe
@@ -550,11 +568,10 @@ class DriverFixDelivery(unittest.TestCase):
         rule = CODE[CODE.index("function Add-ProgramRule") : CODE.index("function Remove-ProgramRule")]
         for part in ("New-NetFirewallRule -ErrorAction Stop", "-Direction Inbound", "-Action Allow", "-Protocol UDP", "-Program $Exe", "-Profile Any"):
             self.assertIn(part, rule)
-        # dasio#372: the shared name service answers for the device, so it is let in too, whether this install brought it
-        # or it was there.
-        hub = CODE.index('\nAdd-ProgramRule (Join-Path $env:ProgramFiles "dstack\\dmdns.exe")')
+        # dasio#372: the shared name service makes its own rule (dstack 1.4.1); the one of an older install goes.
+        hub = CODE.index('Remove-NetFirewallRule -Name "dasio-udp-in-dmdns.exe"')
         self.assertGreater(hub, CODE.index("\nInstall-Hub\n"))
-        self.assertLess(hub, CODE.index("Stop-Service -Name $service"))
+        self.assertEqual(CODE.count("\nAdd-ProgramRule "), 1)
         # A program that went away takes every rule of its own along, a hand-made one too: after a rename, in the
         # rollback of one, and at an uninstall.
         tail = CODE[CODE.index("Remove-Item -Recurse -Force $rollback") :]
