@@ -260,6 +260,7 @@ fn with_a_spare_block_the_slot_is_two_blocks_on() {
 /// clock `t` (one sample per read), and the DAW returns block `answers.0`
 /// once `t` reaches `answers.1`. Its outputs are always 0.5.
 struct Slow {
+    attached: std::sync::atomic::AtomicBool,
     t: Arc<AtomicU64>,
     ack: Arc<AtomicU64>,
     /// Each block published: its seq and the clock then.
@@ -269,7 +270,7 @@ struct Slow {
 
 impl Link for Slow {
     fn attached(&self) -> bool {
-        true
+        self.attached.load(Ordering::Relaxed)
     }
     fn input(&mut self, _half: u32, _ch: usize) -> &mut [i32] {
         &mut []
@@ -302,6 +303,7 @@ fn slow(
     let ack = Arc::new(AtomicU64::new(0));
     let reads = Arc::new(AtomicU64::new(0));
     let link = Slow {
+        attached: std::sync::atomic::AtomicBool::new(true),
         t: Arc::clone(&t),
         ack: Arc::clone(&ack),
         published: Mutex::new(Vec::new()),
@@ -432,6 +434,52 @@ fn an_app_that_stopped_answering_is_not_waited_for_forever() {
     assert_eq!(w[1..9], [10; 8], "the first late blocks are waited for");
     assert_eq!(w[9..], [0; 91], "then none until the app answers again");
     assert_eq!(b.link.late.load(Ordering::Relaxed), 99, "all count late");
+}
+
+#[test]
+fn an_app_that_answers_again_is_waited_for_again() {
+    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
+    let rests = b.rests_counter();
+    waits(&mut b, &t, &reads, 0, 50);
+    assert_eq!(rests.load(Ordering::Relaxed), 1);
+    // Back, one block behind: the next blocks have all their time again.
+    b.link.ack.store(49, Ordering::Release);
+    assert_eq!(waits(&mut b, &t, &reads, 50, 53), [10; 3]);
+    assert_eq!(rests.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn an_answer_in_time_ends_the_count_of_vain_waits() {
+    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
+    waits(&mut b, &t, &reads, 0, 8);
+    // Seven in vain; block 8 is there before it is due.
+    b.link.ack.store(8, Ordering::Release);
+    assert_eq!(waits(&mut b, &t, &reads, 8, 9), [0]);
+    assert_eq!(waits(&mut b, &t, &reads, 9, 17), [10; 8]);
+}
+
+#[test]
+fn an_answer_that_comes_during_the_wait_ends_the_count_too() {
+    // Seven in vain, then block 8's answer comes while it is waited for
+    // (its block starts at 32, the clock says 35).
+    let (mut b, t, reads) = slow(0, 10, 8, 35);
+    waits(&mut b, &t, &reads, 0, 7);
+    assert_eq!(waits(&mut b, &t, &reads, 7, 8)[0], 7, "28 + 1 to 35");
+    let w = waits(&mut b, &t, &reads, 8, 17);
+    assert_eq!(w[1..], [10; 8], "all of the next eight");
+}
+
+#[test]
+fn an_app_that_attaches_anew_has_the_whole_patience() {
+    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
+    waits(&mut b, &t, &reads, 0, 20);
+    b.link.attached.store(false, Ordering::Relaxed);
+    assert_eq!(waits(&mut b, &t, &reads, 20, 21), [0]);
+    b.link.attached.store(true, Ordering::Relaxed);
+    assert_eq!(
+        waits(&mut b, &t, &reads, 21, 30),
+        [10, 10, 10, 10, 10, 10, 10, 10, 0]
+    );
 }
 
 /// A bridge on `Fake` with concealment for 1 output of `frames`.

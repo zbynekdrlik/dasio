@@ -119,6 +119,9 @@ impl Counts {
             driver_missed,
             stale,
             waited,
+            // Runs of blocks the app did not answer in time, after which
+            // the bridge stops waiting (dasio#351); of this serving.
+            wait_rests = current.rests.load(Ordering::Relaxed),
             attached = h.host_attached.load(Ordering::Relaxed),
             blocks = v.blocks,
             pump_late,
