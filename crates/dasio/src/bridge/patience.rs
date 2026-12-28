@@ -14,16 +14,21 @@
 //! for some blocks, the wait goes on as before but yields between its looks,
 //! as dstack's does. A thread of lower priority that is ready on the pump's
 //! processor may then hold it for its slice (1.4 to 1.7 ms measured) and
-//! cost a block; it happens only while the app misses blocks anyway.
+//! cost a block. An app that keeps up never gets there; one at 95 % of its
+//! block period or more, at 64 samples, can before it misses a block.
 
 /// The score from which the wait gives: 8 blocks in a row in vain (5.9 ms at
 /// 64 samples and 96 kHz with a margin of 128, 23.9 ms at 256 with 512).
 pub const LIMIT: u32 = 24;
 
 /// What a wait in vain adds; an answer waited for adds 1, one that was there
-/// takes 1 off. An app that answers every third block in time still
+/// takes 1 off. An app that is in time every second or third block still
 /// reaches the limit; one that is late now and then never does.
 const VAIN: u32 = 3;
+
+/// The score ends here: a wait in vain and an answer in time by turns stay
+/// at the limit or over it.
+const TOP: u32 = LIMIT + VAIN - 1;
 
 /// The score, one per bridge, on the pump's thread.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,7 +56,7 @@ impl Patience {
     }
 
     fn add(&mut self, n: u32) {
-        self.0 = (self.0 + n).min(LIMIT);
+        self.0 = (self.0 + n).min(TOP);
     }
 }
 

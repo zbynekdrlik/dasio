@@ -540,7 +540,7 @@ fn an_answer_that_comes_while_the_wait_gives_is_played() {
     assert_eq!(waited.load(Ordering::Relaxed), 1);
     assert_eq!(b.link.late.load(Ordering::Relaxed), 8);
     assert_eq!(gives.load(Ordering::Relaxed), 1);
-    // The score is at its bound still: the next one gives too.
+    // The score is over the limit still: the next one gives too.
     assert_eq!(waits(&mut b, &t, &reads, 10..11, |_| 100), [Some(true)]);
 }
 
