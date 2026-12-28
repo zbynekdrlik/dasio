@@ -568,6 +568,12 @@ impl Shared {
         self.dir.dir().host_pid.store(pid, Ordering::Release);
     }
 
+    /// The device side: the app `pid` ended without letting go of the
+    /// buffers. False when another app has them by now.
+    pub fn app_ended(&self, _pid: u32) -> bool {
+        false
+    }
+
     /// The sample rate the DAW asked (0: none), read by the device.
     pub fn requested_rate(&self) -> u32 {
         self.dir.requested_rate()

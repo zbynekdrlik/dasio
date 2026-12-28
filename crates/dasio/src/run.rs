@@ -19,6 +19,7 @@ use tracing::{error, info, warn};
 use crate::logfile::{COUNTS_EVERY, Every, STATUS_EVERY};
 use crate::turnaround::{Stamps, Turnaround, free_at, split};
 
+pub mod app_ended;
 mod counts;
 pub(crate) mod profile;
 use profile::ProfileWatch;
