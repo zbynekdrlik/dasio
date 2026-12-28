@@ -1081,6 +1081,33 @@ static void param_nic_thread(void)
     CHECK(p.bad == 1u << PACER_PARAM_NIC_THREAD_PRIORITY);
 }
 
+/* Where a card's thread may run (dasio#24): on every active processor but
+ * the one of the filter's own DPCs and the ones Windows reserves. */
+static void nic_thread_cpus(void)
+{
+    /* mbc: 12 processors, the DPCs on 1, 2-3 reserved for dasio. An
+     * affinity goes before the reservation, so it must not name them. */
+    CHECK(pacer_nic_thread_cpus(0xFFF, 1, 0xC) == 0xFF1);
+    /* Nothing reserved; without RxdCpu the DPCs are on 0. */
+    CHECK(pacer_nic_thread_cpus(0xFFF, 1, 0) == 0xFFD);
+    CHECK(pacer_nic_thread_cpus(0xFFF, 0, 0) == 0xFFE);
+    CHECK(pacer_nic_thread_cpus(0xFFF, 11, 0) == 0x7FF);
+    CHECK(pacer_nic_thread_cpus(~0ull, 63, 0) == ~0ull >> 1);
+    /* The DPCs' processor is reserved too: the threads are off it already,
+     * the mask says the same. */
+    CHECK(pacer_nic_thread_cpus(0xFFF, 2, 0xC) == 0xFF3);
+    /* The DPCs' processor is not among them: nothing to keep off. */
+    CHECK(pacer_nic_thread_cpus(0xFFF, 12, 0) == 0);
+    CHECK(pacer_nic_thread_cpus(0xFFF, 64, 0) == 0);
+    CHECK(pacer_nic_thread_cpus(0xFFF, -1, 0) == 0);
+    CHECK(pacer_nic_thread_cpus(0xFD, 1, 0) == 0);
+    /* None left: the thread stays where it can run. */
+    CHECK(pacer_nic_thread_cpus(0x1, 0, 0) == 0);
+    CHECK(pacer_nic_thread_cpus(0xFFF, 1, 0xFFD) == 0);
+    CHECK(pacer_nic_thread_cpus(0xFFF, 1, ~0ull) == 0);
+    CHECK(pacer_nic_thread_cpus(0, 0, 0) == 0);
+}
+
 /* How many of `n` calls of `thread`, `step` apart from `*now` on, are due. */
 static uint32_t nic_thread_run(struct pacer_nic_threads *s, uint64_t thread, uint64_t *now, uint64_t step, uint32_t n)
 {
@@ -1210,6 +1237,7 @@ int main(void)
 {
     params();
     param_nic_thread();
+    nic_thread_cpus();
     nic_threads();
     classify();
     pacing();

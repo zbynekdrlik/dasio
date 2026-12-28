@@ -17,7 +17,7 @@
 param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500, [string]$StackCpus = '')
 $ErrorActionPreference = 'Stop'
 # Where the PC's profile puts every other program (mbc: CPU 0 is the USB Dante card's alone, dasio#24), else CPUs 0-1.
-$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^others_affinity = "0x([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
+$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^\s*others_affinity\s*=\s*"(?:0[xX])?([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
 $cpus = if ($own) { [Convert]::ToInt64($own.Matches[0].Groups[1].Value, 16) } else { 3 }
 $me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = [IntPtr]$cpus
 $sum = "$Out.sum.txt"

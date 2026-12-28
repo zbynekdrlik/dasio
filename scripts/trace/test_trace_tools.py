@@ -557,9 +557,11 @@ class OwnCpus(unittest.TestCase):
         for name in self.SCRIPTS:
             with self.subTest(script=name):
                 text = (HERE / name).read_text(encoding="utf-8")
-                found = re.search(r"-Pattern '(\^others_affinity[^']*)'", text)
+                found = re.search(r"-Pattern '(\^[^']*others_affinity[^']*)'", text)
                 self.assertIsNotNone(found, "it does not read others_affinity")
                 self.assertEqual("C02", re.search(found.group(1), 'others_affinity = "0xC02"').group(1))
+                for as_the_keeper_reads_it in ('others_affinity="0XC02"', '  others_affinity  =  "C02"'):
+                    self.assertEqual("C02", re.search(found.group(1), as_the_keeper_reads_it).group(1))
                 self.assertIsNone(re.search(found.group(1), 'others_affinity = "{system}"'))
                 self.assertIsNone(re.search(found.group(1), '# others_affinity = "0x3"'))
 

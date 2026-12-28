@@ -30,6 +30,7 @@ static EXT_CALLBACK ktxTimer;
 static KDEFERRED_ROUTINE rxdDpc;
 static VOID rxdDrop(_In_ PMS_FILTER Filter);
 static VOID rxdReadRegistry(_In_ PUNICODE_STRING RegistryPath);
+static VOID reservedReadRegistry(VOID);
 static VOID nicThreadSeen(_In_ PMS_FILTER Filter, _Inout_ PULONG64 Id);
 static VOID nicThreadsRestore(_In_ PMS_FILTER Filter);
 static VOID ktxSetup(_In_ PMS_FILTER Filter, _In_ PNDIS_FILTER_ATTACH_PARAMETERS AttachParameters);
@@ -108,6 +109,7 @@ Return Value:
     // RxdCpu), before any attach applies it; media TX's TxMaxOut and
     // kernel RX's RxRingEnable and NicThreadPriority from the same key.
     rxdReadRegistry(RegistryPath);
+    reservedReadRegistry();
 
     FilterDriverObject = DriverObject;
 
@@ -2291,6 +2293,38 @@ nicThreadRaise(
     return Was;
 }
 
+// Keeps the current thread, one of the card's, off the processor of the
+// filter's own DPCs (pacer_nic_thread_cpus says why). Called under Lock, so
+// the move comes when the thread leaves DISPATCH_LEVEL. Checked again with
+// the priority, which follows a new RxdCpu. Only the thread itself can take
+// this back: after a pause, or without the filter, it keeps the limit
+// until it ends. A thread that NetAdapterCx holds on one processor (a card
+// with receive-side scaling, one thread per queue) is left there.
+static VOID
+nicThreadPlace(
+    _In_ PMS_FILTER Filter,
+    _Inout_ PNIC_THREAD Slot
+    )
+{
+    LONG Cpu = Filter->RxdCpu >= 0 ? Filter->RxdCpu : PACE_DPC_DEFAULT_CPU;
+    KAFFINITY Cpus = (KAFFINITY)pacer_nic_thread_cpus((ULONG64)KeQueryGroupAffinity(0), Cpu, ReservedCpus);
+    KAFFINITY Was;
+
+    if (Cpus == 0)
+    {
+        return;
+    }
+    // Under Lock (DISPATCH_LEVEL) neither call moves the thread yet.
+    Was = KeSetSystemAffinityThreadEx(Cpus);
+    if (Was != 0 && Was != Cpus && Was != Slot->Cpus && (Was & (Was - 1)) == 0)
+    {
+        (VOID)KeSetSystemAffinityThreadEx(Was);
+        return;
+    }
+    Slot->Cpus = Cpus;
+    Filter->NicThreadCpus = (ULONG64)Cpus;
+}
+
 // Whether a raised thread still runs (a wait of zero: up to DISPATCH_LEVEL).
 _Use_decl_annotations_
 BOOLEAN
@@ -2331,9 +2365,13 @@ nicThreadSeen(
         {
             FILTER_ACQUIRE_LOCK(&Filter->Lock, Dispatch);
             // Not after a pause gave it its own priority back.
-            if (Slot->Thread == Thread && nicThreadRaise(Thread) < (KPRIORITY)NicThreadPriority)
+            if (Slot->Thread == Thread)
             {
-                Filter->NicThreadsAgain++;
+                if (nicThreadRaise(Thread) < (KPRIORITY)NicThreadPriority)
+                {
+                    Filter->NicThreadsAgain++;
+                }
+                nicThreadPlace(Filter, Slot);
             }
             FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
         }
@@ -2358,6 +2396,8 @@ nicThreadSeen(
             Ended = Free->Thread;
             ObReferenceObject(Thread);
             Free->Before = nicThreadRaise(Thread);
+            Free->Cpus = 0;
+            nicThreadPlace(Filter, Free);
             Free->Calls = 0;
             Free->Thread = Thread;
             *Id = (ULONG64)(ULONG_PTR)PsGetCurrentThreadId();
@@ -3398,6 +3438,7 @@ ktxDone(
 
 ULONG RxdEnable = 0;
 LONG RxdCpuSetting = -1;
+ULONG64 ReservedCpus = 0;
 ULONG NicThreadPriority = 0;
 ULONG ParamBadSetting = 0;
 
@@ -3570,6 +3611,36 @@ paramRead(
                "dasiopacer: Parameters\\%ws could not be read (0x%08X, not a REG_DWORD?): its default stays\n",
                Names[Which], (ULONG)Status);
     return PACER_PARAM_BAD;
+}
+
+// The processors Windows keeps its own threads off (Session Manager\kernel,
+// ReservedCpuSets, a REG_BINARY mask it reads at boot): dasio's own, by the
+// PC profile. Missing, or not 8 bytes of REG_BINARY: none.
+static VOID
+reservedReadRegistry(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    // The buffer's size goes in; the data's length and type come back before
+    // the data. Data of 4 bytes or less would land in Size and leave Type.
+    struct
+    {
+        LONG    Size;
+        ULONG   Type;
+        ULONG64 Cpus;
+    } Read;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Read, sizeof(Read));
+    Read.Size = (LONG)sizeof(Read);
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK | RTL_QUERY_REGISTRY_REQUIRED;
+    Table[0].Name = L"ReservedCpuSets";
+    Table[0].EntryContext = &Read;
+    Table[0].DefaultType = (REG_BINARY << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"Session Manager\\kernel", Table, NULL, NULL);
+    ReservedCpus = NT_SUCCESS(Status) && Read.Type == REG_BINARY && Read.Size == (LONG)sizeof(Read.Cpus) ? Read.Cpus : 0;
+    DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_INFO_LEVEL, "dasiopacer: ReservedCpuSets 0x%I64X (0x%08X)\n",
+               ReservedCpus, (ULONG)Status);
 }
 
 // RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut,

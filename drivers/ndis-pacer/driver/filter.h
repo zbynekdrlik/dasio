@@ -332,6 +332,7 @@ typedef struct _NIC_THREAD
     PKTHREAD    Thread;
     KPRIORITY   Before;
     ULONG       Calls;
+    KAFFINITY   Cpus;       // the affinity the filter gave it, 0 = none
 } NIC_THREAD, *PNIC_THREAD;
 
 typedef struct _MS_FILTER
@@ -483,6 +484,8 @@ typedef struct _MS_FILTER
     ULONG64                         NicThreadRxId;
     ULONG64                         NicThreadTxId;
     ULONG64                         NicThreadsAgain;
+    // The processors they were last limited to (nicThreadPlace); 0 = none yet.
+    ULONG64                         NicThreadCpus;
 
     // dasio kernel RX (rxring.c): the rings attached to this adapter,
     // under their own lock.
@@ -533,6 +536,9 @@ extern LONG RxdCpuSetting;
 // The priority the card's own threads get (Parameters NicThreadPriority:
 // PACER_NIC_PRIORITY_MIN..MAX, 0 = their own), read at load.
 extern ULONG NicThreadPriority;
+// The processors Windows reserves (ReservedCpuSets), read at load; the
+// card's own threads keep off them too (nicThreadPlace).
+extern ULONG64 ReservedCpus;
 _IRQL_requires_max_(DISPATCH_LEVEL)
 BOOLEAN nicThreadLives(_In_ PKTHREAD Thread);
 // The Parameters values that were there but unreadable or invalid at load (bit per

@@ -38,7 +38,11 @@ to 23; 0 or missing leaves them alone; `install.ps1` writes 16 for a
 NetAdapterCx card unless `-NicThreadPriority` or an earlier install, whose
 values `netcfg -u` deletes, says otherwise) is the priority the filter gives those threads, from inside them: nothing
 outside may. Only for a NetAdapterCx card. `scripts/rxd.ps1 status` shows
-how many are raised and the last one's id on each path.
+how many are raised and the last one's id on each path. The filter also
+keeps them off the processor of its own DPCs (`RxdCpu`), which a transfer
+out of the PC holds for up to 2 ms, and off Windows' `ReservedCpuSets`
+(`NicThreadCpus` in the same status). A thread keeps that limit until it
+ends (a restart of the adapter or of Windows).
 
 **Layout.**
 - `core/` the decisions (classifier, budget queue, kernel RX's parser,

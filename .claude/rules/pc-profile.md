@@ -216,8 +216,9 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   other CPU whenever the first is busy, and a stop of either one stops the card. At once, with no restart: `powercfg
   /setacvalueindex SCHEME_CURRENT SUB_INTSTEER MODE 5` (all on CPU 0; 6 = CPU 1; 0 = default), the same with `/setdcvalueindex`,
   then `/setactive`. Only with the other programs off that CPU does it help: large files stopped the card in 14 of 19 fetches by
-  default, in 2 of 5 with mode 5 alone, in 1 of 9 with mode 5 and `others_affinity` on CPU 1. In a trace (28.12.2026) the moved
-  interrupts and the filter's deferred receive fell on the card's own receive thread on CPU 1: 1.95 ms in one piece instead of 35 µs.
+  default, in 2 of 5 with mode 5 alone, in 1 of 9 with mode 5 and `others_affinity` on CPU 1. It does not end the stops:
+  20 minutes of transfer with the card alone on 0 still had ten of 0.8-1.8 ms (28.12.2026). Those come from the filter's own DPCs
+  (`ndis-pacer.md`, "The card's own threads").
   mbc since 28.12.2026, 08:11 CET (Live closed, zbynekdrlik/smixer#9): the card alone on 0 (both `SettingIndex` 5 in the site
   profile), `others_affinity = "0xC02"` (1, 10, 11), dasio 2-3, smixer's mixer 4-9; what has no sound starts with `/affinity C02`.
   The keeper moves only programs that still run on every CPU: after a change move those on the old mask by hand (or restart).
