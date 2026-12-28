@@ -543,6 +543,27 @@ class DumpOptions(Temp):
                 csw_dump.main([CUT, "40", "56", "--proc", "daw.exe", "--cpus", bad])
 
 
+class OwnCpus(unittest.TestCase):
+    """A script of ours that pins itself reads the PC's profile (dasio#24): on mbc CPU 0 is the USB Dante card's alone."""
+
+    SCRIPTS = ("tone-trigger.ps1", "etl-cut.ps1")
+
+    def test_no_script_has_the_processors_written_in(self):
+        for f in sorted(HERE.glob("*.ps1")):
+            with self.subTest(script=f.name):
+                self.assertIsNone(re.search(r"ProcessorAffinity\s*=\s*\d", f.read_text(encoding="utf-8")))
+
+    def test_the_mask_is_the_profile_s_others_affinity(self):
+        for name in self.SCRIPTS:
+            with self.subTest(script=name):
+                text = (HERE / name).read_text(encoding="utf-8")
+                found = re.search(r"-Pattern '(\^others_affinity[^']*)'", text)
+                self.assertIsNotNone(found, "it does not read others_affinity")
+                self.assertEqual("C02", re.search(found.group(1), 'others_affinity = "0xC02"').group(1))
+                self.assertIsNone(re.search(found.group(1), 'others_affinity = "{system}"'))
+                self.assertIsNone(re.search(found.group(1), '# others_affinity = "0x3"'))
+
+
 class ToneTriggerDefault(unittest.TestCase):
     """The default -Match of tone-trigger.ps1 (dasio#207): which log lines stop a service's trace."""
 
