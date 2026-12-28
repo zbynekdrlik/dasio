@@ -117,6 +117,8 @@ pub struct Bridge<L: Link> {
     waited: Arc<AtomicU64>,
     /// How long it goes on waiting for an app that does not answer.
     patience: Patience,
+    /// What gives the processor away (`yield_now`; the tests count it).
+    give: fn(),
     /// Rests from that wait begun ([`Patience`]).
     rests: Arc<AtomicU64>,
     /// The media start the wait counts from when a processor runs the
@@ -239,6 +241,7 @@ impl<L: Link> Bridge<L> {
             deadline: None,
             waited: Arc::new(AtomicU64::new(0)),
             patience: Patience::default(),
+            give: std::thread::yield_now,
             rests: Arc::new(AtomicU64::new(0)),
             wait_from: WaitFrom::default(),
             conceal: None,

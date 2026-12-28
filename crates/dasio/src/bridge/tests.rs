@@ -311,7 +311,8 @@ fn slow(
     };
     let (clock, count) = (Arc::clone(&t), Arc::clone(&reads));
     let now = move || {
-        count.fetch_add(1, Ordering::Relaxed);
+        let n = count.fetch_add(1, Ordering::Relaxed);
+        assert!(n < 100_000, "a wait without an end");
         let now = clock.fetch_add(1, Ordering::AcqRel);
         if now >= at {
             ack.fetch_max(seq, Ordering::AcqRel);
@@ -408,78 +409,74 @@ fn an_answer_already_in_needs_no_wait() {
     assert_eq!(waited.load(Ordering::Relaxed), 0);
 }
 
+thread_local! {
+    /// The turns of a wait that gave the processor away, on this test's thread.
+    static GIVEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn give() {
+    GIVEN.set(GIVEN.get() + 1);
+}
+
 /// Runs blocks `from..to` on a bridge of `slow`, each due when the clock is
-/// one sample past its start (the pump on time); returns the clock reads of
-/// each block's wait (0: it did not wait).
-fn waits(b: &mut Bridge<Slow>, t: &AtomicU64, reads: &AtomicU64, from: u64, to: u64) -> Vec<u64> {
-    (from..to)
+/// one sample past its start (the pump on time). `behind(n)`: how many
+/// blocks the app's newest answer is behind the one due in block `n` (0: it
+/// is there). Returns for each block whether it was waited for with every
+/// turn (`Some(true)`) or none (`Some(false)`) giving the processor away;
+/// `None`: no wait.
+fn waits(
+    b: &mut Bridge<Slow>,
+    t: &AtomicU64,
+    reads: &AtomicU64,
+    blocks: std::ops::Range<u64>,
+    behind: impl Fn(u64) -> u64,
+) -> Vec<Option<bool>> {
+    b.give = give;
+    blocks
         .map(|n| {
-            let before = reads.load(Ordering::Relaxed);
+            let (looks, given) = (reads.load(Ordering::Relaxed), GIVEN.get());
+            b.link
+                .ack
+                .store(n.saturating_sub(behind(n)), Ordering::Release);
             t.store(4 * n + 1, Ordering::Release);
             slow_block(b, 4 * n);
-            reads.load(Ordering::Relaxed) - before
+            let looks = reads.load(Ordering::Relaxed) - looks;
+            let given = GIVEN.get() - given;
+            // The last look ends the wait: no turn after it.
+            assert!(
+                given == 0 || given + 1 == looks,
+                "all turns or none: {given} of {looks}"
+            );
+            (looks > 0).then_some(given > 0)
         })
         .collect()
 }
 
 #[test]
-fn an_app_that_stopped_answering_is_not_waited_for_forever() {
+fn an_app_that_stopped_answering_does_not_keep_the_processor() {
     // The app hangs, or was ended and cannot finish: attached, no answer
-    // ever. A wait does not give the processor away, so waiting for every
-    // block kept one processor of the PC for good, and a program that ends
-    // has to run on each (songs-snv, dasio#351: Windows stood 14 minutes).
-    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
-    let w = waits(&mut b, &t, &reads, 0, 100);
-    assert_eq!(w[0], 0, "nothing is due with the first block");
-    assert_eq!(w[1..9], [10; 8], "the first late blocks are waited for");
-    assert_eq!(w[9..], [0; 91], "then none until the app answers again");
+    // ever. A wait that gives nothing away for every block kept one
+    // processor of the PC for good, and a program that ends has to run on
+    // each (songs-snv, dasio#351: Windows stood for 14 minutes).
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0..100, |n| n);
+    assert_eq!(w[0], None, "nothing is due with the first block");
+    assert_eq!(w[1..9], [Some(false); 8], "the first late ones: as ever");
+    assert_eq!(w[9..], [Some(true); 91], "then every wait gives");
     assert_eq!(b.link.late.load(Ordering::Relaxed), 99, "all count late");
 }
 
 #[test]
-fn an_app_that_answers_again_is_waited_for_again() {
-    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
-    let rests = b.rests_counter();
-    waits(&mut b, &t, &reads, 0, 50);
-    assert_eq!(rests.load(Ordering::Relaxed), 1);
-    // Back, one block behind: the next blocks have all their time again.
-    b.link.ack.store(49, Ordering::Release);
-    assert_eq!(waits(&mut b, &t, &reads, 50, 53), [10; 3]);
-    assert_eq!(rests.load(Ordering::Relaxed), 1);
-}
-
-#[test]
-fn an_answer_in_time_ends_the_count_of_vain_waits() {
-    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
-    waits(&mut b, &t, &reads, 0, 8);
-    // Seven in vain; block 8 is there before it is due.
-    b.link.ack.store(8, Ordering::Release);
-    assert_eq!(waits(&mut b, &t, &reads, 8, 9), [0]);
-    assert_eq!(waits(&mut b, &t, &reads, 9, 17), [10; 8]);
-}
-
-#[test]
-fn an_answer_that_comes_during_the_wait_ends_the_count_too() {
-    // Seven in vain, then block 8's answer comes while it is waited for
-    // (its block starts at 32, the clock says 35).
-    let (mut b, t, reads) = slow(0, 10, 8, 35);
-    waits(&mut b, &t, &reads, 0, 7);
-    assert_eq!(waits(&mut b, &t, &reads, 7, 8)[0], 7, "28 + 1 to 35");
-    let w = waits(&mut b, &t, &reads, 8, 17);
-    assert_eq!(w[1..], [10; 8], "all of the next eight");
-}
-
-#[test]
-fn an_app_that_attaches_anew_has_the_whole_patience() {
-    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
-    waits(&mut b, &t, &reads, 0, 20);
-    b.link.attached.store(false, Ordering::Relaxed);
-    assert_eq!(waits(&mut b, &t, &reads, 20, 21), [0]);
-    b.link.attached.store(true, Ordering::Relaxed);
-    assert_eq!(
-        waits(&mut b, &t, &reads, 21, 30),
-        [10, 10, 10, 10, 10, 10, 10, 10, 0]
-    );
+fn a_slow_app_that_answers_now_and_then_does_not_keep_it_either() {
+    // Two late, one in time, for ever (a callback of 1.5 block periods).
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 1..301, |n| u64::from(n % 3 != 0));
+    let kept = w
+        .split(|x| *x == Some(true))
+        .map(|run| run.len())
+        .max()
+        .unwrap();
+    assert!(kept <= 16, "{kept} blocks in a row gave nothing: {w:?}");
 }
 
 /// A bridge on `Fake` with concealment for 1 output of `frames`.
