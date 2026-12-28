@@ -67,3 +67,7 @@ paths:
 - A test that starts a device (the e2e test's `dasio run` children inherit the variable) uses 127.0.0.1, never the routed address: on dev1 that put test mDNS on the LAN next to FOH's Dante leg (dasio#127). The one exception is CI's `scripts/ci-service-test.ps1`: it installs the real SCM service (no cargo, so no variable; production refuses loopback) on the runner's routed address, on a GitHub runner's network, outside `mdns_watch`'s window.
 - The Windows CI test job runs the suite under `scripts/mdns_watch.py --require-loopback`: Dante mDNS (`_netaudio`) heard from the runner's routed address fails the job; the devices' announcements on 127.0.0.1 and a control query of its own must be heard.
 - dstack v0.6.165+: `spin_no_yield_tail` (DeviceConfig, default false) stays OFF in every dasio config until dstack says the dstack issue 351 soak passed and flips the default.
+- A stock Dante transmitter can leave out single packets of a flow asked at 4 frames a packet (dstack's default for one whose
+  record names no size): `RX packets missing ... gaps=1 frames=4 socket_drops=0` from one transmitter every few minutes, the
+  other flows clean (FOH 28.12.2026, 12 in 97 minutes; the same at another card, iemmixer issue 175). `rx_fpp_override =
+  { "<its name>" = 8 }` at the top of `device.toml`, no latency change while it fits the playout; then 0 in 4 h 24 min.

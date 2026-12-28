@@ -7,6 +7,8 @@ paths:
 
 # The output watch, its test-tone check and its program-audio splice detector (dasio#207)
 
+- Where the master's pilot tone is counted: the songs PC, inputs 3/4 (since 28.12.2026; mbc before). The tone is a track of
+  its own in the master set, so silence there = ask fohmixer first; breaks inside a hold of `master-live` are that work's.
 - Config: the instance folder's `watch.toml`, never a `device.toml` table
   (dtray refuses unknown keys there):
 
