@@ -455,8 +455,8 @@ pub trait Reader {
     /// dasio#361), or why there is none; read only for a profile naming the
     /// Dante NIC.
     fn mdns_hub(&self) -> Result<String, String>;
-    /// The exe name of every running program, for the same check
-    /// ([`hub`]).
+    /// The exe name of every running program but the instances without a
+    /// device (`crate::kind::with_a_device`), for the same check ([`hub`]).
     fn programs(&self) -> Result<Vec<String>, String>;
     /// Every network interface but a filter driver's, with its link state,
     /// for `single_nic` ([`single_nic`], dasio#26); read only for a profile

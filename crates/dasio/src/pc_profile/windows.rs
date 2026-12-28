@@ -359,7 +359,8 @@ impl Reader for Pc {
     }
 
     fn programs(&self) -> Result<Vec<String>, String> {
-        Ok(snapshot()?.into_iter().map(|(_, exe)| exe).collect())
+        let running = snapshot()?.into_iter().map(|(_, exe)| exe).collect();
+        Ok(crate::kind::with_a_device(running, &instance_configs()))
     }
 
     fn links(&self) -> Result<Vec<super::Link>, String> {
@@ -745,6 +746,19 @@ fn image_path(pid: u32) -> Result<String, String> {
         return Err(format!("its path is unreadable ({err})"));
     }
     Ok(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// The installed instances' device configs; one that does not read is left
+/// out.
+fn instance_configs() -> Vec<String> {
+    let Ok(folders) = std::fs::read_dir(r"C:\ProgramData\dasio") else {
+        return Vec::new();
+    };
+    folders
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().starts_with("instance-"))
+        .filter_map(|f| std::fs::read_to_string(f.path().join("device.toml")).ok())
+        .collect()
 }
 
 /// An ini file as text (UTF-16 with a BOM or 8-bit).

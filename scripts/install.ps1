@@ -349,6 +349,20 @@ function Get-TomlString([string]$Path, [string]$Key) {
     $null
 }
 $deviceName = Get-TomlString $Config "name"
+# An instance that keeps the PC only (`pc_only = true`, dasio#24) has no
+# device: dtray expects none, and no DAW gets a driver. What the service
+# would refuse at every start is refused here.
+$pcOnly = $false
+$inTable = $false
+foreach ($line in Get-Content $Config) {
+    if ($line -match '^\s*\[') { $inTable = $true }
+    if ($line -notmatch '^\s*pc_only\s*=') { continue }
+    if ($inTable) { throw "the config has pc_only under a table: it goes to the top of the file; nothing changed" }
+    if ($line -match '^\s*pc_only\s*=\s*true\s*(#.*)?$') { $pcOnly = $true }
+}
+if ($pcOnly -and (Select-String -LiteralPath $Config -Pattern '^\s*\[bridge\]\s*(#.*)?$' -Quiet)) {
+    throw "the config has pc_only beside [bridge]: an instance without a device bridges nothing; nothing changed"
+}
 if ($deviceName -and $deviceName -match '^dasio-[A-Za-z0-9-]+$') {
     # Already named after the product (iem-snv's dasio-test-1).
     $instExeName = "$deviceName.exe"
@@ -1087,14 +1101,7 @@ if (Test-Path $oldTray) { Move-Item $oldTray "$oldTray.old-$(Get-Date -Format yy
 # named after its Dante device, so a stopped instance shows as expected.
 $devices = Join-Path $env:ProgramData "dstack\devices"
 New-Item -ItemType Directory -Force $devices | Out-Null
-# An instance that keeps the PC only (`pc_only = true`, dasio#24) has no
-# device: dtray expects none, and no DAW gets a driver.
-$pcOnly = Select-String -LiteralPath $Config -Pattern '^\s*pc_only\s*=\s*true\s*(#.*)?$' -Quiet
-if ($pcOnly) {
-    foreach ($old in (Join-Path $devices "$deviceName.device"), (Join-Path $data "dtray-device")) {
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
-    }
-} elseif ($deviceName) {
+if ($deviceName -and -not $pcOnly) {
     New-Item -ItemType File -Force (Join-Path $devices "$deviceName.device") | Out-Null
     Set-Content (Join-Path $data "dtray-device") $deviceName
 }
@@ -1156,13 +1163,7 @@ if (-not $TestClock) {
 $bridge = Select-String -LiteralPath $cfg -Pattern '^\s*\[bridge\]\s*(#.*)?$' -Quiet
 if ($bridge) {
     Write-Output "instance $Instance is a bridge ([bridge] in its config): no dasio ASIO driver registered"
-} elseif ($pcOnly) {
-    $named = @()
-    if ($Name) { $named = @("--name", $Name) }
-    & $exe unregister --instance $Instance @named
-    if ($LASTEXITCODE -ne 0) { throw "unregister failed ($LASTEXITCODE)" }
-    Write-Output "instance $Instance keeps the PC only (pc_only in its config): no Dante device, no dasio ASIO driver"
-} else {
+} elseif (-not $pcOnly) {
     $named = @()
     if ($Name) { $named = @("--name", $Name) }
     & $exe register --instance $Instance --dll (Join-Path $bin "dasio_driver.dll") @named
@@ -1268,6 +1269,19 @@ if ($beforeExe -and ($beforeExe -ne $instExe) -and (Test-Path -LiteralPath $befo
             Write-Output "kept the old binary ${beforeExe}: $(($runners | ForEach-Object { $_.Name }) -join ', ') still run it"
         }
     }
+}
+
+# An instance that keeps the PC only: its device's traces go now that its
+# service runs. The rollback above does not put them back.
+if ($pcOnly) {
+    foreach ($old in (Join-Path $devices "$deviceName.device"), (Join-Path $data "dtray-device")) {
+        if (Test-Path -LiteralPath $old) {
+            try { Remove-Item -LiteralPath $old -Force } catch { Write-Warning "dtray still expects the device: ${old}: $($_.Exception.Message)" }
+        }
+    }
+    & $exe unregister --instance $Instance --all
+    if ($LASTEXITCODE -ne 0) { Write-Warning "the instance's ASIO driver is still listed: unregister failed ($LASTEXITCODE)" }
+    Write-Output "instance $Instance keeps the PC only (pc_only in its config): no Dante device, no dasio ASIO driver"
 }
 
 Write-Output "dasio instance $Instance installed and started ($instExeName)"

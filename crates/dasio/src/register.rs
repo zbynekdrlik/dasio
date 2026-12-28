@@ -73,8 +73,17 @@ pub fn unregister_keys(
 
 /// The keys `unregister --all` removes for instance `n`: its class and every
 /// ASIO entry on the PC that names it, whatever its name.
-pub fn unregister_all_keys(n: u32, _listed: &[(String, String)]) -> Option<Vec<String>> {
-    keys(n, None).map(Vec::from)
+pub fn unregister_all_keys(n: u32, listed: &[(String, String)]) -> Option<Vec<String>> {
+    let guid = braced(&clsid(n)?);
+    let entries = listed
+        .iter()
+        .filter(|(_, g)| g.eq_ignore_ascii_case(&guid))
+        .map(|(name, _)| format!("SOFTWARE\\ASIO\\{name}"));
+    Some(
+        std::iter::once(format!("SOFTWARE\\Classes\\CLSID\\{guid}"))
+            .chain(entries)
+            .collect(),
+    )
 }
 
 #[cfg(windows)]

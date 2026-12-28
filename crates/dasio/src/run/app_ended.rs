@@ -3,6 +3,8 @@
 //! waiting for every block's answer and counted each one late: 3.9 million
 //! in 48 minutes on the songs PC (28.12.2026).
 
+use std::sync::atomic::Ordering;
+
 use shm::Shared;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, HANDLE, WAIT_OBJECT_0,
@@ -18,14 +20,17 @@ pub const LOOKS: u32 = 10;
 /// What is known of the process that has the buffers.
 #[derive(Debug, Default)]
 enum App {
-    /// Nobody, or a process that cannot be opened: never taken for ended.
+    /// Nobody, a process that cannot be opened, or one that ended while
+    /// another app goes on answering: the buffers are left as they are.
     #[default]
     Unknown,
-    /// No process has the id any more.
-    Gone,
     /// The process, its handle open: Windows gives its id to no other one
     /// meanwhile.
     Open(HANDLE),
+    /// It ended when `ack` stood there, `looks` looks ago. Another app that
+    /// started on the instance before may still answer: only an `ack` that
+    /// stands for [`LOOKS`] means that nobody does.
+    Ended { ack: u64, looks: u32 },
 }
 
 /// Watches the process that has the driver's buffers, a look each tick of
@@ -44,15 +49,32 @@ impl AppWatch {
         if pid != self.pid {
             self.close();
             self.pid = pid;
-            self.app = open(pid);
+            self.app = open(pid, shared.header().ack.load(Ordering::Acquire));
         }
-        let ended = match self.app {
-            App::Unknown => false,
-            App::Gone => true,
-            // SAFETY: the handle is open until `close`; no wait.
-            App::Open(h) => unsafe { WaitForSingleObject(h, 0) == WAIT_OBJECT_0 },
-        };
-        (ended && shared.app_ended(pid)).then_some(pid)
+        let now = shared.header().ack.load(Ordering::Acquire);
+        match &mut self.app {
+            App::Unknown => return None,
+            App::Open(h) => {
+                // SAFETY: the handle is open until `close`; no wait.
+                if unsafe { WaitForSingleObject(*h, 0) } == WAIT_OBJECT_0 {
+                    self.close();
+                    self.app = App::Ended { ack: now, looks: 0 };
+                }
+                return None;
+            }
+            App::Ended { ack, .. } if *ack != now => {
+                self.app = App::Unknown;
+                return None;
+            }
+            App::Ended { looks, .. } => {
+                *looks += 1;
+                if *looks < LOOKS {
+                    return None;
+                }
+            }
+        }
+        self.app = App::Unknown;
+        shared.app_ended(pid).then_some(pid)
     }
 
     fn close(&mut self) {
@@ -69,7 +91,7 @@ impl Drop for AppWatch {
     }
 }
 
-fn open(pid: u32) -> App {
+fn open(pid: u32, ack: u64) -> App {
     if pid == 0 {
         return App::Unknown;
     }
@@ -80,7 +102,8 @@ fn open(pid: u32) -> App {
     }
     // SAFETY: no arguments.
     match unsafe { GetLastError() } {
-        ERROR_INVALID_PARAMETER => App::Gone,
+        // No process has the id any more.
+        ERROR_INVALID_PARAMETER => App::Ended { ack, looks: 0 },
         _ => App::Unknown,
     }
 }
