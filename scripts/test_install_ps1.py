@@ -146,8 +146,10 @@ class RollbackNamesMixedState(unittest.TestCase):
 
     def test_a_pc_only_the_service_would_refuse_is_refused_before_anything_changes(self):
         stop = CODE.index("Stop-Service")
-        for needle in ("pc_only beside [bridge]", "pc_only under a table"):
+        for needle in ("pc_only beside [bridge]", "pc_only under a table", "pc_only is neither true nor false"):
             self.assertLess(CODE.index(needle), stop)
+        # TOML's true is lower case.
+        self.assertIn(r"$pcOnly = $line -cmatch '^\s*pc_only\s*=\s*true\s*(#.*)?$'", CODE)
 
     def test_a_rollback_names_the_instances_left_on_the_new_shared_exe(self):
         # the shared dasio.exe is not rolled back: the paused instances it restarted run it

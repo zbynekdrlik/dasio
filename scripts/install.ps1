@@ -358,7 +358,9 @@ foreach ($line in Get-Content $Config) {
     if ($line -match '^\s*\[') { $inTable = $true }
     if ($line -notmatch '^\s*pc_only\s*=') { continue }
     if ($inTable) { throw "the config has pc_only under a table: it goes to the top of the file; nothing changed" }
-    if ($line -match '^\s*pc_only\s*=\s*true\s*(#.*)?$') { $pcOnly = $true }
+    # TOML's own spelling, lower case.
+    $pcOnly = $line -cmatch '^\s*pc_only\s*=\s*true\s*(#.*)?$'
+    if (-not $pcOnly -and $line -cnotmatch '^\s*pc_only\s*=\s*false\s*(#.*)?$') { throw "the config's pc_only is neither true nor false; nothing changed" }
 }
 if ($pcOnly -and (Select-String -LiteralPath $Config -Pattern '^\s*\[bridge\]\s*(#.*)?$' -Quiet)) {
     throw "the config has pc_only beside [bridge]: an instance without a device bridges nothing; nothing changed"
