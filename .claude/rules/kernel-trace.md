@@ -132,6 +132,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   crashed runner (`MultipleInstances IgnoreNew`). The ring role also adds a Windows firewall rule, inbound UDP 39099 only
   (`dasio event trace (UDP 39099)`): the trigger's packets do not reach a SYSTEM task's powershell without it. The installer logs
   what it did to `C:\ProgramData\dasio\tmp\arm-event-trace.txt`.
+- Off means `arm-event-trace.ps1 -Role Ring -Remove` (put it on the PC first, it is not left there). "not armed: 6 saved traces"
+  is not off: the task looks again every 5 min and arms by itself once the saves are gone (FOH 28.12.2026).
 - `trace-run.ps1` loops by itself (what is a hit and what refuses to arm are in `trace-run-lib.ps1`): `event-trace.ps1` (with `-KeepFlag`) / `tone-trigger.ps1` with `-Minutes 1440`. After a run
   to its timeout it starts again at once; a child that ended in under 60 s (a failed start) is followed by 30 s; after a hit it
   waits `-GapMinutes` (10) and no more, so one burst does not save twice. A hit counts only from lines the child wrote in its own run (the
