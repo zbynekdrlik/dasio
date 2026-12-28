@@ -2291,6 +2291,27 @@ nicThreadRaise(
     return Was;
 }
 
+// Keeps the current thread, one of the card's, off the processor of the
+// filter's own DPCs (pacer_nic_thread_cpus says why). Called under Lock, so
+// the move comes when the thread leaves DISPATCH_LEVEL. Checked again with
+// the priority, which follows a new RxdCpu. Only the thread itself can take
+// this back: after a pause, or without the filter, it keeps the limit
+// until it ends. NetAdapterCx sets no affinity on the thread of a card with
+// one queue (USB).
+static VOID
+nicThreadPlace(
+    _In_ PMS_FILTER Filter
+    )
+{
+    LONG Cpu = Filter->RxdCpu >= 0 ? Filter->RxdCpu : PACE_DPC_DEFAULT_CPU;
+
+    Filter->NicThreadCpus = pacer_nic_thread_cpus((ULONG64)KeQueryGroupAffinity(0), Cpu);
+    if (Filter->NicThreadCpus != 0)
+    {
+        (VOID)KeSetSystemAffinityThreadEx((KAFFINITY)Filter->NicThreadCpus);
+    }
+}
+
 // Whether a raised thread still runs (a wait of zero: up to DISPATCH_LEVEL).
 _Use_decl_annotations_
 BOOLEAN
@@ -2331,9 +2352,13 @@ nicThreadSeen(
         {
             FILTER_ACQUIRE_LOCK(&Filter->Lock, Dispatch);
             // Not after a pause gave it its own priority back.
-            if (Slot->Thread == Thread && nicThreadRaise(Thread) < (KPRIORITY)NicThreadPriority)
+            if (Slot->Thread == Thread)
             {
-                Filter->NicThreadsAgain++;
+                if (nicThreadRaise(Thread) < (KPRIORITY)NicThreadPriority)
+                {
+                    Filter->NicThreadsAgain++;
+                }
+                nicThreadPlace(Filter);
             }
             FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
         }
@@ -2358,6 +2383,7 @@ nicThreadSeen(
             Ended = Free->Thread;
             ObReferenceObject(Thread);
             Free->Before = nicThreadRaise(Thread);
+            nicThreadPlace(Filter);
             Free->Calls = 0;
             Free->Thread = Thread;
             *Id = (ULONG64)(ULONG_PTR)PsGetCurrentThreadId();
@@ -2390,6 +2416,7 @@ nicThreadsRestore(
     }
     Filter->NicThreadRxId = 0;
     Filter->NicThreadTxId = 0;
+    Filter->NicThreadCpus = 0;
     FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
     for (i = 0; i < PACER_NIC_THREADS; i++)
     {

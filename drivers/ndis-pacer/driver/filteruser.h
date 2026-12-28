@@ -290,7 +290,7 @@ typedef struct _DASIO_RXD_SET
     LONG            Cpu;
 } DASIO_RXD_SET, *PDASIO_RXD_SET;
 
-#define DASIO_RXD_STATUS_VERSION            4
+#define DASIO_RXD_STATUS_VERSION            5
 typedef struct _DASIO_RXD_STATUS
 {
     ULONG64         Version;
@@ -323,9 +323,14 @@ typedef struct _DASIO_RXD_STATUS
     ULONG64         NicThreadRxId;
     ULONG64         NicThreadTxId;
     ULONG64         NicThreadsAgain;
+    // Version 5: the processors those threads may run on, a bit each: all
+    // but the one of the filter's own DPCs; 0 = not limited (no thread
+    // raised yet).
+    ULONG64         NicThreadCpus;
 } DASIO_RXD_STATUS, *PDASIO_RXD_STATUS;
-// Version 2: 11 fields, version 3: 12, version 4: 17 (rxd.ps1 reads all).
-C_ASSERT(sizeof(DASIO_RXD_STATUS) == 17 * sizeof(ULONG64));
+// Version 2: 11 fields, version 3: 12, version 4: 17, version 5: 18
+// (rxd.ps1 reads all).
+C_ASSERT(sizeof(DASIO_RXD_STATUS) == 18 * sizeof(ULONG64));
 
 // dasio: kernel RX. A ring of SlotCount slots (a power of 2, 64..4096) on
 // the adapter with the given IfIndex, mapped into the calling process.

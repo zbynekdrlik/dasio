@@ -327,6 +327,14 @@ struct pacer_nic_threads {
  * is not counted. */
 int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t now_100ns);
 
+/* Where a card's thread may run: on the `active` processors (a bit each)
+ * without the one of the filter's own DPCs. A transfer out of the PC keeps
+ * those DPCs running there, up to PACER_CHAIN_RUNS in a row; Windows put
+ * the card's receive thread on that processor between two of them, and it
+ * stood still for 1.95 ms (dasio#24). 0 = no limit: the DPCs' processor is
+ * not an active one of these, or it is the only one. */
+uint64_t pacer_nic_thread_cpus(uint64_t active, int32_t dpc_cpu);
+
 /* The bound on media frames out unless TxMaxOut gives a valid one: the
  * value install.ps1 writes (measured on FOH). Media TX is never unbounded:
  * with every slot out Realtek 10.79 failed frames (NDIS_STATUS_RESOURCES

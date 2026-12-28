@@ -483,6 +483,8 @@ typedef struct _MS_FILTER
     ULONG64                         NicThreadRxId;
     ULONG64                         NicThreadTxId;
     ULONG64                         NicThreadsAgain;
+    // The processors they may run on (nicThreadPlace); 0 = not limited.
+    ULONG64                         NicThreadCpus;
 
     // dasio kernel RX (rxring.c): the rings attached to this adapter,
     // under their own lock.

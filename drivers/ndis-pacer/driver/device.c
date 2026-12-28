@@ -566,6 +566,7 @@ FilterDeviceIoControl(
                 Out->NicThreadRxId = pFilter->NicThreadRxId;
                 Out->NicThreadTxId = pFilter->NicThreadTxId;
                 Out->NicThreadsAgain = pFilter->NicThreadsAgain;
+                Out->NicThreadCpus = pFilter->NicThreadCpus;
                 FILTER_RELEASE_LOCK(&pFilter->Lock, bTrue);
                 InfoLength += (ULONG)sizeof(DASIO_RXD_STATUS);
             }

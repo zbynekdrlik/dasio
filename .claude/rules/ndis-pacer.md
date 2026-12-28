@@ -277,6 +277,10 @@ paths:
   wait of the receive thread went from 802 to 120 us, of the send thread from
   703 to 52 us. The swap costs 5 s of sound (`dasio-1` stopped, filter out and
   in); Live stays open.
+- The filter also keeps those threads off `RxdCpu`, its own DPCs' processor (`nicThreadPlace`, `NicThreadCpus` in `rxd.ps1 status`,
+  since 1.0.22). During a transfer out of the PC those DPCs hold it in chains (92 in 1.76 ms), Windows put the receive thread there between
+  two of them, and it stood still for 1.95 ms with any priority (mbc, 28.12.2026). Such a stop in a trace: one long run of the thread
+  with `dasiopacer.sys` DPCs inside it.
 - Never set it for a card on `rt640x64`: that driver completes sends inside
   the sending thread, so a file server's system thread would be raised.
   `install.ps1` refuses it (the driver's file must name NetAdapterCx).

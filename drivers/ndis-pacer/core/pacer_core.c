@@ -567,6 +567,13 @@ int pacer_nic_thread_due(struct pacer_nic_threads *s, uint64_t thread, uint64_t 
     return 1;
 }
 
+uint64_t pacer_nic_thread_cpus(uint64_t active, int32_t dpc_cpu)
+{
+    uint64_t dpc = dpc_cpu >= 0 && dpc_cpu < 64 ? (uint64_t)1 << dpc_cpu : 0;
+
+    return (active & dpc) != 0 ? active & ~dpc : 0;
+}
+
 int32_t pacer_tx_tag(uint32_t word)
 {
     if ((word & ~0x0FFFu) != 0 || word > PACER_TX_VLAN_MAX) {
