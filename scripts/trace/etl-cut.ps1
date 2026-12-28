@@ -10,13 +10,16 @@
 #                                           -StackCpus 6,7: every stack on these CPUs (dasio-stk.wprp: of each sample)
 #   the whole trace:  T,op,pid,tid,startAddr,basePri,name   P,op,pid,parent,image   M,op,pid,base,size,file
 # t is in 100 ns steps from -AtUtc. The summary (-Out + '.sum.txt') has every CPU's event count, bytes and how far
-# back its ring reaches. BelowNormal on CPUs 0-1.
+# back its ring reaches. BelowNormal on the CPUs of the other programs.
 #
 # Call:  powershell -File etl-cut.ps1 -Etl C:\ProgramData\dasio\tmp\csw.etl -Out csw.cut.txt -AtUtc 2026-11-25T01:22:13Z
 # Read the cut with csw_an.py, csw_res.py, csw_smp.py, csw_stk.py, csw_dump.py, csw_dpc.py (same folder).
 param([Parameter(Mandatory)][string]$Etl, [Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$AtUtc, [int]$PreMs = 1500, [int]$PostMs = 500, [string]$StackCpus = '')
 $ErrorActionPreference = 'Stop'
-$me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = 3
+# Where the PC's profile puts every other program (mbc: CPU 0 is the USB Dante card's alone, dasio#24), else CPUs 0-1.
+$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^others_affinity = "0x([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
+$cpus = if ($own) { [Convert]::ToInt64($own.Matches[0].Groups[1].Value, 16) } else { 3 }
+$me = Get-Process -Id $PID; $me.PriorityClass = 'BelowNormal'; $me.ProcessorAffinity = [IntPtr]$cpus
 $sum = "$Out.sum.txt"
 "start $((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $Etl at $AtUtc" | Set-Content $sum
 try {

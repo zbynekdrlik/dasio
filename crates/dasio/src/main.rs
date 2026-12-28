@@ -695,7 +695,9 @@ fn pc_keep(path: &str) -> ExitCode {
     };
     // The system CPUs do not depend on the instance count: placed before
     // the profile loads, so a profile that never loads leaves it placed.
-    log(&place_keeper(Layout::of(cpus, 1).system_mask()));
+    let system_cpus = Layout::of(cpus, 1).system_mask();
+    let mut placed = system_cpus;
+    log(&place_keeper(placed));
     let file = std::path::Path::new(path);
     let mut profile: Option<dasio::pc_profile::Profile> = None;
     let mut stamp = None;
@@ -737,6 +739,12 @@ fn pc_keep(path: &str) -> ExitCode {
                     // not, said once per load.
                     if let Some(l) = keep::others_loaded(&p, system_mask()) {
                         log(&l);
+                    }
+                    let own = system_mask()
+                        .map_or(system_cpus, |all| keep::own_mask(&p, system_cpus, all));
+                    if own != placed {
+                        placed = own;
+                        log(&place_keeper(placed));
                     }
                     profile = Some(p);
                     last_error = None;

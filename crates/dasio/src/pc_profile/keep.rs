@@ -575,6 +575,14 @@ pub fn others(p: &Profile, system: u64) -> Result<Option<u64>, String> {
     }
 }
 
+/// The mask the keeper itself runs on, on a PC whose CPUs are `system` and
+/// whose layout has the system CPUs `layout_system`: where it puts every
+/// other program, so a CPU the profile keeps free (mbc's CPU 0, the USB
+/// Dante card's alone, dasio#24) is free of it too; else the system CPUs.
+pub fn own_mask(p: &Profile, layout_system: u64, system: u64) -> u64 {
+    others(p, system).ok().flatten().unwrap_or(layout_system)
+}
+
 /// What the catch-all sets on a process at `found` on a PC whose CPUs are
 /// `system`: `want`, only while the process runs on every CPU and that
 /// differs. A process on any other mask set its own (Lasso's

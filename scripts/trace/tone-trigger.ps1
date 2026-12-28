@@ -1,6 +1,6 @@
 # dasio#207 (25.11.2026): the stop trigger of a trace on another PC. Run it on the PC whose dasio plays the watched
 # tone. It tails that dasio.log from its end. At the first line that -Match takes, it sends a UDP packet to the
-# PC that records (rec-trace.ps1 listens there on -Port) and ends. On CPUs 0-1 (2-3 are dasio's own). The default -Match is the service's (event-trace.ps1):
+# PC that records (rec-trace.ps1 listens there on -Port) and ends. On the CPUs of the other programs (never dasio's own). The default -Match is the service's (event-trace.ps1):
 # also `a watched output broke` (a host's missed buffer on real program audio, 26.11.2026's sermon), and a loop or a
 # step the hall can hear: `output looped` / `output jumped` with `peak_dbfs` louder than -46 dBFS (-45.x up to 0.0, 27.11.2026;
 # tracing prints `-30.0`, the regex takes `-30` too; a loop at -138.5 dBFS saved a ring on 29.11.2026). An RX stall's cuts (`a watched output was cut while RX packets
@@ -14,7 +14,10 @@ param([Parameter(Mandatory)][string]$To, [int]$Port = 39099, [int]$Minutes = 40,
       [string]$Log = 'C:\ProgramData\dasio\instance-1\dasio.log',
       [string]$Match = 'a watched output broke|a watched test tone broke.*samples=(1|12[0-8]|24[89]|25[0-6]|50[4-9]|51[0-2])\b|(output looped|output jumped).*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)')
 $ErrorActionPreference = 'Stop'
-(Get-Process -Id $PID).ProcessorAffinity = 3
+# Where the PC's profile puts every other program (mbc: CPU 0 is the USB Dante card's alone, dasio#24), else CPUs 0-1.
+$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^others_affinity = "0x([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
+$cpus = if ($own) { [Convert]::ToInt64($own.Matches[0].Groups[1].Value, 16) } else { 3 }
+(Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$cpus
 "start $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Set-Content $Out
 $share = [IO.FileShare]'ReadWrite,Delete'
 $u = New-Object Net.Sockets.UdpClient
