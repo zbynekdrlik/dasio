@@ -140,14 +140,19 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   waited 4 minutes on its "Do you really want to quit?" dialog, and the PC's remote agent was already gone. Arena
   starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
   ran before.
-- **A PC where every new PowerShell hangs** (the songs PC, 24.12.2026: Arena's end hung while it deleted its OpenGL
-  context, and from that second no program could end or properly start). Read it with the agent's calls that start no
-  program: ListProcesses, NetConnections, FileRead, FileList, FileDownload, RegRead, GetSystemInfo, Snapshot. Shell,
-  EventLog, ServiceList, TaskList and App each leave one more hung process and block the agent's desktop lock. dasio's
-  log shows whether its driver is in it: blocks go on = not the sound card. Never judge it over by one good second:
-  it came loose for 10 s after 26 min and hung again. End and restart nothing that still runs, it may not come back.
-  The kernel dump of 17.12.2026 names the lock: Defender's driver KslD (dasio#351). Kernel dumps are read on the PC itself (`cdb`
-  with Microsoft's symbols, SYSTEM task, idle, on the DAW's last CPUs, never while it plays to people), never copied off it.
+- **A PC where no program starts or ends any more** (the songs PC, 24., 25. and 28.12.2026, dasio#351): first look at
+  dasio's counts line. `attached=1` with `ack` standing still and `late` rising by every block = an app that does not
+  answer: it hangs, is being ended and cannot finish, or is gone without letting go (only the driver clears the flag, so
+  a crash leaves the same line on a healthy PC; ListProcesses says which). Before 1.0.23 dasio then kept a processor for
+  itself: the pump waited for each block without yielding, and a closing program with graphics contexts has to run on
+  every processor (`KeFlushQueuedDpcs`) under a lock of the graphics kernel. Cure there: `KillProcess` on
+  `dasio-<device>.exe`; on 28.12. all 86 waiting programs were gone within 2 s, dasio was back in 4 s, no reboot. From
+  1.0.23 the wait yields once the app is behind (`bridge/patience.rs`, `wait_gives` in the counts line).
+  - Read such a PC with the agent's calls that start no program: ListProcesses, NetConnections, FileRead, FileList,
+    FileDownload, RegRead, GetSystemInfo, Snapshot. Shell, EventLog, ServiceList, TaskList and App each leave one more hung
+    process. Windows' event logs are readable as files (`FileDownload` of `winevt\Logs\...evtx`, python-evtx).
+  - Kernel dumps are read on the PC itself (`cdb` with Microsoft's symbols, SYSTEM task, idle, on the DAW's last CPUs, never
+    while it plays to people), never copied off it.
 - **Band Live's long block at a jump (5.3 ms of 7.8) cannot be cleaned out of the set** (FOH, 24.12.2026, dasio#22, eight copies
   measured): not the 30,000 clips of other songs (22.12.), not the tracks' 38,033 automation points, not the time signatures, not three
   quarters of the tempo points. Only a set without any tempo change is about 1 ms faster, and the songs need theirs.
@@ -351,16 +356,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   which starts no process. A key there can belong to a card that is gone.
 - With one graphics card the code does not run: mbc has the same copy in its driver (31.0.21923.11000), takes remote
   calls all day and has no crash dump. FOH has one AMD card, dsg an Intel one. Nothing to change there.
-- **After a program with many graphics contexts is closed on such a PC, no program starts or ends any more for minutes**
-  (songs-snv with Resolume, dasio#351; Windows' `ResourceTimeout` reports of it go back to March 2025). Windows deletes
-  the contexts one by one, and for each one moves the closing thread onto every processor in turn (`KeFlushQueuedDpcs`),
-  holding a lock of the graphics kernel. So the closing program, or anything else, must not hold a processor:
-  - Two dumps, two different things in the way: Defender's driver KslD (17.12.2026, off in the baseline since 1.0.3), and
-    a Resolume that ran elevated in the realtime class (25.12.2026, taken out by the keeper from 1.0.7 on). After both,
-    five closes in a row were clean and a new program started within 0.13 s. Neither is proven as the only cause.
-  - It may end by itself (10 min on 25.12.2026): look first, restart only if it does not.
-  - Before the next try run `recorder.ps1` (work product `songs-hang`): it starts a program every 2 s and writes a live
-    kernel dump when one stands for 10 s.
+- **A thread that never yields on a processor of its own stops Windows as soon as a program with graphics contexts
+  closes** (songs-snv with Resolume, dasio#351): Windows moves the closing thread onto every processor in turn. Proven for
+  28.12.2026; Defender's KslD and Resolume in the realtime class, named before, were both off then and stay off. The
+  `ResourceTimeout` reports from March 2025 on, before dasio was there, stay unexplained. Any new wait in dasio's media
+  threads must yield in the end; a spin "until the deadline" does not when the next block is due by then.
 - **Installing it** (19.12.2026, 41 s plus two reboots). The install itself is the one remote shell work the old driver
   has to bear: nothing else before it, few calls, files through the agent's upload, the reboot right after.
   1. AMD's download answers only with the header `Referer: https://www.amd.com/`. Compare the file with the MD5 on

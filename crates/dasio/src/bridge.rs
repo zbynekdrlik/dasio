@@ -8,7 +8,9 @@
 //! latency already counts W (`latencies`): with a deadline set
 //! ([`Bridge::with_deadline`]) the bridge waits for a missing answer until
 //! then, so the DAW has a block period plus most of W. A missing answer is
-//! silence and a late count. The cost is one block on the way out.
+//! silence and a late count. The cost is one block on the way out. The wait
+//! keeps the processor, until the app is behind for some blocks: then it
+//! yields between its looks (`patience`).
 //!
 //! With concealment ([`Bridge::with_concealment`]), the gap has no steps:
 //! the first late block plays the last played block time-reversed and
@@ -21,6 +23,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dstack_audio_io::{Block, Process};
+
+mod patience;
+use patience::Patience;
 
 /// The DAW side of the shared memory, as the bridge uses it (the mapping on
 /// Windows, a stand-in in the tests).
@@ -110,6 +115,12 @@ pub struct Bridge<L: Link> {
     deadline: Option<(u64, MediaNow)>,
     /// Answers that came in during that wait (late without it).
     waited: Arc<AtomicU64>,
+    /// Whether that wait gives the processor away between its looks.
+    patience: Patience,
+    /// How it does (`yield_now`; the tests count it).
+    give: fn(),
+    /// Blocks waited for that way.
+    gives: Arc<AtomicU64>,
     /// The media start the wait counts from when a processor runs the
     /// bridge inside a longer block (the converted path); unset: the bridge's own
     /// block's start.
@@ -229,6 +240,9 @@ impl<L: Link> Bridge<L> {
             starts: vec![None; spare as usize + 2],
             deadline: None,
             waited: Arc::new(AtomicU64::new(0)),
+            patience: Patience::default(),
+            give: std::thread::yield_now,
+            gives: Arc::new(AtomicU64::new(0)),
             wait_from: WaitFrom::default(),
             conceal: None,
         }
@@ -267,25 +281,42 @@ impl<L: Link> Bridge<L> {
         Arc::clone(&self.waited)
     }
 
+    /// The count of blocks whose wait gave the processor away: the app was
+    /// behind for some blocks ([`patience`]). Shared.
+    pub fn gives_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.gives)
+    }
+
     /// Waits until the DAW returned block `due` or the deadline after
     /// `start` passed (after the [`WaitFrom`] start when one is set: the
     /// device block's, on the converted path); whether it had to wait and the
-    /// answer came.
-    fn wait_for(&self, due: u64, start: Option<u64>) -> bool {
+    /// answer came. For an app that is behind it yields ([`Patience`]).
+    fn wait_for(&mut self, due: u64, start: Option<u64>) -> bool {
         let start = self.wait_from.get().or(start);
         let (Some((offset, now)), Some(start)) = (&self.deadline, start) else {
             return false;
         };
         if self.link.ack() >= due {
+            self.patience.at_once();
             return false;
         }
+        let turn: fn() = if self.patience.gives() {
+            self.gives.fetch_add(1, Ordering::Relaxed);
+            self.give
+        } else {
+            std::hint::spin_loop
+        };
         let until = start + offset;
         while self.link.ack() < due {
             match now() {
-                Some(t) if t < until => std::hint::spin_loop(),
-                _ => return false,
+                Some(t) if t < until => turn(),
+                _ => {
+                    self.patience.in_vain();
+                    return false;
+                }
             }
         }
+        self.patience.waited();
         true
     }
 
@@ -357,6 +388,7 @@ impl<L: Link> Process for Bridge<L> {
     #[cfg_attr(dasio_rtsan, sanitize(realtime = "nonblocking"))]
     fn process(&mut self, block: &mut Block<'_>) {
         if !self.link.attached() {
+            self.patience = Patience::default();
             if let Some(c) = self.conceal.as_mut() {
                 c.detached();
             }

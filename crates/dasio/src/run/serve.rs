@@ -42,6 +42,9 @@ pub(super) struct Current {
     pub latency: (u32, u32),
     pub stale: Arc<AtomicU64>,
     pub waited: Arc<AtomicU64>,
+    /// Blocks the bridge waited for giving its processor away: the app
+    /// was behind (dasio#351).
+    pub wait_gives: Arc<AtomicU64>,
 }
 
 /// A running serving.
@@ -163,6 +166,7 @@ impl Base<'_> {
         .with_concealment(self.engine_tx.len(), shape.block as usize);
         let stale = bridge.stale_counter();
         let waited = bridge.waited_counter();
+        let wait_gives = bridge.gives_counter();
         let wait_from = bridge.wait_from();
         let (processor, counters) = Served::new(
             bridge,
@@ -233,6 +237,7 @@ impl Base<'_> {
                 latency,
                 stale,
                 waited,
+                wait_gives,
             },
             counters,
             stop,

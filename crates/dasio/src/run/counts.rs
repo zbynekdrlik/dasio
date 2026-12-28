@@ -119,6 +119,9 @@ impl Counts {
             driver_missed,
             stale,
             waited,
+            // Blocks waited for while the app was behind for long, giving
+            // the processor away (dasio#351); of this serving, not split.
+            wait_gives = current.wait_gives.load(Ordering::Relaxed),
             attached = h.host_attached.load(Ordering::Relaxed),
             blocks = v.blocks,
             pump_late,

@@ -260,6 +260,7 @@ fn with_a_spare_block_the_slot_is_two_blocks_on() {
 /// clock `t` (one sample per read), and the DAW returns block `answers.0`
 /// once `t` reaches `answers.1`. Its outputs are always 0.5.
 struct Slow {
+    attached: std::sync::atomic::AtomicBool,
     t: Arc<AtomicU64>,
     ack: Arc<AtomicU64>,
     /// Each block published: its seq and the clock then.
@@ -269,7 +270,7 @@ struct Slow {
 
 impl Link for Slow {
     fn attached(&self) -> bool {
-        true
+        self.attached.load(Ordering::Relaxed)
     }
     fn input(&mut self, _half: u32, _ch: usize) -> &mut [i32] {
         &mut []
@@ -302,6 +303,7 @@ fn slow(
     let ack = Arc::new(AtomicU64::new(0));
     let reads = Arc::new(AtomicU64::new(0));
     let link = Slow {
+        attached: std::sync::atomic::AtomicBool::new(true),
         t: Arc::clone(&t),
         ack: Arc::clone(&ack),
         published: Mutex::new(Vec::new()),
@@ -309,7 +311,8 @@ fn slow(
     };
     let (clock, count) = (Arc::clone(&t), Arc::clone(&reads));
     let now = move || {
-        count.fetch_add(1, Ordering::Relaxed);
+        let n = count.fetch_add(1, Ordering::Relaxed);
+        assert!(n < 100_000, "a wait without an end");
         let now = clock.fetch_add(1, Ordering::AcqRel);
         if now >= at {
             ack.fetch_max(seq, Ordering::AcqRel);
@@ -404,6 +407,163 @@ fn an_answer_already_in_needs_no_wait() {
     assert_eq!(out, vec![0.5; 4]);
     assert_eq!(reads.load(Ordering::Relaxed), 0);
     assert_eq!(waited.load(Ordering::Relaxed), 0);
+}
+
+thread_local! {
+    /// The turns of a wait that gave the processor away, on this test's thread.
+    static GIVEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn give() {
+    GIVEN.set(GIVEN.get() + 1);
+}
+
+/// Runs blocks `from..to` on a bridge of `slow`, each due when the clock is
+/// one sample past its start (the pump on time). `behind(n)`: how many
+/// blocks the app's newest answer is behind the one due in block `n` (0: it
+/// is there). Returns for each block whether it was waited for with every
+/// turn (`Some(true)`) or none (`Some(false)`) giving the processor away;
+/// `None`: no wait.
+fn waits(
+    b: &mut Bridge<Slow>,
+    t: &AtomicU64,
+    reads: &AtomicU64,
+    blocks: std::ops::Range<u64>,
+    behind: impl Fn(u64) -> u64,
+) -> Vec<Option<bool>> {
+    b.give = give;
+    blocks
+        .map(|n| {
+            let (looks, given) = (reads.load(Ordering::Relaxed), GIVEN.get());
+            b.link
+                .ack
+                .store(n.saturating_sub(behind(n)), Ordering::Release);
+            t.store(4 * n + 1, Ordering::Release);
+            slow_block(b, 4 * n);
+            let looks = reads.load(Ordering::Relaxed) - looks;
+            let given = GIVEN.get() - given;
+            // The look that finds the deadline gone has no turn after it.
+            assert!(
+                given == 0 || looks - given <= 1,
+                "all turns or none: {given} of {looks}"
+            );
+            (looks > 0).then_some(given > 0)
+        })
+        .collect()
+}
+
+#[test]
+fn an_app_that_stopped_answering_does_not_keep_the_processor() {
+    // The app hangs, or was ended and cannot finish: attached, no answer
+    // ever. A wait that gives nothing away for every block kept one
+    // processor of the PC for good, and a program that ends has to run on
+    // each (songs-snv, dasio#351: Windows stood for 14 minutes).
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0..100, |n| n);
+    assert_eq!(w[0], None, "nothing is due with the first block");
+    assert_eq!(w[1..9], [Some(false); 8], "the first late ones: as ever");
+    assert_eq!(w[9..], [Some(true); 91], "then every wait gives");
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 99, "all count late");
+}
+
+#[test]
+fn a_slow_app_that_answers_now_and_then_does_not_keep_it_either() {
+    // Two late, one in time, for ever (a callback of 1.5 block periods).
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0..300, |n| u64::from(n % 3 != 0));
+    let kept = w
+        .split(|x| *x == Some(true))
+        .map(|run| run.len())
+        .max()
+        .unwrap();
+    assert_eq!(kept, 16, "blocks in a row gave nothing: {w:?}");
+    let given = w.iter().filter(|x| **x == Some(true)).count();
+    assert_eq!(given, 190, "every late one after them");
+}
+
+#[test]
+fn an_app_late_and_in_time_by_turns_does_not_keep_it() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0..200, |n| n % 2);
+    assert_eq!(w[..25].iter().filter(|x| **x == Some(true)).count(), 0);
+    let late: Vec<_> = w[25..].iter().step_by(2).collect();
+    assert!(late.iter().all(|x| **x == Some(true)), "{late:?}");
+}
+
+#[test]
+fn a_run_of_answers_that_all_had_to_be_waited_for_gives_too() {
+    // Each answer comes four clock steps into its block's wait: none late,
+    // but the pump is behind all the time.
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let ack = Arc::clone(&b.link.ack);
+    let clock = Arc::clone(&t);
+    b.deadline = Some((
+        10,
+        Box::new(move || {
+            let now = clock.fetch_add(1, Ordering::AcqRel);
+            if now % 4 == 0 {
+                ack.store(now / 4 - 1, Ordering::Release);
+            }
+            reads.fetch_add(1, Ordering::Relaxed);
+            Some(now)
+        }),
+    ));
+    b.give = give;
+    let given: Vec<bool> = (0..30)
+        .map(|n| {
+            let before = GIVEN.get();
+            t.store(4 * n + 1, Ordering::Release);
+            slow_block(&mut b, 4 * n);
+            GIVEN.get() > before
+        })
+        .collect();
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 0, "none is late");
+    assert_eq!(given.iter().position(|g| *g), Some(25), "{given:?}");
+    assert!(given[25..].iter().all(|g| *g), "{given:?}");
+}
+
+#[test]
+fn what_gives_the_processor_away_is_the_system_s_yield() {
+    let (b, ..) = slow(0, 10, 0, 0);
+    let yields: fn() = std::thread::yield_now;
+    assert!(std::ptr::fn_addr_eq(b.give, yields));
+}
+
+#[test]
+fn an_answer_that_comes_while_the_wait_gives_is_played() {
+    // Eight in vain (the last wait ends at clock 42), then the answer comes
+    // at 44, inside the wait of the block that starts at 36.
+    let (mut b, t, reads) = slow(0, 10, 9, 44);
+    let (gives, waited) = (b.gives_counter(), b.waited_counter());
+    let w = waits(&mut b, &t, &reads, 0..10, |_| 100);
+    assert_eq!(w[9], Some(true));
+    assert_eq!(waited.load(Ordering::Relaxed), 1);
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 8);
+    assert_eq!(gives.load(Ordering::Relaxed), 1);
+    // The score is over the limit still: the next one gives too.
+    assert_eq!(waits(&mut b, &t, &reads, 10..11, |_| 100), [Some(true)]);
+}
+
+#[test]
+fn an_app_that_is_back_in_time_is_waited_for_as_ever() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    waits(&mut b, &t, &reads, 0..50, |n| n);
+    assert_eq!(waits(&mut b, &t, &reads, 50..53, |_| 0), [None; 3]);
+    assert_eq!(waits(&mut b, &t, &reads, 53..54, |_| 1), [Some(false)]);
+}
+
+#[test]
+fn an_app_that_attaches_anew_starts_without_a_score() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    waits(&mut b, &t, &reads, 0..20, |n| n);
+    b.link.attached.store(false, Ordering::Relaxed);
+    assert_eq!(waits(&mut b, &t, &reads, 20..21, |n| n), [None]);
+    b.link.attached.store(true, Ordering::Relaxed);
+    assert_eq!(
+        waits(&mut b, &t, &reads, 21..29, |n| n),
+        [Some(false); 8],
+        "all of the first eight"
+    );
 }
 
 /// A bridge on `Fake` with concealment for 1 output of `frames`.
