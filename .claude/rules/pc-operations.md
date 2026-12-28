@@ -136,6 +136,12 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   in every bundle). It runs `quit-live.ps1` first, which closes each Live window like the X button and never kills.
   Exit 2 = Live shows its save dialog: answer it by the save rule (Don't Save after tests), then run again.
   Never a bare `Restart-Computer` / `shutdown` while a Live runs (owner 6.12.2026: a repeated fail).
+- **Work in the band's or the master's Ableton only under dcontroller's lock for it** (owner 28.12.2026, dasio#382):
+  close, start, drive, a load test with songs, and any install or restart of the PC they run on (that one takes both).
+  `DCONTROLLER_URL=… scripts/work_lock.py --reason "…" --minutes N band-live master-live -- <command>` takes them, stops
+  the command when a person or an event takes one, and gives them back; `--held band-live && <step>` for a step by hand,
+  `--wait-free MINUTES band-live` to wait. The lock says who may work there, not that the set is saved: before a close
+  without saving, a written word that nothing of the engineer's is lost by it.
 - **Close Resolume Arena before a reboot** (the songs PC, 19.12.2026): with a composition running, `shutdown /r`
   waited 4 minutes on its "Do you really want to quit?" dialog, and the PC's remote agent was already gone. Arena
   starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
