@@ -2302,7 +2302,8 @@ nicThreadRaise(
 // with receive-side scaling, one thread per queue) is left there.
 static VOID
 nicThreadPlace(
-    _In_ PMS_FILTER Filter
+    _In_ PMS_FILTER Filter,
+    _Inout_ PNIC_THREAD Slot
     )
 {
     LONG Cpu = Filter->RxdCpu >= 0 ? Filter->RxdCpu : PACE_DPC_DEFAULT_CPU;
@@ -2315,11 +2316,12 @@ nicThreadPlace(
     }
     // Under Lock (DISPATCH_LEVEL) neither call moves the thread yet.
     Was = KeSetSystemAffinityThreadEx(Cpus);
-    if (Was != 0 && Was != Cpus && (Was & (Was - 1)) == 0)
+    if (Was != 0 && Was != Cpus && Was != Slot->Cpus && (Was & (Was - 1)) == 0)
     {
         (VOID)KeSetSystemAffinityThreadEx(Was);
         return;
     }
+    Slot->Cpus = Cpus;
     Filter->NicThreadCpus = (ULONG64)Cpus;
 }
 
@@ -2369,7 +2371,7 @@ nicThreadSeen(
                 {
                     Filter->NicThreadsAgain++;
                 }
-                nicThreadPlace(Filter);
+                nicThreadPlace(Filter, Slot);
             }
             FILTER_RELEASE_LOCK(&Filter->Lock, Dispatch);
         }
@@ -2394,7 +2396,8 @@ nicThreadSeen(
             Ended = Free->Thread;
             ObReferenceObject(Thread);
             Free->Before = nicThreadRaise(Thread);
-            nicThreadPlace(Filter);
+            Free->Cpus = 0;
+            nicThreadPlace(Filter, Free);
             Free->Calls = 0;
             Free->Thread = Thread;
             *Id = (ULONG64)(ULONG_PTR)PsGetCurrentThreadId();
@@ -3612,29 +3615,30 @@ paramRead(
 
 // The processors Windows keeps its own threads off (Session Manager\kernel,
 // ReservedCpuSets, a REG_BINARY mask it reads at boot): dasio's own, by the
-// PC profile. Missing, or of another size or type: none.
+// PC profile. Missing, or not 8 bytes of REG_BINARY: none.
 static VOID
 reservedReadRegistry(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE Table[2];
-    // More than 4 bytes of data need the buffer's size, negative, in its
-    // first LONG; the value then overwrites it.
-    union
+    // The buffer's size goes in; the data's length and type come back before
+    // the data. Data of 4 bytes or less would land in Size and leave Type.
+    struct
     {
         LONG    Size;
+        ULONG   Type;
         ULONG64 Cpus;
     } Read;
     NTSTATUS Status;
 
-    Read.Cpus = 0;
-    Read.Size = -(LONG)sizeof(Read);
+    RtlZeroMemory(&Read, sizeof(Read));
+    Read.Size = (LONG)sizeof(Read);
     RtlZeroMemory(Table, sizeof(Table));
     Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK | RTL_QUERY_REGISTRY_REQUIRED;
     Table[0].Name = L"ReservedCpuSets";
     Table[0].EntryContext = &Read;
     Table[0].DefaultType = (REG_BINARY << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
     Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"Session Manager\\kernel", Table, NULL, NULL);
-    ReservedCpus = NT_SUCCESS(Status) ? Read.Cpus : 0;
+    ReservedCpus = NT_SUCCESS(Status) && Read.Type == REG_BINARY && Read.Size == (LONG)sizeof(Read.Cpus) ? Read.Cpus : 0;
     DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_INFO_LEVEL, "dasiopacer: ReservedCpuSets 0x%I64X (0x%08X)\n",
                ReservedCpus, (ULONG)Status);
 }

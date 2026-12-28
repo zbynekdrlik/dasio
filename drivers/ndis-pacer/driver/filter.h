@@ -332,6 +332,7 @@ typedef struct _NIC_THREAD
     PKTHREAD    Thread;
     KPRIORITY   Before;
     ULONG       Calls;
+    KAFFINITY   Cpus;       // the affinity the filter gave it, 0 = none
 } NIC_THREAD, *PNIC_THREAD;
 
 typedef struct _MS_FILTER
