@@ -11,6 +11,10 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
+/// The looks without an answer after the app's process ended (1 s) before
+/// the buffers are nobody's.
+pub const LOOKS: u32 = 10;
+
 /// What is known of the process that has the buffers.
 #[derive(Debug, Default)]
 enum App {

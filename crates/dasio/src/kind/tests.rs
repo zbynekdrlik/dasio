@@ -61,6 +61,28 @@ fn pc_only_is_refused_as_anything_else_and_beside_a_bridge() {
 }
 
 #[test]
+fn an_instance_for_the_pc_only_is_no_device_for_the_name_service() {
+    let programs = || -> Vec<String> {
+        ["dasio-a-snv.exe", "Dasio-B.exe", "dasio-keep.exe", "x.exe"]
+            .map(String::from)
+            .to_vec()
+    };
+    let config = |name: &str, pc_only: bool| format!("pc_only = {pc_only}\nname = \"{name}\"\n");
+    assert_eq!(
+        with_a_device(programs(), &[config("a-snv", true), config("b", false)]),
+        ["Dasio-B.exe", "dasio-keep.exe", "x.exe"]
+    );
+    // A device named after the product keeps its name, as install.ps1 names it.
+    assert_eq!(
+        with_a_device(programs(), &[config("dasio-b", true)]),
+        ["dasio-a-snv.exe", "dasio-keep.exe", "x.exe"]
+    );
+    // A config that does not read hides nothing.
+    let unread = ["pc_only = true".into(), "pc_only = tru".into()];
+    assert_eq!(with_a_device(programs(), &unread), programs());
+}
+
+#[test]
 fn the_bridge_table_reads_as_written() {
     assert_eq!(
         bridge_of(FULL),

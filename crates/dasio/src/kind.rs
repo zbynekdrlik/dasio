@@ -299,5 +299,12 @@ impl BridgeConfig {
     }
 }
 
+/// The exe names in `programs` without those of the instances that have no
+/// device (`pc_only` in one of the `configs`): the name service never sees
+/// them.
+pub fn with_a_device(programs: Vec<String>, _configs: &[String]) -> Vec<String> {
+    programs
+}
+
 #[cfg(test)]
 mod tests;

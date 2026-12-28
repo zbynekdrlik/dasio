@@ -4,7 +4,7 @@
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 
-use dasio::run::app_ended::AppWatch;
+use dasio::run::app_ended::{AppWatch, LOOKS};
 use shm::{Shape, Shared};
 
 fn app() -> Child {
@@ -24,6 +24,31 @@ fn attached(device: &Shared) -> bool {
     device.header().host_attached.load(Ordering::Acquire) != 0
 }
 
+/// The first thing `watch` sees in the looks it takes to be sure, no block
+/// answered meanwhile.
+fn seen(watch: &mut AppWatch, device: &Shared) -> Option<u32> {
+    (0..=LOOKS).find_map(|_| watch.look(device))
+}
+
+#[test]
+fn an_app_that_still_answers_keeps_the_buffers_when_another_one_ended() {
+    // Two apps on one instance: the second one's id stands over the first's.
+    let device = Shared::create(84, Shape::new(1, 1, 32).unwrap(), 96_000, (56, 40)).unwrap();
+    let driver = Shared::open(84).unwrap();
+    let mut watch = AppWatch::default();
+    let mut second = app();
+    attach(&driver, second.id());
+    second.kill().unwrap();
+    second.wait().unwrap();
+    for block in 1..=3 * u64::from(LOOKS) {
+        driver.header().ack.store(block, Ordering::Release);
+        assert_eq!(watch.look(&device), None);
+    }
+    // Then it loads a set: no answer for a while, and it still has them.
+    assert_eq!(seen(&mut watch, &device), None);
+    assert!(attached(&device));
+}
+
 #[test]
 fn an_app_ended_by_force_no_longer_has_the_buffers() {
     let device = Shared::create(81, Shape::new(1, 1, 32).unwrap(), 96_000, (56, 40)).unwrap();
@@ -36,7 +61,7 @@ fn an_app_ended_by_force_no_longer_has_the_buffers() {
     assert!(attached(&device), "it runs");
     app.kill().unwrap();
     app.wait().unwrap();
-    assert_eq!(watch.look(&device), Some(app.id()));
+    assert_eq!(seen(&mut watch, &device), Some(app.id()));
     assert!(!attached(&device));
     assert_eq!(device.host_pid(), 0);
     assert_eq!(watch.look(&device), None, "told once");
@@ -53,7 +78,7 @@ fn an_app_that_ended_before_the_first_look_is_seen_too() {
     // Its handle closed: the id is no process's any more.
     drop(app);
     attach(&driver, pid);
-    assert_eq!(AppWatch::default().look(&device), Some(pid));
+    assert_eq!(seen(&mut AppWatch::default(), &device), Some(pid));
     assert!(!attached(&device));
 }
 

@@ -133,6 +133,22 @@ class CiHeldCase(unittest.TestCase):
 
 
 class RollbackNamesMixedState(unittest.TestCase):
+    def test_an_instance_for_the_pc_only_loses_its_driver_after_it_runs(self):
+        """The rollback puts neither the driver's entry nor dtray's files back: they go once nothing can fail any more."""
+        done = CODE.index("Remove-Item -Recurse -Force $rollback")
+        self.assertGreater(CODE.index("unregister --instance $Instance --all"), done)
+        self.assertEqual(CODE.count("unregister --instance"), 1)
+        after = CODE[done:]
+        gone = after[after.index("if ($pcOnly)") :]
+        for needle in ("$deviceName.device", "dtray-device", "Write-Warning"):
+            self.assertIn(needle, gone)
+        self.assertRegex(CODE, r"\} elseif \(\$deviceName -and -not \$pcOnly\) \{|if \(\$deviceName -and -not \$pcOnly\) \{")
+
+    def test_a_pc_only_the_service_would_refuse_is_refused_before_anything_changes(self):
+        stop = CODE.index("Stop-Service")
+        for needle in ("pc_only beside [bridge]", "pc_only under a table"):
+            self.assertLess(CODE.index(needle), stop)
+
     def test_a_rollback_names_the_instances_left_on_the_new_shared_exe(self):
         # the shared dasio.exe is not rolled back: the paused instances it restarted run it
         # only after the shared copy finished; a failed copy left them on the old exe
