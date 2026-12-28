@@ -816,10 +816,11 @@ function Remove-ProgramRule([string]$Exe) {
 }
 # Before the stop: a failure here changes nothing on the instance.
 Add-ProgramRule (Join-Path $bin $instExeName)
-# The name service answers for the device: without a rule it heard others only
-# for a while after its own questions, and the device was missing for whoever
-# looked in between (dasio#372). The rule stays at an uninstall, as dmdns does.
-Add-ProgramRule (Join-Path $env:ProgramFiles "dstack\dmdns.exe")
+# The name service makes a rule of its own since dstack 1.4.1: the one this
+# script made for it before (dasio#372) goes.
+if (Get-NetFirewallRule -Name "dasio-udp-in-dmdns.exe" -ErrorAction SilentlyContinue) {
+    Remove-NetFirewallRule -Name "dasio-udp-in-dmdns.exe" -ErrorAction Stop
+}
 
 $installed = Join-Path $env:ProgramFiles "dasio\dasio.exe"
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) {

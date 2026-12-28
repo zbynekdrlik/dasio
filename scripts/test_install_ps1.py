@@ -568,11 +568,10 @@ class DriverFixDelivery(unittest.TestCase):
         rule = CODE[CODE.index("function Add-ProgramRule") : CODE.index("function Remove-ProgramRule")]
         for part in ("New-NetFirewallRule -ErrorAction Stop", "-Direction Inbound", "-Action Allow", "-Protocol UDP", "-Program $Exe", "-Profile Any"):
             self.assertIn(part, rule)
-        # dasio#372: the shared name service answers for the device, so it is let in too, whether this install brought it
-        # or it was there.
-        hub = CODE.index('\nAdd-ProgramRule (Join-Path $env:ProgramFiles "dstack\\dmdns.exe")')
+        # dasio#372: the shared name service makes its own rule (dstack 1.4.1); the one of an older install goes.
+        hub = CODE.index('Remove-NetFirewallRule -Name "dasio-udp-in-dmdns.exe"')
         self.assertGreater(hub, CODE.index("\nInstall-Hub\n"))
-        self.assertLess(hub, CODE.index("Stop-Service -Name $service"))
+        self.assertEqual(CODE.count("\nAdd-ProgramRule "), 1)
         # A program that went away takes every rule of its own along, a hand-made one too: after a rename, in the
         # rollback of one, and at an uninstall.
         tail = CODE[CODE.index("Remove-Item -Recurse -Force $rollback") :]

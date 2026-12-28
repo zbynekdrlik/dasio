@@ -326,6 +326,8 @@ $otherRun = '"C:\dasio-ci-other\dtray.exe"'
 foreach ($k in $runKey, $runSystem) { if (-not (Test-Path $k)) { New-Item -Path $k | Out-Null } }
 Set-ItemProperty -Path $runSystem -Name "dtray" -Value $wantRun
 Set-ItemProperty -Path $runKey -Name "dtray" -Value $otherRun
+# The rule dasio 1.0.19 to 1.0.24 made for the name service (dasio#372).
+New-NetFirewallRule -Name "dasio-udp-in-dmdns.exe" -DisplayName "dmdns.exe (UDP in)" -Direction Inbound -Action Allow -Protocol UDP -Program (Join-Path $env:ProgramFiles "dstack\dmdns.exe") -Profile Any | Out-Null
 & (Join-Path $Bundle "install.ps1") -Instance $instance -Iface $iface -Config $cfg -Name "ci-asio-dante" -TestClock
 # dasio's data folder: protected from what ProgramData passes down (users
 # may add files and folders there); users read it and change nothing in it.
@@ -361,7 +363,8 @@ if ($hub.app -ne "dmdns" -or $hub.health -ne "ok") { throw "the name service is 
 if ($hub.machine.name -cne $env:COMPUTERNAME.ToLower()) { throw "the name service calls this PC '$($hub.machine.name)'" }
 Wait-Until { (Get-Hub).apps -contains "dasio-test-device" } 20 "the device on the shared name service"
 Write-Output "the shared name service: $((Get-Hub).line)"
-# ... and is let in by the firewall as the device's program is (dasio#372).
+# ... and is let in by the firewall through its own rule: the one an older
+# install.ps1 made for it is gone (dasio#372).
 Assert-ProgramRule $hubExe 1 "after the install"
 # The PC profile check reads the same service: silent while the device is on
 # it, named when it does not run.
