@@ -5,7 +5,7 @@
 use super::*;
 use crate::pc_profile::keep::{
     GRACE_MS, NEVER, Processes, SHOWN, Seen, age_ms, catch_all_takes, dasio_exe, others,
-    others_line, others_loaded, others_problem, others_wanted,
+    others_line, others_loaded, others_problem, others_wanted, own_mask,
 };
 
 /// mbc: 12 CPUs, 1 instance (system 0-1, dasio 2-3, Live 4-11).
@@ -225,6 +225,17 @@ fn a_mask_naming_cpus_the_pc_lacks_is_no_catch_all() {
         others(&raw, 0xFFF),
         Err("others_affinity {system} is not a mask (not resolved)".into())
     );
+}
+
+/// mbc since 28.12.2026 (dasio#24): CPU 0 is the USB Dante card's alone, so
+/// dasio's own keeper leaves it too.
+#[test]
+fn the_keeper_runs_where_it_puts_every_other_program() {
+    let p = parse("name = \"x\"\nothers_affinity = \"0xC02\"\n").unwrap();
+    assert_eq!(own_mask(&p, 0x3, 0xFFF), 0xC02);
+    // Without a catch-all, or with one this PC cannot hold: the system CPUs.
+    assert_eq!(own_mask(&parse("name = \"x\"\n").unwrap(), 0x3, 0xFFF), 0x3);
+    assert_eq!(own_mask(&p, 0x1, 0xF), 0x1);
 }
 
 #[test]
