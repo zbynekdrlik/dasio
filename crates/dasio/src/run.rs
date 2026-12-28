@@ -42,6 +42,9 @@ pub fn run(
 ) -> Result<(), String> {
     let spare = tuning.spare;
     let (cfg, kind) = device_config(&config, ip)?;
+    if kind == crate::kind::Kind::PcOnly {
+        return crate::run_pc::run(instance, crate::own_cpus(&cfg), &stop_asked);
+    }
     // The baseline's must-have items (dasio#128): none missing, or no
     // start. Only the test clock (CI) runs without them, as without the
     // filter.

@@ -239,11 +239,12 @@ pub fn device_config(
             return Err(format!("the config as a TOML table: {e}"));
         }
     };
-    // dasio's own `iface` and `[bridge]` (dasio#106, crate::kind) out:
+    // dasio's own `iface`, `[bridge]` and `pc_only` (crate::kind) out:
     // dstack refuses keys it does not know.
     let iface = table.remove(CONFIG_IFACE).is_some();
     let bridge = table.remove(crate::kind::CONFIG_BRIDGE).is_some();
-    let own = iface || bridge;
+    let pc_only = table.remove(crate::kind::CONFIG_PC_ONLY).is_some();
+    let own = iface || bridge || pc_only;
     let without_own;
     let text = if own {
         without_own = toml::to_string(&table).map_err(|e| format!("the config: {e}"))?;
@@ -699,6 +700,19 @@ mod tests {
         let (cfg, from) = device_config(&text, || panic!("picked")).unwrap();
         assert_eq!(from, SlotFrom::Config);
         assert_eq!(cfg.arc_port, 7);
+    }
+
+    #[test]
+    fn dstack_reads_the_config_without_the_key_of_an_instance_for_the_pc_only() {
+        let text = format!("pc_only = true\n{DEVICE}");
+        assert!(DeviceConfig::from_toml(&text).is_err());
+        assert_eq!(
+            crate::kind::kind(&text),
+            Ok(crate::kind::Kind::PcOnly),
+            "dasio reads it from the same text"
+        );
+        let (cfg, _) = device_config(&text, || None).unwrap();
+        assert_eq!(cfg.name, DeviceConfig::from_toml(DEVICE).unwrap().name);
     }
 
     #[test]

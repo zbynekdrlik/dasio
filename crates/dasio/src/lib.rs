@@ -44,6 +44,8 @@ pub mod register;
 pub mod run;
 #[cfg(windows)]
 pub mod run_bridge;
+#[cfg(windows)]
+mod run_pc;
 pub mod rx_arrival;
 pub mod service;
 pub mod shape_publish;

@@ -32,7 +32,7 @@ app_buffer_ns = 5000000
 fn bridge_of(table: &str) -> BridgeConfig {
     match kind(&with_bridge(table)).expect("the bridge table reads") {
         Kind::Bridge(b) => b,
-        Kind::Daw => panic!("a [bridge] table read as the DAW kind"),
+        other => panic!("a [bridge] table read as {other:?}"),
     }
 }
 
@@ -43,6 +43,21 @@ fn refusal(table: &str) -> String {
 #[test]
 fn a_config_without_a_bridge_table_is_the_daw_kind() {
     assert_eq!(kind(DEVICE), Ok(Kind::Daw));
+}
+
+#[test]
+fn pc_only_is_an_instance_without_a_device() {
+    assert_eq!(kind(&format!("pc_only = true\n{DEVICE}")), Ok(Kind::PcOnly));
+    assert_eq!(kind(&format!("pc_only = false\n{DEVICE}")), Ok(Kind::Daw));
+}
+
+#[test]
+fn pc_only_is_refused_as_anything_else_and_beside_a_bridge() {
+    let e = kind(&format!("pc_only = 1\n{DEVICE}")).unwrap_err();
+    assert!(e.contains("true or false"), "{e}");
+    let e = kind(&format!("pc_only = true\n{}", with_bridge(FULL))).unwrap_err();
+    assert!(e.contains("do not go together"), "{e}");
+    assert!(kind(&format!("pc_only = false\n{}", with_bridge(FULL))).is_ok());
 }
 
 #[test]
