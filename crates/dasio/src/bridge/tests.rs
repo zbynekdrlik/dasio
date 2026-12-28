@@ -406,6 +406,34 @@ fn an_answer_already_in_needs_no_wait() {
     assert_eq!(waited.load(Ordering::Relaxed), 0);
 }
 
+/// Runs blocks `from..to` on a bridge of `slow`, each due when the clock is
+/// one sample past its start (the pump on time); returns the clock reads of
+/// each block's wait (0: it did not wait).
+fn waits(b: &mut Bridge<Slow>, t: &AtomicU64, reads: &AtomicU64, from: u64, to: u64) -> Vec<u64> {
+    (from..to)
+        .map(|n| {
+            let before = reads.load(Ordering::Relaxed);
+            t.store(4 * n + 1, Ordering::Release);
+            slow_block(b, 4 * n);
+            reads.load(Ordering::Relaxed) - before
+        })
+        .collect()
+}
+
+#[test]
+fn an_app_that_stopped_answering_is_not_waited_for_forever() {
+    // The app hangs, or was ended and cannot finish: attached, no answer
+    // ever. A wait does not give the processor away, so waiting for every
+    // block kept one processor of the PC for good, and a program that ends
+    // has to run on each (songs-snv, dasio#351: Windows stood 14 minutes).
+    let (mut b, t, reads) = slow(0, 10, 1, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0, 100);
+    assert_eq!(w[0], 0, "nothing is due with the first block");
+    assert_eq!(w[1..9], [10; 8], "the first late blocks are waited for");
+    assert_eq!(w[9..], [0; 91], "then none until the app answers again");
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 99, "all count late");
+}
+
 /// A bridge on `Fake` with concealment for 1 output of `frames`.
 fn concealing(frames: usize) -> Bridge<Fake> {
     Bridge::new(Fake::new(true, true, frames)).with_concealment(1, frames)
