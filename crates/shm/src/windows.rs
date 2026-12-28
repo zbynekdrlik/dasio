@@ -570,8 +570,21 @@ impl Shared {
 
     /// The device side: the app `pid` ended without letting go of the
     /// buffers. False when another app has them by now.
-    pub fn app_ended(&self, _pid: u32) -> bool {
-        false
+    pub fn app_ended(&self, pid: u32) -> bool {
+        let attached = &self.header().host_attached;
+        attached.store(0, Ordering::Release);
+        let host = &self.dir.dir().host_pid;
+        match host.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => true,
+            Err(next) => {
+                // The next app writes its id, then that it is attached: the
+                // store above may have undone the second.
+                if next != 0 {
+                    attached.store(1, Ordering::Release);
+                }
+                false
+            }
+        }
     }
 
     /// The sample rate the DAW asked (0: none), read by the device.

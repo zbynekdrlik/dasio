@@ -172,6 +172,7 @@ pub fn run(
     })
     .map_err(|e| format!("the CPU sampler: {e}"))?;
     let mut cpu_snap_lost = false;
+    let mut app_watch = app_ended::AppWatch::default();
     let mut profile_at: Option<Instant> = None;
     // The checks started so far: the second comes soon after the first
     // (`pc_profile::next_check_s`, dasio#237).
@@ -190,6 +191,14 @@ pub fn run(
             Arc::clone(&serving.current.waited),
         );
         let h = shared.header();
+        // An app killed or gone in a crash is no longer waited for, nor its
+        // blocks counted as missed (dasio#351).
+        if let Some(pid) = app_watch.look(&shared) {
+            warn!(
+                pid,
+                "the app ended without letting go of the driver: its blocks are no longer waited for"
+            );
+        }
         let converter_dry = serving.counters.read();
         // Before the heartbeat: a reader that sees this tick's heartbeat
         // sees its pump loss too.
