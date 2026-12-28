@@ -44,7 +44,7 @@ impl ProfileWatch {
     /// (u32::MAX without a profile). Whether a check started: `false` while
     /// one still runs or when its thread did not start (dasio#237: the
     /// caller then tries again soon instead of counting it).
-    pub(super) fn start(&self, problems: &Arc<std::sync::atomic::AtomicU32>) -> bool {
+    pub(crate) fn start(&self, problems: &Arc<std::sync::atomic::AtomicU32>) -> bool {
         self.spawn(problems, child_check)
     }
 

@@ -869,6 +869,24 @@ powercfg /setactive $planBefore
 powercfg /delete $pinned
 Write-Output "the keeper holds the pinned power plan"
 
+# The instance keeps the PC only (`pc_only`, dasio#24): its service runs and
+# checks the profile, with no Dante device, no driver entry and nothing for
+# dtray to expect.
+$cfgPc = Join-Path (Split-Path -Parent $cfg) "pc-only.toml"
+Set-Content -Path $cfgPc -Value (@("pc_only = true") + (Get-Content $cfg))
+$pcLog = Join-Path $env:ProgramData "dasio\instance-$instance\dasio.log"
+& (Join-Path $Bundle "install.ps1") -Instance $instance -Ip $ip -Config $cfgPc -Name "ci-asio-dante" -TestClock
+Wait-Until { (Get-Content $pcLog -Tail 40) -match "this instance keeps the PC only" } 15 "the instance that keeps the PC only"
+if (Test-Path "HKLM:\SOFTWARE\ASIO\ci-asio-dante") { throw "an instance without a device has a driver entry" }
+if (Test-Path $expected) { throw "dtray expects the device of an instance without one" }
+if (Test-Path -LiteralPath $record) { throw "an instance without a device left its shape record" }
+Wait-Until { ((Get-Content $pcLog -Raw) -split "this instance keeps the PC only")[-1] -match "PC profile" } 90 "its check of the PC profile"
+$pcPid = Get-ServicePid
+$open = @(Get-NetUDPEndpoint -OwningProcess $pcPid -ErrorAction SilentlyContinue)
+if ($open.Count -ne 0) { throw "an instance without a device has $($open.Count) UDP ports open" }
+if ((Get-ServicePid) -ne $pcPid) { throw "the instance without a device restarted" }
+Write-Output "an instance that keeps the PC only: runs, checks, no device"
+
 cmd /c exit 7
 # Per-user values an earlier install left, in the uninstaller's own hive
 # and in SYSTEM's: the last uninstall removes both (dasio#211).

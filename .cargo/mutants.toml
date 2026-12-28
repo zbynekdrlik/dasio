@@ -39,6 +39,7 @@ exclude_globs = [
   "crates/dasio/src/run/watch_log.rs",
   "crates/dasio/src/run_bridge.rs",
   "crates/dasio/src/run_bridge/counts.rs",
+  "crates/dasio/src/run_pc.rs",
   "crates/dasio/src/service/windows.rs",
 ]
 # The `win` modules of register.rs and bridge.rs: Windows-only too.

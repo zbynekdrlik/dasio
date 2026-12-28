@@ -41,6 +41,8 @@ pub enum Plan {
     NoRecord(String),
     /// An instance with no DAW driver (the bridge kind).
     NoDriver,
+    /// An instance with no device either (`pc_only`).
+    NoDevice,
     /// The config does not read (why).
     Unreadable(String),
 }
@@ -55,7 +57,7 @@ impl Plan {
     pub fn waits_for_calm(&self) -> bool {
         match self {
             Plan::NoDriver => true,
-            Plan::Record(_) | Plan::NoRecord(_) | Plan::Unreadable(_) => false,
+            Plan::Record(_) | Plan::NoRecord(_) | Plan::NoDevice | Plan::Unreadable(_) => false,
         }
     }
 }
@@ -68,6 +70,7 @@ pub fn plan(text: &str) -> Plan {
     };
     match kind {
         Kind::Bridge(_) => Plan::NoDriver,
+        Kind::PcOnly => Plan::NoDevice,
         Kind::Daw => match crate::place::device_config(text, || None) {
             Err(e) => Plan::Unreadable(e),
             Ok((cfg, _)) => {
@@ -107,7 +110,7 @@ pub fn publish(dir: &Path, plan: &Plan) -> Done {
             Ok(w) => Done::Wrote(w),
             Err(e) => Done::WriteFailed(e.to_string()),
         },
-        Plan::NoRecord(_) | Plan::NoDriver => match record::remove(dir) {
+        Plan::NoRecord(_) | Plan::NoDriver | Plan::NoDevice => match record::remove(dir) {
             Ok(true) => Done::Removed,
             Ok(false) => Done::Left,
             Err(e) => Done::RemoveFailed(e.to_string()),
@@ -173,6 +176,10 @@ fn says(text: String) -> Option<Line> {
 /// to say).
 pub fn line(instance: u32, dir: &Path, plan: &Plan, done: &Done) -> Option<Line> {
     let folder = dir.display();
+    let without_a_driver = match plan {
+        Plan::NoDevice => "an instance that keeps the PC only",
+        _ => "a bridge instance",
+    };
     match (plan, done) {
         (Plan::Record(rec), Done::Wrote(w)) => {
             let s = rec.shape();
@@ -197,16 +204,16 @@ pub fn line(instance: u32, dir: &Path, plan: &Plan, done: &Done) -> Option<Line>
         (Plan::NoRecord(why), _) => warns(format!(
             "instance {instance}: no shape record for the ASIO driver ({why}): its fallback 8 x 8 shows before the device is up"
         )),
-        (Plan::NoDriver, Done::Removed) => says(format!(
-            "instance {instance}: a bridge instance: an old shape record of this instance number was removed from {folder}"
+        (Plan::NoDriver | Plan::NoDevice, Done::Removed) => says(format!(
+            "instance {instance}: {without_a_driver}: an old shape record of this instance number was removed from {folder}"
         )),
-        (Plan::NoDriver, Done::RemoveFailed(e)) => warns(format!(
-            "instance {instance}: a bridge instance: an old shape record of this instance number could not be removed from {folder}: {e}"
+        (Plan::NoDriver | Plan::NoDevice, Done::RemoveFailed(e)) => warns(format!(
+            "instance {instance}: {without_a_driver}: an old shape record of this instance number could not be removed from {folder}: {e}"
         )),
         (Plan::Unreadable(why), _) => warns(format!(
             "instance {instance}: the device config does not read ({why}): the shape record stays as it was; the device refuses to start with this config"
         )),
-        (Plan::NoDriver, _) | (Plan::Record(_), _) => None,
+        (Plan::NoDriver | Plan::NoDevice | Plan::Record(_), _) => None,
     }
 }
 

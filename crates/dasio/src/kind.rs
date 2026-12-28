@@ -27,6 +27,10 @@
 //! converter_taps = 48
 //! ```
 //!
+//! A third kind has no sound at all (dasio#24): `pc_only = true` at the top
+//! of the config, dasio's own key too. The service then only holds the PC's
+//! settings, for a PC whose sound another dstack app makes.
+//!
 //! Every RX channel has its driver output and every TX channel its driver
 //! input: the pump's side of the bridge writes only the TX channels the
 //! bridge carries, so a TX channel without an input would carry nothing
@@ -39,6 +43,9 @@ use dstack_asio::{Channels, Inputs};
 
 /// The device config's table that makes an instance a bridge.
 pub const CONFIG_BRIDGE: &str = "bridge";
+
+/// The device config's key that makes an instance keep the PC only.
+pub const CONFIG_PC_ONLY: &str = "pc_only";
 
 /// The keys of the `[bridge]` table.
 const KEYS: [&str; 7] = [
@@ -58,6 +65,8 @@ pub enum Kind {
     Daw,
     /// A bridge to a local ASIO driver.
     Bridge(BridgeConfig),
+    /// No device and no driver: the service holds the PC's settings.
+    PcOnly,
 }
 
 /// The `[bridge]` table as written (channels 1-based).
@@ -84,7 +93,17 @@ pub fn kind(text: &str) -> Result<Kind, String> {
     let table: toml::Table = text
         .parse()
         .map_err(|e| format!("the config as a TOML table: {e}"))?;
+    let pc_only = match table.get(CONFIG_PC_ONLY) {
+        None => false,
+        Some(toml::Value::Boolean(b)) => *b,
+        Some(_) => return Err(format!("`{CONFIG_PC_ONLY}` must be true or false")),
+    };
     match table.get(CONFIG_BRIDGE) {
+        Some(_) if pc_only => Err(format!(
+            "`{CONFIG_PC_ONLY}` and [{CONFIG_BRIDGE}] do not go together: the one is an instance \
+             without a device"
+        )),
+        None if pc_only => Ok(Kind::PcOnly),
         None => Ok(Kind::Daw),
         Some(toml::Value::Table(t)) => bridge(t).map(Kind::Bridge),
         Some(_) => Err(format!(

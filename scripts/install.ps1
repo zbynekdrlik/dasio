@@ -69,7 +69,8 @@
 #   dasio#89); a config that clashes with another installed instance's is
 #   refused before anything changes,
 # - registers the driver for the instance (HKLM: its COM class and its ASIO entry;
-#   not for a bridge instance, whose config has a [bridge] table),
+#   not for a bridge instance, whose config has a [bridge] table, nor for one
+#   that keeps the PC only, `pc_only = true`: its registration goes),
 # - puts the device config at C:\ProgramData\dasio\instance-<n>\device.toml,
 #   and moves aside a state file another config left at its state path
 #   (kept: one that already has this config's device name),
@@ -1086,7 +1087,14 @@ if (Test-Path $oldTray) { Move-Item $oldTray "$oldTray.old-$(Get-Date -Format yy
 # named after its Dante device, so a stopped instance shows as expected.
 $devices = Join-Path $env:ProgramData "dstack\devices"
 New-Item -ItemType Directory -Force $devices | Out-Null
-if ($deviceName) {
+# An instance that keeps the PC only (`pc_only = true`, dasio#24) has no
+# device: dtray expects none, and no DAW gets a driver.
+$pcOnly = Select-String -LiteralPath $Config -Pattern '^\s*pc_only\s*=\s*true\s*(#.*)?$' -Quiet
+if ($pcOnly) {
+    foreach ($old in (Join-Path $devices "$deviceName.device"), (Join-Path $data "dtray-device")) {
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+    }
+} elseif ($deviceName) {
     New-Item -ItemType File -Force (Join-Path $devices "$deviceName.device") | Out-Null
     Set-Content (Join-Path $data "dtray-device") $deviceName
 }
@@ -1148,6 +1156,12 @@ if (-not $TestClock) {
 $bridge = Select-String -LiteralPath $cfg -Pattern '^\s*\[bridge\]\s*(#.*)?$' -Quiet
 if ($bridge) {
     Write-Output "instance $Instance is a bridge ([bridge] in its config): no dasio ASIO driver registered"
+} elseif ($pcOnly) {
+    $named = @()
+    if ($Name) { $named = @("--name", $Name) }
+    & $exe unregister --instance $Instance @named
+    if ($LASTEXITCODE -ne 0) { throw "unregister failed ($LASTEXITCODE)" }
+    Write-Output "instance $Instance keeps the PC only (pc_only in its config): no Dante device, no dasio ASIO driver"
 } else {
     $named = @()
     if ($Name) { $named = @("--name", $Name) }

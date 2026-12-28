@@ -14,7 +14,11 @@ paths:
   ASIO driver (`driver`, `to_asio`, `from_asio`, optional `app_buffer_ns`,
   `to_asio_app_buffer_ns`, `from_asio_app_buffer_ns`, `converter_taps`;
   channels 1-based, one per RX / TX channel). No table: the DAW kind.
-- dasio's own keys (`iface`, `[bridge]`) are removed in
+- A third kind, `pc_only = true` at the top of `device.toml` (1.0.24, dasio#24): no Dante device and no driver, the
+  service only holds the PC's settings, for a PC whose sound another dstack app makes (mbc since smixer). To retire a
+  device there, put the line in and install again; never disable the service: it holds Windows Update's orchestrator
+  and the makers' updaters off.
+- dasio's own keys (`iface`, `[bridge]`, `pc_only`) are removed in
   `place::device_config` before dstack's `DeviceConfig` reads the file
   (deny_unknown_fields). A new dasio key goes there too, and dtray's
   `Fields::read` (dstack) must learn it, or the settings window refuses the

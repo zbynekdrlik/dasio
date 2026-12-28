@@ -95,6 +95,25 @@ fn a_bridge_has_no_driver_and_keeps_the_boot_wait() {
 }
 
 #[test]
+fn an_instance_for_the_pc_only_has_no_device_and_no_boot_wait() {
+    let text = format!("pc_only = true\n{}", device(54, 32, 256, 96_000));
+    let p = plan(&text);
+    assert_eq!(p, Plan::NoDevice);
+    assert!(!p.waits_for_calm(), "nothing of it needs a calm Windows");
+    // The record of the device it was before goes.
+    let s = Scratch::new("pc-only");
+    publish(&s.0, &plan(&device(54, 32, 256, 96_000)));
+    let done = publish(&s.0, &p);
+    assert_eq!(done, Done::Removed);
+    assert!(record::read(&s.0).is_err());
+    let said = line(1, &s.0, &p, &done).unwrap();
+    assert!(!said.warn, "{}", said.text);
+    assert!(said.text.contains("keeps the PC only"), "{}", said.text);
+    let bridge = line(1, &s.0, &plan(&bridge(2, 2)), &done).unwrap();
+    assert!(bridge.text.contains("a bridge instance"), "{}", bridge.text);
+}
+
+#[test]
 fn only_the_bridge_waits_for_a_calm_windows() {
     assert!(!plan(&device(54, 32, 256, 96_000)).waits_for_calm());
     assert!(!plan(&device(2, 2, 64, 88_200)).waits_for_calm());
