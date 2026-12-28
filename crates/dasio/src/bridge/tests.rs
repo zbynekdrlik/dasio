@@ -476,10 +476,57 @@ fn a_slow_app_that_answers_now_and_then_does_not_keep_it_either() {
         .map(|run| run.len())
         .max()
         .unwrap();
-    // The first of all until the score is full; later two of every three.
-    assert_eq!(kept, 17, "blocks in a row gave nothing: {w:?}");
+    assert_eq!(kept, 16, "blocks in a row gave nothing: {w:?}");
     let given = w.iter().filter(|x| **x == Some(true)).count();
-    assert_eq!(given, 95, "one of every three after them");
+    assert_eq!(given, 190, "every late one after them");
+}
+
+#[test]
+fn an_app_late_and_in_time_by_turns_does_not_keep_it() {
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let w = waits(&mut b, &t, &reads, 0..200, |n| n % 2);
+    assert_eq!(w[..25].iter().filter(|x| **x == Some(true)).count(), 0);
+    let late: Vec<_> = w[25..].iter().step_by(2).collect();
+    assert!(late.iter().all(|x| **x == Some(true)), "{late:?}");
+}
+
+#[test]
+fn a_run_of_answers_that_all_had_to_be_waited_for_gives_too() {
+    // Each answer comes four clock steps into its block's wait: none late,
+    // but the pump is behind all the time.
+    let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
+    let ack = Arc::clone(&b.link.ack);
+    let clock = Arc::clone(&t);
+    b.deadline = Some((
+        10,
+        Box::new(move || {
+            let now = clock.fetch_add(1, Ordering::AcqRel);
+            if now % 4 == 0 {
+                ack.store(now / 4 - 1, Ordering::Release);
+            }
+            reads.fetch_add(1, Ordering::Relaxed);
+            Some(now)
+        }),
+    ));
+    b.give = give;
+    let given: Vec<bool> = (0..30)
+        .map(|n| {
+            let before = GIVEN.get();
+            t.store(4 * n + 1, Ordering::Release);
+            slow_block(&mut b, 4 * n);
+            GIVEN.get() > before
+        })
+        .collect();
+    assert_eq!(b.link.late.load(Ordering::Relaxed), 0, "none is late");
+    assert_eq!(given.iter().position(|g| *g), Some(25), "{given:?}");
+    assert!(given[25..].iter().all(|g| *g), "{given:?}");
+}
+
+#[test]
+fn what_gives_the_processor_away_is_the_system_s_yield() {
+    let (b, ..) = slow(0, 10, 0, 0);
+    let yields: fn() = std::thread::yield_now;
+    assert!(std::ptr::fn_addr_eq(b.give, yields));
 }
 
 #[test]
@@ -501,8 +548,8 @@ fn an_answer_that_comes_while_the_wait_gives_is_played() {
 fn an_app_that_is_back_in_time_is_waited_for_as_ever() {
     let (mut b, t, reads) = slow(0, 10, 0, u64::MAX);
     waits(&mut b, &t, &reads, 0..50, |n| n);
-    assert_eq!(waits(&mut b, &t, &reads, 50..51, |_| 0), [None]);
-    assert_eq!(waits(&mut b, &t, &reads, 51..52, |_| 1), [Some(false)]);
+    assert_eq!(waits(&mut b, &t, &reads, 50..53, |_| 0), [None; 3]);
+    assert_eq!(waits(&mut b, &t, &reads, 53..54, |_| 1), [Some(false)]);
 }
 
 #[test]

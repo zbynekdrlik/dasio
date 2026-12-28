@@ -51,9 +51,25 @@ fn a_late_answer_now_and_then_never_makes_it_give() {
 }
 
 #[test]
-fn the_first_answer_in_time_ends_it_however_long_it_lasted() {
+fn it_gives_at_every_late_block_of_an_app_in_time_by_turns() {
+    let mut p = Patience::default();
+    let gave: Vec<bool> = (0..100)
+        .map(|_| {
+            let gives = p.gives();
+            p.in_vain();
+            p.at_once();
+            gives
+        })
+        .collect();
+    assert_eq!(gave.iter().position(|g| *g), Some(12));
+    assert!(gave[12..].iter().all(|g| *g), "{gave:?}");
+}
+
+#[test]
+fn three_answers_in_time_end_it_however_long_it_lasted() {
     let mut p = Patience::default();
     (0..100_000).for_each(|_| p.in_vain());
+    (0..2).for_each(|_| p.at_once());
     assert!(p.gives());
     p.at_once();
     assert!(!p.gives());
