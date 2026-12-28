@@ -30,6 +30,7 @@ static EXT_CALLBACK ktxTimer;
 static KDEFERRED_ROUTINE rxdDpc;
 static VOID rxdDrop(_In_ PMS_FILTER Filter);
 static VOID rxdReadRegistry(_In_ PUNICODE_STRING RegistryPath);
+static VOID reservedReadRegistry(VOID);
 static VOID nicThreadSeen(_In_ PMS_FILTER Filter, _Inout_ PULONG64 Id);
 static VOID nicThreadsRestore(_In_ PMS_FILTER Filter);
 static VOID ktxSetup(_In_ PMS_FILTER Filter, _In_ PNDIS_FILTER_ATTACH_PARAMETERS AttachParameters);
@@ -108,6 +109,7 @@ Return Value:
     // RxdCpu), before any attach applies it; media TX's TxMaxOut and
     // kernel RX's RxRingEnable and NicThreadPriority from the same key.
     rxdReadRegistry(RegistryPath);
+    reservedReadRegistry();
 
     FilterDriverObject = DriverObject;
 
@@ -2296,20 +2298,29 @@ nicThreadRaise(
 // the move comes when the thread leaves DISPATCH_LEVEL. Checked again with
 // the priority, which follows a new RxdCpu. Only the thread itself can take
 // this back: after a pause, or without the filter, it keeps the limit
-// until it ends. NetAdapterCx sets no affinity on the thread of a card with
-// one queue (USB).
+// until it ends. A thread that NetAdapterCx holds on one processor (a card
+// with receive-side scaling, one thread per queue) is left there.
 static VOID
 nicThreadPlace(
     _In_ PMS_FILTER Filter
     )
 {
     LONG Cpu = Filter->RxdCpu >= 0 ? Filter->RxdCpu : PACE_DPC_DEFAULT_CPU;
+    KAFFINITY Cpus = (KAFFINITY)pacer_nic_thread_cpus((ULONG64)KeQueryGroupAffinity(0), Cpu, ReservedCpus);
+    KAFFINITY Was;
 
-    Filter->NicThreadCpus = pacer_nic_thread_cpus((ULONG64)KeQueryGroupAffinity(0), Cpu);
-    if (Filter->NicThreadCpus != 0)
+    if (Cpus == 0)
     {
-        (VOID)KeSetSystemAffinityThreadEx((KAFFINITY)Filter->NicThreadCpus);
+        return;
     }
+    // Under Lock (DISPATCH_LEVEL) neither call moves the thread yet.
+    Was = KeSetSystemAffinityThreadEx(Cpus);
+    if (Was != 0 && Was != Cpus && (Was & (Was - 1)) == 0)
+    {
+        (VOID)KeSetSystemAffinityThreadEx(Was);
+        return;
+    }
+    Filter->NicThreadCpus = (ULONG64)Cpus;
 }
 
 // Whether a raised thread still runs (a wait of zero: up to DISPATCH_LEVEL).
@@ -2416,7 +2427,6 @@ nicThreadsRestore(
     }
     Filter->NicThreadRxId = 0;
     Filter->NicThreadTxId = 0;
-    Filter->NicThreadCpus = 0;
     FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
     for (i = 0; i < PACER_NIC_THREADS; i++)
     {
@@ -3425,6 +3435,7 @@ ktxDone(
 
 ULONG RxdEnable = 0;
 LONG RxdCpuSetting = -1;
+ULONG64 ReservedCpus = 0;
 ULONG NicThreadPriority = 0;
 ULONG ParamBadSetting = 0;
 
@@ -3597,6 +3608,35 @@ paramRead(
                "dasiopacer: Parameters\\%ws could not be read (0x%08X, not a REG_DWORD?): its default stays\n",
                Names[Which], (ULONG)Status);
     return PACER_PARAM_BAD;
+}
+
+// The processors Windows keeps its own threads off (Session Manager\kernel,
+// ReservedCpuSets, a REG_BINARY mask it reads at boot): dasio's own, by the
+// PC profile. Missing, or of another size or type: none.
+static VOID
+reservedReadRegistry(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    // More than 4 bytes of data need the buffer's size, negative, in its
+    // first LONG; the value then overwrites it.
+    union
+    {
+        LONG    Size;
+        ULONG64 Cpus;
+    } Read;
+    NTSTATUS Status;
+
+    Read.Cpus = 0;
+    Read.Size = -(LONG)sizeof(Read);
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK | RTL_QUERY_REGISTRY_REQUIRED;
+    Table[0].Name = L"ReservedCpuSets";
+    Table[0].EntryContext = &Read;
+    Table[0].DefaultType = (REG_BINARY << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"Session Manager\\kernel", Table, NULL, NULL);
+    ReservedCpus = NT_SUCCESS(Status) ? Read.Cpus : 0;
+    DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_INFO_LEVEL, "dasiopacer: ReservedCpuSets 0x%I64X (0x%08X)\n",
+               ReservedCpus, (ULONG)Status);
 }
 
 // RxdEnable and RxdCpu (REG_DWORD; RxdCpu 0xFFFFFFFF = -1), TxMaxOut,

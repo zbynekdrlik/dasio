@@ -15,7 +15,7 @@ param([Parameter(Mandatory)][string]$To, [int]$Port = 39099, [int]$Minutes = 40,
       [string]$Match = 'a watched output broke|a watched test tone broke.*samples=(1|12[0-8]|24[89]|25[0-6]|50[4-9]|51[0-2])\b|(output looped|output jumped).*peak_dbfs=(-([1-3]?[0-9]|4[0-5])|0)(\.|\b)')
 $ErrorActionPreference = 'Stop'
 # Where the PC's profile puts every other program (mbc: CPU 0 is the USB Dante card's alone, dasio#24), else CPUs 0-1.
-$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^others_affinity = "0x([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
+$own = Select-String -Path 'C:\ProgramData\dasio\pc-profile.toml' -Pattern '^\s*others_affinity\s*=\s*"(?:0[xX])?([0-9A-Fa-f]+)"' -ErrorAction SilentlyContinue
 $cpus = if ($own) { [Convert]::ToInt64($own.Matches[0].Groups[1].Value, 16) } else { 3 }
 (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$cpus
 "start $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff'))" | Set-Content $Out

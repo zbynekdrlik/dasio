@@ -323,9 +323,10 @@ typedef struct _DASIO_RXD_STATUS
     ULONG64         NicThreadRxId;
     ULONG64         NicThreadTxId;
     ULONG64         NicThreadsAgain;
-    // Version 5: the processors those threads may run on, a bit each: all
-    // but the one of the filter's own DPCs; 0 = not limited (no thread
-    // raised yet).
+    // Version 5: the processors those threads were last limited to, a bit
+    // each: all but the one of the filter's own DPCs and the ones Windows
+    // reserves; 0 = this filter limited none since it was attached (a
+    // thread keeps the limit of an earlier one until it ends).
     ULONG64         NicThreadCpus;
 } DASIO_RXD_STATUS, *PDASIO_RXD_STATUS;
 // Version 2: 11 fields, version 3: 12, version 4: 17, version 5: 18

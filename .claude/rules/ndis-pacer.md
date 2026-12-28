@@ -281,6 +281,8 @@ paths:
   since 1.0.22). During a transfer out of the PC those DPCs hold it in chains (92 in 1.76 ms), Windows put the receive thread there between
   two of them, and it stood still for 1.95 ms with any priority (mbc, 28.12.2026). Such a stop in a trace: one long run of the thread
   with `dasiopacer.sys` DPCs inside it.
+- A thread's affinity goes before `ReservedCpuSets`: a mask that names a reserved processor lets the thread onto it. So the filter leaves
+  the reserved ones out too (read at its load); without any affinity these threads never ran on them (0 of 25,000 runs).
 - Never set it for a card on `rt640x64`: that driver completes sends inside
   the sending thread, so a file server's system thread would be raised.
   `install.ps1` refuses it (the driver's file must name NetAdapterCx).
