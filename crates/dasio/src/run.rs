@@ -488,7 +488,7 @@ pub(crate) fn start_device(
 }
 
 /// The device config at `path`, its control ports and process id from the
-/// first free slot on `ip` when it names none ([`crate::place::device_config`]
+/// slot it had last time or the first free one on `ip` when it names none ([`crate::place::device_config`]
 /// with dstack's `slots::pick`, the rule dsend and dlisten use, dasio#89),
 /// and the instance's kind ([`crate::kind`], dasio#106).
 fn device_config(
@@ -499,18 +499,19 @@ fn device_config(
     let shown = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
     let kind = crate::kind::kind(&text).map_err(|e| format!("{shown}: {e}"))?;
-    let (cfg, from) = crate::place::device_config(&text, || {
-        match dstack_endpoint::slots::pick(&Place::Ip(ip), None, None) {
-            (Some(p), Some(k)) => Some(Slot {
-                arc: p.arc,
-                cmc: p.cmc,
-                flows: p.flows,
-                process_id: k,
-            }),
-            _ => None,
-        }
-    })
-    .map_err(|e| format!("{shown}: {e}"))?;
+    let (cfg, from) =
+        crate::place::device_config(&text, |state| {
+            match dstack_endpoint::slots::pick(&Place::Ip(ip), state, None, None) {
+                (Some(p), Some(k)) => Some(Slot {
+                    arc: p.arc,
+                    cmc: p.cmc,
+                    flows: p.flows,
+                    process_id: k,
+                }),
+                _ => None,
+            }
+        })
+        .map_err(|e| format!("{shown}: {e}"))?;
     let (arc, cmc, flows, process_id) =
         (cfg.arc_port, cfg.cmc_port, cfg.flows_port, cfg.process_id);
     match from {
@@ -523,7 +524,7 @@ fn device_config(
             cmc,
             flows,
             process_id,
-            "the device's control ports: the first slot free on its address"
+            "the device's control ports: the set it had last time, else the first free on its address"
         ),
         SlotFrom::Defaults => warn!(
             arc,
