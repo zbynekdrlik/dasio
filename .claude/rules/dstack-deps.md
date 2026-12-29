@@ -50,6 +50,8 @@ paths:
   or `dmdns`, asks, opens it again and shows `mdns_deaf_s`. A restart of the PC with that link up helped too.
   A second card's link-up alone does not do it: 40 link-ups of songs-snv's Wi-Fi beside sockets that had joined once, 20 of
   them with a new `Public` network profile, cost no packet (29.12.2026). Do not repeat that test; what is left is the bridge's own second port.
+  The repair was tried on an installed PC (songs-snv, 29.12.2026): a firewall rule that blocks inbound UDP to local port 5353 on
+  the Dante card makes the socket deaf; opened again after 68 s, line in `C:\ProgramData\dstack\dmdns\dmdns.log`.
 - The same symptom has a second cause: no inbound firewall rule for `dmdns.exe` on a PC whose firewall blocks by
   default (`dmdns service install` makes it from dstack 1.4.1 on; dasio 1.0.19 to 1.0.24 made one of its own, dasio#372). The sign: after dcontroller's own start the device
   comes into its list up to half a minute after all others, while its flows run on. To tell the causes apart use
