@@ -44,7 +44,8 @@
 #   those seconds (the step comes before the instance's stop),
 # - lets the instance's program in through the Windows firewall (inbound
 #   UDP, a rule of its own, dasio#290) before the instance is touched; the
-#   rules of a program that a rename replaced go with it,
+#   rules of a program that a rename replaced go with it; with a rig.toml in
+#   the instance's folder also its API's one TCP port (dasio#392),
 # - installs dstack's shared Dante name service dmdns, or updates an older
 #   one (dasio#361), before the instance is touched; the same or a newer one
 #   stays, and uninstall.ps1 leaves it (the PC's other dstack apps use it),
@@ -814,8 +815,30 @@ function Remove-ProgramRule([string]$Exe) {
         Write-Output "removed the firewall rule '$($r.DisplayName)' of $Exe"
     }
 }
+# The bridge's rig service (dasio#392) answers on the TCP port its rig.toml
+# names: that port and no other, for this program only. Without the file, or
+# with another port in it, the rule of before goes.
+function Set-RigRule([string]$Exe, [string]$RigFile) {
+    $name = "dasio-rig-in-$(Split-Path -Leaf $Exe)"
+    $port = $null
+    if (Test-Path -LiteralPath $RigFile) {
+        # \x22 and \x27: TOML's two quotes.
+        if ((Get-Content -LiteralPath $RigFile -Raw) -notmatch '(?m)^\s*addr\s*=\s*[\x22\x27][^\x22\x27]*:(\d{1,5})[\x22\x27]') { throw "$RigFile names no address and port (addr); nothing changed" }
+        $port = [int]$Matches[1]
+        if ($port -lt 1 -or $port -gt 65535) { throw "$RigFile names port ${port}: 1 to 65535; nothing changed" }
+    }
+    $there = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+    if ($there) { Remove-NetFirewallRule -Name $name -ErrorAction Stop }
+    if ($port) {
+        New-NetFirewallRule -ErrorAction Stop -Name $name -DisplayName "$(Split-Path -Leaf $Exe) (rig service, TCP $port in)" -Description "dcontroller reads and sets the bridge's gains there (dasio's install.ps1)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Program $Exe -Profile Any | Out-Null
+        Write-Output "the firewall lets in the rig service of $Exe (TCP $port)"
+    } elseif ($there) {
+        Write-Output "the rig service's firewall rule of $Exe is gone: no $RigFile"
+    }
+}
 # Before the stop: a failure here changes nothing on the instance.
 Add-ProgramRule (Join-Path $bin $instExeName)
+Set-RigRule (Join-Path $bin $instExeName) (Join-Path $data "rig.toml")
 # The name service makes a rule of its own since dstack 1.4.1: the one this
 # script made for it before (dasio#372) goes.
 if (Get-NetFirewallRule -Name "dasio-udp-in-dmdns.exe" -ErrorAction SilentlyContinue) {

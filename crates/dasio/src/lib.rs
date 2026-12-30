@@ -30,6 +30,7 @@ pub mod host_stall;
 pub mod jitter;
 pub mod kernel_tx;
 pub mod kind;
+pub mod levels;
 pub mod logfile;
 pub mod losses;
 pub mod minutes;
@@ -40,6 +41,7 @@ pub mod place;
 pub mod probe;
 pub mod pump_loss;
 pub mod register;
+pub mod rig;
 #[cfg(windows)]
 pub mod run;
 #[cfg(windows)]

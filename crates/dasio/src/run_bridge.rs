@@ -51,7 +51,8 @@
 //! the watch's look. The device answers dstack's bridge-figures request on
 //! the info port 8700; without the source it answers nothing.
 //!
-//! **The gains** (dasio#294): the instance folder's `gains.toml`
+//! **The gains** (dasio#294; set by dcontroller through [`crate::rig`],
+//! dasio#392): the instance folder's `gains.toml`
 //! ([`crate::gains`]) scales the driver's side and the TX thread's fill,
 //! read live by the run loop.
 //!
@@ -81,6 +82,7 @@ use crate::asrc_seed::{self, Keeper};
 use crate::gains::{self, Gained, Live, Table};
 use crate::kind::BridgeConfig;
 use crate::logfile::{COUNTS_EVERY, Every, STATUS_EVERY};
+use crate::rig;
 use crate::run::profile::ProfileWatch;
 use crate::run::{StopEvent, place_helpers, start_device};
 
@@ -244,6 +246,23 @@ pub fn run(
         figures = "answered on the info port 8700 (dstack issue 391)",
         "dasio bridge instance serving"
     );
+    // The gains over the rig-service contract (dasio#392), with rig.toml
+    // only; without it, or with one that cannot be used, the bridge plays on.
+    let one_write = Arc::new(Mutex::new(()));
+    let api = rig::windows::Bridge {
+        live: Arc::clone(&levels),
+        runner: Arc::clone(&status),
+        driver: bridge.driver.clone(),
+        cfg: cfg.clone(),
+        dir: at.dir.to_path_buf(),
+        names: Mutex::default(),
+        one: Arc::clone(&one_write),
+    };
+    match rig::windows::start(at.dir, api) {
+        Ok(None) => {}
+        Ok(Some(addr)) => info!(%addr, "the rig-service API serves the bridge's gains (dasio#392)"),
+        Err(why) => warn!(%why, "the rig-service API is off (dasio#392)"),
+    }
     // The helper CPUs for every thread but the media threads: the
     // driver's own threads too (its buffer switch, e.g. SoundGrid's), as
     // the DAW's are in the DAW kind. Without the placer the threads stay
@@ -286,6 +305,7 @@ pub fn run(
             .due(now)
             .then(|| std::fs::read_to_string(&gains_path));
         follow_gains(&levels, read, &sources(&media), now);
+        lock(&levels).look_at_levels(now);
         if now >= profile_due {
             profile_due = now + Duration::from_secs(crate::pc_profile::CHECK_EVERY_S);
             profile.start_in_process(&pc_problems);
@@ -409,6 +429,10 @@ pub fn run(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // Nobody reads the gains file any more: a write that waits takes it
+    // back, before the process ends (else it would play at the next start).
+    lock(&levels).close();
+    drop(lock(&one_write));
     // The driver first (its side stops feeding), then the pump and the
     // device.
     runner_stop.store(true, Ordering::Release);

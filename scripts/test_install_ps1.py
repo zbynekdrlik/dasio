@@ -583,6 +583,29 @@ class DriverFixDelivery(unittest.TestCase):
         # The runner reads it with Windows' own cmdlets.
         self.assertEqual(CI_TEST.count("Assert-ProgramRule "), 8)
 
+    def test_the_rig_service_s_port_is_let_in_only_with_its_file(self):
+        # dasio#392: one TCP port, this program's, and only while rig.toml names it.
+        call = CODE.index('Set-RigRule (Join-Path $bin $instExeName) (Join-Path $data "rig.toml")')
+        self.assertLess(call, CODE.index("Stop-Service -Name $service"), "before the stop: a failure changes nothing")
+        rule = CODE[CODE.index("function Set-RigRule") : call]
+        for part in ("-Direction Inbound", "-Action Allow", "-Protocol TCP", "-LocalPort $port", "-Program $Exe"):
+            self.assertIn(part, rule)
+        make = rule.index("New-NetFirewallRule -ErrorAction Stop")
+        # A port that is none is refused while the rule of before is still there.
+        self.assertLess(rule.index("$port -gt 65535"), rule.index("Remove-NetFirewallRule -Name $name"))
+        # The runner makes the rule for real and sees it go with its program.
+        self.assertIn('Assert-RigRule $own2 1 "after the update"', CI_TEST)
+        self.assertIn('Assert-RigRule $renamedExe2 0 "after the rename"', CI_TEST)
+        self.assertLess(rule.index("if ($port) {"), make)
+        # The rule of before goes first, whatever the file says now.
+        self.assertLess(rule.index("Remove-NetFirewallRule -Name $name"), make)
+        # The port of an address as rig.toml writes it (the script's own pattern).
+        pattern = re.search(r"-notmatch '([^']+)'", rule).group(1)
+        for text, port in (('addr = "0.0.0.0:8795"\nmachine = "a"', "8795"), ('# x\n  addr="[::]:80"', "80"), ("addr = '10.0.0.1:8796'", "8796")):
+            self.assertEqual(re.search(pattern, text).group(1), port)
+        for text in ('addr = "0.0.0.0"', '# addr = "0.0.0.0:1"', 'machine = "a:1"'):
+            self.assertIsNone(re.search(pattern, text), text)
+
 
 if __name__ == "__main__":
     unittest.main()

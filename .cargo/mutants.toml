@@ -31,6 +31,7 @@ exclude_globs = [
   "crates/dasio/src/pc_profile/hold/windows.rs",
   "crates/dasio/src/main.rs",
   "crates/dasio/src/probe.rs",
+  "crates/dasio/src/rig/windows.rs",
   "crates/dasio/src/run.rs",
   "crates/dasio/src/run/app_ended.rs",
   "crates/dasio/src/run/counts.rs",

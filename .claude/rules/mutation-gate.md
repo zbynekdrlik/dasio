@@ -31,8 +31,11 @@ paths:
 - Error-path tests assert the whole message: a `contains("size 0")` let a
   `||`-as-`&&` mutant through (it failed one check later, same words).
   Test edge checks at an offset > 0 too (`len - at` as `len + at`).
-- The job runs in two shards (`--shard k/2 --sharding round-robin`): one
-  runner tests ~14 mutants a minute (141 in 10 min, PR #208), and the tone
-  check's diff had 252. Count a large diff's mutants before pushing:
+- The job runs in three shards (`--shard k/3 --sharding round-robin`): one
+  runner tests 7 to 14 mutants a minute (104 took 15 min on PR #393, 141
+  took 10 on PR #208). Count a large diff's mutants before pushing:
   `cargo mutants --list --in-diff <diff>` only parses, it builds nothing.
-  Past ~200 a shard (14 min), add a third rather than raising the timeout.
+  Past ~100 a shard, add a shard rather than raising the timeout.
+- A wait's `now >= end` hangs under `<` for the 300 s limit and fails the job
+  as TIMEOUT: leave the loop by `within.checked_sub(start.elapsed())`, which
+  has nothing to mutate (`rig::apply`, PR #393).
