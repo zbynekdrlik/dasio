@@ -13,7 +13,15 @@
 //! 3 = -2.5
 //! [from_asio.channels]   # ASIO -> Dante, by the TX channel number
 //! 1 = -6.0
+//! [level_difference]     # both directions by one number (dasio#392)
+//! db = 11.0              # Dante -> ASIO every channel -11 dB
+//! tx = [5, 6]            # ASIO -> Dante these TX channels +11 dB
 //! ```
+//!
+//! The level difference and a device's or channel's own gain add up. A TX
+//! channel follows it only when it is named: the way back never becomes
+//! louder by itself. dcontroller sets all of it through [`crate::rig`],
+//! which writes this file ([`Gains::to_toml`]).
 //!
 //! A device's gain follows the subscriptions: every RX channel patched
 //! from it has the gain, also after a re-patch. A device's and a channel's
@@ -32,7 +40,7 @@
 //! ([`Table`]): no lock, no allocation in the audio callbacks. Pure, tested
 //! on every OS; `run_bridge.rs` (Windows glue) calls it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,8 +48,19 @@ use std::time::{Duration, Instant};
 
 use dstack_audio_io::{Block, Process};
 
+use crate::levels::{self, Levels, Meter, View};
+
 /// The file in the instance's folder.
 pub const FILE: &str = "gains.toml";
+
+/// What [`Gains::to_toml`] writes above the gains.
+const HEADER: &str = "\
+# The bridge's gains in dB (dasio#294, dasio#392), read live, no restart.
+# Written by dasio for a change over its API (rig.toml); a change by hand
+# counts too. To end the gains leave only comments here; do not delete the
+# file while dasio runs.
+
+";
 
 /// How often the run loop reads the file.
 pub const READ_EVERY: Duration = Duration::from_secs(1);
@@ -49,6 +68,13 @@ pub const READ_EVERY: Duration = Duration::from_secs(1);
 /// A gain's range, dB (songplayer's output gain has the same).
 pub const MIN_DB: f64 = -60.0;
 pub const MAX_DB: f64 = 12.0;
+
+/// The level difference's range, dB.
+pub const MIN_DIFFERENCE_DB: f64 = -24.0;
+pub const MAX_DIFFERENCE_DB: f64 = 24.0;
+
+/// The level difference's table.
+const DIFFERENCE: &str = "level_difference";
 
 /// How long a change of gain takes, ms: no step in the audio.
 pub const RAMP_MS: u32 = 20;
@@ -59,15 +85,25 @@ pub const RAMP_MS: u32 = 20;
 /// must not play at the new source's higher gain.
 pub const HOLD: Duration = Duration::from_secs(1);
 
+/// The level difference between the ASIO system and Dante (dasio#392).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Difference {
+    /// dB: taken from every channel into ASIO, added on the way back.
+    pub db: f64,
+    /// The TX channels (0-based) that follow it on the way back.
+    pub tx: BTreeSet<usize>,
+}
+
 /// The gains as the file names them, dB.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gains {
+    pub difference: Difference,
     /// By the source Dante device's name as written.
-    to_asio_devices: BTreeMap<String, f64>,
+    pub to_asio_devices: BTreeMap<String, f64>,
     /// By the RX channel (0-based).
-    to_asio_channels: BTreeMap<usize, f64>,
+    pub to_asio_channels: BTreeMap<usize, f64>,
     /// By the TX channel (0-based).
-    from_asio_channels: BTreeMap<usize, f64>,
+    pub from_asio_channels: BTreeMap<usize, f64>,
 }
 
 /// The gains of `text` for a device with `rx` RX and `tx` TX channels.
@@ -80,6 +116,10 @@ pub fn parse(text: &str, rx: usize, tx: usize) -> Result<Gains, String> {
         let toml::Value::Table(parts) = v else {
             return Err(format!("{FILE}: `{side}` must be a table"));
         };
+        if side == DIFFERENCE {
+            gains.difference = difference(parts, tx)?;
+            continue;
+        }
         for (part, v) in parts {
             let toml::Value::Table(entries) = v else {
                 return Err(format!("{FILE}: `{side}.{part}` must be a table"));
@@ -95,13 +135,58 @@ pub fn parse(text: &str, rx: usize, tx: usize) -> Result<Gains, String> {
                 _ => {
                     return Err(format!(
                         "{FILE}: unknown table `{side}.{part}` (known: to_asio.devices, \
-                         to_asio.channels, from_asio.channels)"
+                         to_asio.channels, from_asio.channels, {DIFFERENCE})"
                     ));
                 }
             }
         }
     }
     Ok(gains)
+}
+
+/// The level difference's table: `db`, and the TX channels `tx` (1-based)
+/// that follow it (none without the key).
+fn difference(entries: &toml::Table, tx: usize) -> Result<Difference, String> {
+    if let Some(k) = entries.keys().find(|k| *k != "db" && *k != "tx") {
+        return Err(format!(
+            "{FILE}: unknown key `{DIFFERENCE}.{k}` (known: db, tx)"
+        ));
+    }
+    let db = match entries.get("db") {
+        Some(toml::Value::Float(f)) => *f,
+        Some(toml::Value::Integer(i)) => *i as f64,
+        _ => return Err(format!("{FILE}: `{DIFFERENCE}.db` must be a number of dB")),
+    };
+    if !(MIN_DIFFERENCE_DB..=MAX_DIFFERENCE_DB).contains(&db) {
+        return Err(format!(
+            "{FILE}: `{DIFFERENCE}.db` is {db} dB: {MIN_DIFFERENCE_DB} to {MAX_DIFFERENCE_DB}"
+        ));
+    }
+    let mut out = Difference {
+        db,
+        tx: BTreeSet::new(),
+    };
+    let list = match entries.get("tx") {
+        None => return Ok(out),
+        Some(toml::Value::Array(list)) => list,
+        Some(_) => return Err(format!("{FILE}: `{DIFFERENCE}.tx` must be a list")),
+    };
+    for v in list {
+        let n = v
+            .as_integer()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| (1..=tx).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "{FILE}: `{DIFFERENCE}.tx`: {v} is not one of the device's {tx} TX channels \
+                     (1-based)"
+                )
+            })?;
+        if !out.tx.insert(n - 1) {
+            return Err(format!("{FILE}: `{DIFFERENCE}.tx`: {n} is given twice"));
+        }
+    }
+    Ok(out)
 }
 
 fn devices(entries: &toml::Table) -> Result<BTreeMap<String, f64>, String> {
@@ -159,8 +244,8 @@ fn db(v: &toml::Value, of: &str) -> Result<f64, String> {
 
 impl Gains {
     /// The gain of each RX channel, dB: `sources` is its subscription's
-    /// Dante device (`None`: not subscribed). A sum stays within
-    /// [`MAX_DB`].
+    /// Dante device (`None`: not subscribed); the level difference is taken
+    /// from every one. A sum stays within [`MAX_DB`].
     pub fn to_asio(&self, sources: &[Option<String>]) -> Vec<f64> {
         sources
             .iter()
@@ -173,16 +258,64 @@ impl Gains {
                         .map(|(_, db)| *db)
                 });
                 let channel = self.to_asio_channels.get(&rx).copied();
-                (device.unwrap_or(0.0) + channel.unwrap_or(0.0)).min(MAX_DB)
+                (device.unwrap_or(0.0) + channel.unwrap_or(0.0) - self.difference.db).min(MAX_DB)
             })
             .collect()
     }
 
-    /// The gain of each of the `tx` TX channels, dB.
+    /// The gain of each of the `tx` TX channels, dB: its own, and the level
+    /// difference when it follows it. A sum stays within [`MAX_DB`].
     pub fn from_asio(&self, tx: usize) -> Vec<f64> {
         (0..tx)
-            .map(|c| self.from_asio_channels.get(&c).copied().unwrap_or(0.0))
+            .map(|c| {
+                let own = self.from_asio_channels.get(&c).copied().unwrap_or(0.0);
+                let follows = self.difference.tx.contains(&c);
+                (own + if follows { self.difference.db } else { 0.0 }).min(MAX_DB)
+            })
             .collect()
+    }
+
+    /// The file's text for these gains, which [`parse`] reads back as they
+    /// are; a gain of 0 dB is left out.
+    pub fn to_toml(&self) -> String {
+        use toml::{Table, Value};
+        let numbers = |of: &BTreeMap<usize, f64>| -> Table {
+            of.iter()
+                .filter(|(_, db)| **db != 0.0)
+                .map(|(c, db)| ((c + 1).to_string(), Value::Float(*db)))
+                .collect()
+        };
+        let devices: Table = self
+            .to_asio_devices
+            .iter()
+            .filter(|(_, db)| **db != 0.0)
+            .map(|(name, db)| (name.clone(), Value::Float(*db)))
+            .collect();
+        let mut out = Table::new();
+        if self.difference != Difference::default() {
+            let tx = self.difference.tx.iter();
+            let tx = tx.map(|&c| Value::Integer(c as i64 + 1)).collect();
+            out.insert(
+                DIFFERENCE.into(),
+                Value::Table(Table::from_iter([
+                    ("db".to_string(), Value::Float(self.difference.db)),
+                    ("tx".to_string(), Value::Array(tx)),
+                ])),
+            );
+        }
+        let mut put = |side: &str, part: &str, gains: Table| {
+            if gains.is_empty() {
+                return;
+            }
+            let side = out.entry(side).or_insert_with(|| Table::new().into());
+            if let Value::Table(parts) = side {
+                parts.insert(part.into(), gains.into());
+            }
+        };
+        put("to_asio", "devices", devices);
+        put("to_asio", "channels", numbers(&self.to_asio_channels));
+        put("from_asio", "channels", numbers(&self.from_asio_channels));
+        format!("{HEADER}{out}")
     }
 
     /// The devices with a gain that no RX channel is patched from.
@@ -203,6 +336,18 @@ impl Gains {
     /// device no RX channel is patched from says so.
     pub fn describe(&self, sources: &[Option<String>]) -> String {
         let unused = self.unused(sources);
+        let difference = (self.difference.db != 0.0).then(|| {
+            let tx = self.difference.tx.iter();
+            let tx: Vec<String> = tx.map(|c| (c + 1).to_string()).collect();
+            let back = match tx.as_slice() {
+                [] => "on no TX channel".to_string(),
+                tx => format!("on TX {}", tx.join(" ")),
+            };
+            format!(
+                "level difference {:+.1} dB (back {back})",
+                self.difference.db
+            )
+        });
         let devices = self.to_asio_devices.iter().map(|(name, db)| {
             let note = if unused.contains(&name.as_str()) {
                 " (patched to no channel)"
@@ -219,7 +364,8 @@ impl Gains {
             .from_asio_channels
             .iter()
             .map(|(c, db)| format!("TX {} {db:+.1} dB", c + 1));
-        devices.chain(rx).chain(tx).collect::<Vec<_>>().join(", ")
+        let all = difference.into_iter().chain(devices).chain(rx).chain(tx);
+        all.collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -300,31 +446,37 @@ pub fn factor(db: f64) -> f64 {
     10f64.powf(db / 20.0)
 }
 
-/// One direction's target factors, one per channel: written by the run
-/// loop, read in the audio callback.
+/// What one direction's audio callback shares with the run loop, one entry
+/// per channel: the target factors, written by the loop, and the peaks the
+/// callback leaves for it.
 #[derive(Debug)]
-pub struct Table(Vec<AtomicU64>);
+pub struct Table {
+    factors: Vec<AtomicU64>,
+    meter: Meter,
+}
 
 impl Table {
     /// The factors of the gains `db`.
     pub fn new(db: &[f64]) -> Self {
-        Table(
-            db.iter()
+        Table {
+            factors: db
+                .iter()
                 .map(|&d| AtomicU64::new(factor(d).to_bits()))
                 .collect(),
-        )
+            meter: Meter::new(db.len()),
+        }
     }
 
     /// The gains `db` from now on.
     pub fn set(&self, db: &[f64]) {
-        for (slot, &d) in self.0.iter().zip(db) {
+        for (slot, &d) in self.factors.iter().zip(db) {
             slot.store(factor(d).to_bits(), Ordering::Relaxed);
         }
     }
 
     /// Channel `ch`'s factor; 1 for a channel it does not hold.
     fn get(&self, ch: usize) -> f64 {
-        self.0
+        self.factors
             .get(ch)
             .map_or(1.0, |s| f64::from_bits(s.load(Ordering::Relaxed)))
     }
@@ -383,7 +535,9 @@ impl<P: Process> Gained<P> {
     /// `inner`, whose blocks run at `rate` Hz, at the gains `table` has
     /// now (no ramp from unity: a driver opened again is never louder).
     pub fn new(inner: P, table: Arc<Table>, rate: u32) -> Self {
-        let ramps = (0..table.0.len()).map(|c| Ramp::at(table.get(c))).collect();
+        let ramps = (0..table.factors.len())
+            .map(|c| Ramp::at(table.get(c)))
+            .collect();
         Gained {
             inner,
             table,
@@ -398,7 +552,12 @@ impl<P: Process> Process for Gained<P> {
     fn process(&mut self, block: &mut Block<'_>) {
         self.inner.process(block);
         for (c, ramp) in self.ramps.iter_mut().enumerate() {
-            ramp.run(block.output(c), self.table.get(c), self.frames);
+            let samples = block.output(c);
+            let (before, was) = (levels::peak(samples), ramp.now);
+            ramp.run(samples, self.table.get(c), self.frames);
+            // Exact at a gain that stands; within a ramp's 20 ms the louder
+            // of its two ends.
+            self.table.meter.note(c, before, before * was.max(ramp.now));
         }
     }
 
@@ -434,6 +593,11 @@ pub struct Live {
     holds: Vec<Option<(f64, Instant)>>,
     to_asio: Arc<Table>,
     from_asio: Arc<Table>,
+    /// Both directions' levels, taken from the tables' meters.
+    to_asio_levels: Levels,
+    from_asio_levels: Levels,
+    /// Each RX channel's source device now.
+    patched: Vec<Option<String>>,
     shown: Shown,
 }
 
@@ -450,9 +614,13 @@ impl Live {
     /// The gains of `keeper` on the RX channels patched from `sources`.
     pub fn new(keeper: Keeper, sources: Vec<Option<String>>) -> Self {
         let shown = shown(&keeper, &sources, &sources);
+        let start = Instant::now();
         Live {
             to_asio: Arc::new(Table::new(&shown.to_asio)),
             from_asio: Arc::new(Table::new(&shown.from_asio)),
+            to_asio_levels: Levels::new(shown.to_asio.len(), start),
+            from_asio_levels: Levels::new(shown.from_asio.len(), start),
+            patched: sources.clone(),
             shown,
             holds: vec![None; sources.len()],
             sources,
@@ -475,6 +643,32 @@ impl Live {
         &self.shown
     }
 
+    /// The gains that run, as the file names them.
+    pub fn gains(&self) -> &Gains {
+        self.keeper.gains()
+    }
+
+    /// Each RX channel's source device now (`None`: not subscribed).
+    pub fn patched(&self) -> &[Option<String>] {
+        &self.patched
+    }
+
+    /// The run loop's take of both meters at `now`.
+    pub fn look_at_levels(&mut self, now: Instant) {
+        self.to_asio_levels.look(&self.to_asio.meter, now);
+        self.from_asio_levels.look(&self.from_asio.meter, now);
+    }
+
+    /// RX channel `ch`'s levels on the way into ASIO, at `now`.
+    pub fn to_asio_level(&self, ch: usize, now: Instant) -> View {
+        self.to_asio_levels.view(ch, now)
+    }
+
+    /// TX channel `ch`'s levels on the way back to Dante, at `now`.
+    pub fn from_asio_level(&self, ch: usize, now: Instant) -> View {
+        self.from_asio_levels.view(ch, now)
+    }
+
     /// The run loop's read of the file ([`Keeper::look`]); a
     /// [`Live::refresh`] follows it.
     pub fn file_read(&mut self, read: io::Result<String>) -> Option<String> {
@@ -489,6 +683,9 @@ impl Live {
                 known.clone_from(source);
                 self.holds[c] = Some((self.shown.to_asio[c], now + HOLD));
             }
+        }
+        if self.patched != sources {
+            self.patched = sources.to_vec();
         }
         let mut shown = shown(&self.keeper, &self.sources, sources);
         for (db, hold) in shown.to_asio.iter_mut().zip(&self.holds) {

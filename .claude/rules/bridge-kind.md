@@ -6,6 +6,9 @@ paths:
   - "crates/dasio/src/place.rs"
   - "crates/dasio/src/gains.rs"
   - "crates/dasio/src/gains/**"
+  - "crates/dasio/src/levels.rs"
+  - "crates/dasio/src/rig.rs"
+  - "crates/dasio/src/rig/**"
 ---
 
 # The bridge instance kind (dasio#106)
@@ -251,5 +254,32 @@ paths:
 - dsg reaches the internet and PP's service network since 24.12.2026 (#325;
   before, a download there failed with `Could not resolve host`): a bundle
   goes there with `remoteos-call ... win-dsg put <file> <path>` or by a URL.
-- A source that has its own output gain (SongPlayer, songplayer#403) must not
-  be trimmed here too: the two add up.
+- A source that has its own output gain adds up with the bridge's: change
+  one only together with the other. At PP the common volume of SongPlayer is
+  the bridge's since 30.12.2026 (-11 dB) and its main output stays at 0 dB
+  (the owner, songplayer issue 447; it replaces the ruling of songplayer#403).
+- **The level difference and the rig service** (dasio#392, 1.0.31):
+  `[level_difference]` in `gains.toml` (`db`, and `tx`, the TX channels that
+  follow it) lowers every channel into ASIO by `db` and raises those TX
+  channels by it. No channel follows by itself: the desk's stream master at
+  PP peaks at -1 dBFS, there is no room to raise it. A version before 1.0.31
+  refuses to START with that table: a step back puts the old `gains.toml`
+  back first.
+  dcontroller shows and sets it over its rig-service contract (`rig.rs`,
+  dstack's shared `dstack_endpoint::contract`), only with `rig.toml` in the
+  instance's folder (`addr`, `machine`, optional `token_file`; read at the
+  start); install.ps1 opens exactly that TCP port, so put the file down
+  BEFORE the install. A write replaces `gains.toml` (comments by hand are
+  lost) and answers once the run loop has taken it, about 2 s. What would cut
+  a channel at its highest level of the last hour is refused, never limited;
+  after a power-on there is no level yet, so nothing is refused.
+- **The bridge's threads need CPUs of their own from the first install**
+  (dasio#190, 30.12.2026): `pump_cpu`, `io_cpu` and `rx_cpu` in its
+  `device.toml`. Without them `own_cpus` is 0: no real-time class and no
+  helper placer, and a helper thread of dasio's own process took the pump's
+  CPU for a quantum at its `SwitchToThread` (13 lost wakes in three days at
+  PP; none in the 15 M callbacks after the pins, a whole service among them).
+- No `pktmon` on the SoundGrid card while it carries sound for somebody: 10 s
+  of it cost 4 late callbacks and 3 underruns (30.12.2026). Test bursts to
+  the bridge must not leave from a dstack Dante leg: its firewall group drops
+  another program's UDP, and the test proves nothing.

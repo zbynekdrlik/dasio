@@ -269,3 +269,143 @@ fn the_running_gains_follow_the_file_and_the_subscriptions() {
     assert_eq!((rx.get(3), tx.get(0)), (1.0, 1.0));
     assert_eq!(l.shown().problem, None);
 }
+
+const BOTH_WAYS: &str = r#"
+[level_difference]
+db = 11.0
+tx = [2]
+[to_asio.devices]
+a = -3.0
+[to_asio.channels]
+2 = 1.5
+[from_asio.channels]
+1 = -6.0
+2 = -2.0
+"#;
+
+#[test]
+fn a_level_difference_acts_both_ways_beside_the_own_gains() {
+    let g = parse(BOTH_WAYS, 3, 3).unwrap();
+    // Into ASIO every channel, patched or not.
+    assert_eq!(g.to_asio(&from(&["a", "", "b"])), [-14.0, -9.5, -11.0]);
+    // Back only the channel that follows it.
+    assert_eq!(g.from_asio(3), [-6.0, 9.0, 0.0]);
+    assert_eq!(
+        g.describe(&from(&["a"])),
+        "level difference +11.0 dB (back on TX 2), a -3.0 dB, RX 2 +1.5 dB, TX 1 -6.0 dB, TX 2 -2.0 dB"
+    );
+    let g = parse("[level_difference]\ndb = -2", 1, 1).unwrap();
+    assert_eq!(g.to_asio(&from(&[""])), [2.0]);
+    assert_eq!(g.from_asio(1), [0.0], "no channel follows by itself");
+    assert_eq!(
+        g.describe(&[]),
+        "level difference -2.0 dB (back on no TX channel)"
+    );
+    // No difference: nothing to say.
+    let g = parse("[level_difference]\ndb = 0\ntx = [1]", 1, 1).unwrap();
+    assert_eq!(g.describe(&[]), "");
+    // The sum on the way back has the range's top too.
+    let g = parse("[level_difference]\ndb = 24\ntx = [1]", 1, 1).unwrap();
+    assert_eq!(g.from_asio(1), [MAX_DB]);
+}
+
+#[test]
+fn a_wrong_level_difference_names_what_is_wrong() {
+    for (t, why) in [
+        ("level_difference = 1", "`level_difference` must be a table"),
+        (
+            "[level_difference]",
+            "`level_difference.db` must be a number",
+        ),
+        ("[level_difference]\ndb = \"1\"", "must be a number"),
+        ("[level_difference]\ndb = 24.5", "24.5 dB: -24 to 24"),
+        ("[level_difference]\ndb = -24.5", "-24.5 dB"),
+        ("[level_difference]\ndb = nan", "NaN dB"),
+        (
+            "[level_difference]\ndb = 1\nrx = [1]",
+            "unknown key `level_difference.rx`",
+        ),
+        ("[level_difference]\ndb = 1\ntx = 1", "must be a list"),
+        (
+            "[level_difference]\ndb = 1\ntx = [0]",
+            "0 is not one of the device's 2 TX",
+        ),
+        ("[level_difference]\ndb = 1\ntx = [3]", "3 is not one of"),
+        ("[level_difference]\ndb = 1\ntx = [\"1\"]", "is not one of"),
+        (
+            "[level_difference]\ndb = 1\ntx = [1, 1]",
+            "1 is given twice",
+        ),
+        ("[levels.a]\nb = 1", "from_asio.channels, level_difference"),
+    ] {
+        let e = parse(t, 4, 2).unwrap_err();
+        assert!(e.contains(why), "{t:?}: {e}");
+    }
+    let edges = "[level_difference]\ndb = -24\ntx = [1, 2]";
+    assert_eq!(parse(edges, 1, 2).unwrap().difference.db, MIN_DIFFERENCE_DB);
+    assert!(parse("[level_difference]\ndb = 24", 1, 1).is_ok());
+}
+
+#[test]
+fn a_written_file_reads_back_as_the_same_gains() {
+    for t in [
+        "",
+        FILE_TEXT,
+        BOTH_WAYS,
+        "[level_difference]\ndb = -0.5",
+        "[level_difference]\ndb = 0\ntx = [1, 3]",
+        "[to_asio.devices]\n\"odd \\\"name\\\" = 1\" = -0.1",
+    ] {
+        let g = parse(t, 4, 4).unwrap();
+        let text = g.to_toml();
+        assert_eq!(parse(&text, 4, 4).unwrap(), g, "{text}");
+        assert!(text.starts_with("# The bridge's gains"), "{text}");
+    }
+    // 0 dB is no gain: not written.
+    let g = parse(
+        "[to_asio.devices]\na = 0\n[from_asio.channels]\n1 = 0",
+        1,
+        1,
+    )
+    .unwrap();
+    assert_eq!(parse(&g.to_toml(), 1, 1).unwrap(), Gains::default());
+}
+
+#[test]
+fn the_meters_show_each_channel_before_and_after_its_gain() {
+    let mut l = Live::new(
+        Keeper::new(text("[from_asio.channels]\n1 = -20"), 2, 1).unwrap(),
+        from(&["a", ""]),
+    );
+    let t = Instant::now();
+    assert_eq!(l.from_asio_level(0, t), View::default());
+    let mut back = Gained::new(ones(), l.from_asio(), 48_000);
+    block(&mut back, 1, 64);
+    l.look_at_levels(t);
+    let v = l.from_asio_level(0, t);
+    assert!((v.now.unwrap() + 20.0).abs() < 1e-9, "{v:?}");
+    assert!(v.hour_before.unwrap().abs() < 1e-9, "{v:?}");
+    assert_eq!(l.to_asio_level(0, t), View::default(), "the other way");
+    let mut into = Gained::new(ones(), l.to_asio(), 48_000);
+    block(&mut into, 2, 64);
+    l.look_at_levels(t);
+    assert!(l.to_asio_level(1, t).now.unwrap().abs() < 1e-9);
+    // On a ramp the louder end counts: up from -20 dB to over full scale.
+    l.from_asio().set(&[6.0]);
+    for _ in 0..16 {
+        block(&mut back, 1, 64);
+    }
+    l.look_at_levels(t);
+    let v = l.from_asio_level(0, t);
+    assert!((v.now.unwrap() - 6.0).abs() < 1e-9 && v.cut, "{v:?}");
+}
+
+#[test]
+fn the_patched_sources_are_the_ones_now() {
+    let a = from(&["a", "b"]);
+    let mut l = Live::new(Keeper::new(missing(), 2, 1).unwrap(), a.clone());
+    assert_eq!(l.patched(), a);
+    let one = from(&["", "b"]);
+    l.refresh(&one, Instant::now());
+    assert_eq!(l.patched(), one);
+}
