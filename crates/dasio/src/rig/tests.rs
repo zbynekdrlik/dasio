@@ -291,7 +291,7 @@ fn put(l: &Mutex<Live>, path: &Path, c: &Value, within: Duration) -> Result<Valu
     apply(l, &Mutex::new(()), path, c, &names(), within)
 }
 
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(10);
 
 #[test]
 fn a_write_answers_with_what_the_running_bridge_took() {
