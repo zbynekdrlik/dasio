@@ -112,6 +112,16 @@ fn the_settings_list_every_patched_device_and_every_output() {
 }
 
 #[test]
+fn the_sources_stand_by_name_whatever_the_patch_s_order() {
+    let keeper = Keeper::new(Ok("[to_asio.devices]\nmid = -3".into()), 3, 2).unwrap();
+    let patch = |n: &str| Some(n.to_string());
+    let l = Live::new(keeper, vec![patch("zeta"), patch("alpha"), patch("mid")]);
+    let c = settings(&l);
+    let names: Vec<_> = c["sources"].as_object().unwrap().keys().collect();
+    assert_eq!(names, ["alpha", "mid", "zeta"]);
+}
+
+#[test]
 fn a_config_is_whole_and_names_the_field_that_is_wrong() {
     let ok = asked(3.0, true);
     let g = gains_of(&ok, 3, 2).unwrap();

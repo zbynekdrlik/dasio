@@ -25,7 +25,7 @@
 //!
 //! Portable and tested on every OS but for the glue.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,9 @@ fn title(ch: usize, names: &[String]) -> String {
 /// The running gains as the contract's config object.
 pub fn settings(live: &Live) -> Value {
     let g = live.gains();
-    let mut sources: Map<String, Value> = g
+    // By name, whatever the patch's order: the config's text (its ETag)
+    // changes only with a value.
+    let mut sources: BTreeMap<String, Value> = g
         .to_asio_devices
         .iter()
         .map(|(name, db)| (name.clone(), json!(db)))
@@ -148,11 +150,11 @@ pub fn settings(live: &Live) -> Value {
         })
         .collect();
     json!({
-        "version": VERSION,
         "level_difference_db": g.difference.db,
         "sources": sources,
         "inputs": inputs,
         "channels": channels,
+        "version": VERSION,
     })
 }
 
@@ -499,12 +501,12 @@ pub fn schema(live: &Live, names: &Names) -> Value {
                 "type": "object",
                 "title": title(ch, &names.tx),
                 "properties": {
+                    "gain_db": gain("Own gain", "Beside the level difference"),
                     "follows": {
                         "type": "boolean", "default": false,
                         "title": "Follows the level difference",
                         "description": "This channel gets the level difference added on its way back to Dante"
                     },
-                    "gain_db": gain("Own gain", "Beside the level difference"),
                 },
                 "required": ["gain_db", "follows"],
                 "additionalProperties": false
@@ -518,7 +520,6 @@ pub fn schema(live: &Live, names: &Names) -> Value {
         "description": "Live, without a restart; a change plays after about two seconds",
         "type": "object",
         "properties": {
-            "version": {"const": VERSION},
             "level_difference_db": {
                 "type": "number", "title": "Desk against Dante", "unit": "dB",
                 "description": "0 is no difference. From Dante to the desk every channel is lowered by it, back to Dante the channels that follow it are raised by it",
@@ -537,6 +538,7 @@ pub fn schema(live: &Live, names: &Names) -> Value {
                 "type": "object", "title": "Back to Dante",
                 "properties": channels, "required": keys, "additionalProperties": false
             },
+            "version": {"const": VERSION},
         },
         "required": ["version", "level_difference_db", "sources", "inputs", "channels"],
         "additionalProperties": false
