@@ -112,8 +112,9 @@ pub struct Header {
     /// cause (dasio#114): `pump_lost_late_us` while the pump only woke
     /// late, past its margin, as measured at that wake (the environment:
     /// a CPU taken from the pump); `pump_lost_device_us` for everything
-    /// else (an overrun, another cause, a wake not measured). The device
-    /// writes both before its heartbeat each tick.
+    /// else (another cause, a wake not measured, an overrun unless the
+    /// pump's sleep alone was past its margin). The device writes both
+    /// before its heartbeat each tick.
     pub pump_lost_late_us: AtomicU64,
     pub pump_lost_device_us: AtomicU64,
 }
