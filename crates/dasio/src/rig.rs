@@ -259,13 +259,6 @@ pub fn gains_of(config: &Value, rx: usize, tx: usize) -> Result<Gains, String> {
         if follows {
             follow.insert(ch);
         }
-        // The file clamps such a sum; here somebody asked for it.
-        let sum = own + if follows { db } else { 0.0 };
-        if sum > MAX_DB {
-            return Err(format!(
-                "{at}gain_db and the level difference make {sum:+.1} dB: at most {MAX_DB:+.1}"
-            ));
-        }
         gains.from_asio_channels.insert(ch, own);
     }
     if let Some(ch) = (0..tx).find(|ch| !seen.contains(ch)) {
@@ -304,24 +297,42 @@ fn left_out(running: &Gains, config: &Value) -> Option<String> {
     input.map(|(ch, db)| why(format!("inputs.{}", key(*ch)), *db))
 }
 
-/// Why `new` is not taken over the running gains at `now`: it raises the
-/// gains of an input somebody feeds to a sum over the range's top (the file
-/// clamps such a sum; here somebody asked for it), or a channel it makes
-/// louder would, at its highest level of the last hour, be over full scale.
-/// A channel that was silent for an hour has no such level.
+/// The first channel `new` raises over the range's top: `new` and `run` are
+/// what each channel's gains add up to. The file clamps such a sum; here
+/// somebody asked for it. One that runs already (by hand, or by a new
+/// patch) may stay, or no other change could be made.
+fn too_much(new: &[f64], run: &[f64]) -> Option<usize> {
+    (0..new.len()).find(|&ch| new[ch] > MAX_DB && new[ch] > run[ch])
+}
+
+/// Why `new` is not taken over the running gains at `now`: it raises a
+/// channel's gains to a sum over the range's top ([`too_much`]; an input
+/// nobody ever fed does not count), or a channel it makes louder would, at
+/// its highest level of the last hour, be over full scale. A channel that
+/// was silent for an hour has no such level.
 pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<String> {
-    let sums = new.to_asio_sums(live.sources());
-    let run = live.gains().to_asio_sums(live.sources());
-    let too_much = (0..sums.len())
-        .find(|&ch| sums[ch] > MAX_DB && sums[ch] > run[ch] && live.sources()[ch].is_some());
-    if let Some(ch) = too_much {
+    let outputs = live.shown().from_asio.len();
+    let sums = new.from_asio_sums(outputs);
+    if let Some(ch) = too_much(&sums, &live.gains().from_asio_sums(outputs)) {
+        return Some(format!(
+            "channels.{}.gain_db and the level difference make {:+.1} dB: at most {MAX_DB:+.1}",
+            key(ch),
+            sums[ch]
+        ));
+    }
+    // An input nobody ever fed: no sum.
+    let fed = |sums: Vec<f64>| -> Vec<f64> {
+        let with = sums.into_iter().zip(live.sources());
+        with.map(|(db, s)| s.as_ref().map_or(0.0, |_| db)).collect()
+    };
+    let sums = fed(new.to_asio_sums(live.sources()));
+    if let Some(ch) = too_much(&sums, &fed(live.gains().to_asio_sums(live.sources()))) {
         return Some(format!(
             "input {}: its gains and the level difference make {:+.1} dB: at most {MAX_DB:+.1}",
             title(ch, &names.rx),
             sums[ch]
         ));
     }
-    let outputs = live.shown().from_asio.len();
     let hot =
         |was: &[f64], gain: Vec<f64>, level: &dyn Fn(usize) -> View, of: &str, n: &[String]| {
             gain.iter()
@@ -363,11 +374,11 @@ pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<
 /// Writes `text` to `path` in one step, on the disk before its name is: a
 /// reader sees the old or the new file, never a part, also after a power
 /// cut (an empty file would be no gain at all at the next start).
-fn write(path: &Path, text: &str) -> Result<(), String> {
+fn write(path: &Path, text: &[u8]) -> Result<(), String> {
     let new = path.with_extension("toml.new");
     let put = || {
         let mut f = std::fs::File::create(&new)?;
-        f.write_all(text.as_bytes())?;
+        f.write_all(text)?;
         f.sync_all()?;
         drop(f);
         std::fs::rename(&new, path)
@@ -378,15 +389,25 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
+/// The file's bytes, `None` without the file. Any other error is one: a
+/// file that does not read is no missing file.
+fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("gains.toml could not be read: {e}")),
+    }
+}
+
 /// Puts the file back as it was before our `text` (`None`: there was none),
 /// unless somebody changed it since.
-fn take_back(path: &Path, text: &str, before: Option<&str>) -> Result<(), String> {
-    match std::fs::read_to_string(path) {
-        Ok(now) if now == text => match before {
-            Some(before) => write(path, before),
-            None => std::fs::remove_file(path).map_err(|e| e.to_string()),
-        },
-        _ => Ok(()),
+fn take_back(path: &Path, text: &str, before: Option<&[u8]>) -> Result<(), String> {
+    if bytes(path)?.as_deref() != Some(text.as_bytes()) {
+        return Ok(());
+    }
+    match before {
+        Some(before) => write(path, before),
+        None => std::fs::remove_file(path).map_err(|e| e.to_string()),
     }
 }
 
@@ -395,7 +416,7 @@ fn take_back(path: &Path, text: &str, before: Option<&str>) -> Result<(), String
 /// by the run loop) to take it. The config that runs then, or the refusal,
 /// which changes nothing. `one` lets one write through at a time: the
 /// server's own guard ends with a caller that hangs up, this one with the
-/// write.
+/// write; the run loop's end waits for it too.
 pub fn apply(
     live: &Mutex<Live>,
     one: &Mutex<()>,
@@ -404,6 +425,7 @@ pub fn apply(
     names: &Names,
     within: Duration,
 ) -> Result<Value, String> {
+    let start = Instant::now();
     let _one = match one.try_lock() {
         Ok(g) => g,
         Err(TryLockError::Poisoned(g)) => g.into_inner(),
@@ -412,19 +434,24 @@ pub fn apply(
         }
     };
     let lock = || live.lock().unwrap_or_else(PoisonError::into_inner);
-    let before = std::fs::read_to_string(path);
-    let old = before.as_ref().ok().cloned();
+    let before = bytes(path)?;
+    let read = std::fs::read_to_string(path);
     let new = {
         let l = lock();
         let (rx, tx) = (l.shown().to_asio.len(), l.shown().from_asio.len());
         let new = gains_of(config, rx, tx)?;
-        if !l.keeper().decided_on(before) {
-            return Err(
-                "config: gains.toml was just changed by hand, read the config again".into(),
-            );
+        if l.closed() {
+            return Err("config: dasio is stopping, nothing changed".into());
+        }
+        if !l.keeper().decided_on(read) {
+            return Err("config: gains.toml was just changed, try again in a few seconds".into());
         }
         if let Some(why) = left_out(l.gains(), config) {
             return Err(why);
+        }
+        // Nothing to write: a file made by hand keeps its comments.
+        if new == *l.gains() && l.shown().problem.is_none() {
+            return Ok(settings(&l));
         }
         if let Some(why) = refusal(&l, &new, names, Instant::now()) {
             return Err(why);
@@ -432,27 +459,27 @@ pub fn apply(
         new
     };
     let text = new.to_toml();
-    write(path, &text)?;
-    let end = Instant::now() + within;
-    loop {
+    write(path, text.as_bytes())?;
+    let why = loop {
         {
             let l = lock();
             if *l.gains() == new && l.shown().problem.is_none() {
                 return Ok(settings(&l));
             }
+            if l.closed() {
+                break "dasio is stopping".to_string();
+            }
         }
-        if Instant::now() >= end {
-            let back = match take_back(path, &text, old.as_deref()) {
-                Ok(()) => "nothing changed".to_string(),
-                Err(e) => format!("and the file could not be put back, it may still take it: {e}"),
-            };
-            return Err(format!(
-                "config: the bridge did not take it within {} s, {back}",
-                within.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        let Some(left) = within.checked_sub(start.elapsed()) else {
+            break format!("the bridge did not take it within {} s", within.as_secs());
+        };
+        std::thread::sleep(left.min(Duration::from_millis(50)));
+    };
+    let back = match take_back(path, &text, before.as_deref()) {
+        Ok(()) => "nothing changed".to_string(),
+        Err(e) => format!("and the file could not be put back, it may still be taken: {e}"),
+    };
+    Err(format!("config: {why}, {back}"))
 }
 
 /// The JSON Schema of the config, its fields named by the device's own

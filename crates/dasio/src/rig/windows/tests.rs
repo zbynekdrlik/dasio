@@ -58,7 +58,7 @@ fn the_api_reads_and_sets_the_running_gains_over_http() {
         cfg: cfg.clone(),
         dir: dir.clone(),
         names: Mutex::default(),
-        one: Mutex::default(),
+        one: Arc::default(),
     };
     assert_eq!(start(&dir, bridge()), Ok(None), "no rig.toml, no API");
     let token = dir.join("token");

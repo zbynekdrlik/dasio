@@ -30,8 +30,9 @@ pub struct Bridge {
     pub dir: PathBuf,
     /// The names as last read, and the state file's time then.
     pub names: Mutex<Option<(Option<SystemTime>, Names)>>,
-    /// One write at a time ([`super::apply`]).
-    pub one: Mutex<()>,
+    /// One write at a time ([`super::apply`]); the run loop's end waits
+    /// for it.
+    pub one: Arc<Mutex<()>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

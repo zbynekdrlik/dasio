@@ -200,4 +200,7 @@ fn the_bridge_instance_plays_both_directions_at_their_gains() {
     );
     assert_eq!(look, pass);
     assert!(at("match rig::windows::start(at.dir, api) {") < at("let why = loop {"));
+    // A write that waits at the stop is taken back before the process ends.
+    let close = at("    lock(&levels).close();\n    drop(lock(&one_write));\n");
+    assert!(pass < close && close < at("runner_stop.store(true"));
 }

@@ -270,14 +270,21 @@ impl Gains {
             .collect()
     }
 
-    /// The gain of each of the `tx` TX channels, dB: its own, and the level
-    /// difference when it follows it. A sum stays within [`MAX_DB`].
+    /// The gain of each of the `tx` TX channels, dB
+    /// ([`Gains::from_asio_sums`]), within [`MAX_DB`].
     pub fn from_asio(&self, tx: usize) -> Vec<f64> {
+        let sums = self.from_asio_sums(tx);
+        sums.into_iter().map(|db| db.min(MAX_DB)).collect()
+    }
+
+    /// What each TX channel's gains add up to, dB: its own, and the level
+    /// difference when it follows it.
+    pub fn from_asio_sums(&self, tx: usize) -> Vec<f64> {
         (0..tx)
             .map(|c| {
                 let own = self.from_asio_channels.get(&c).copied().unwrap_or(0.0);
                 let follows = self.difference.tx.contains(&c);
-                (own + if follows { self.difference.db } else { 0.0 }).min(MAX_DB)
+                own + if follows { self.difference.db } else { 0.0 }
             })
             .collect()
     }
@@ -617,6 +624,8 @@ pub struct Live {
     /// Each RX channel's source device now.
     patched: Vec<Option<String>>,
     shown: Shown,
+    /// The run loop ended: nobody reads the file any more.
+    closed: bool,
 }
 
 /// What a refresh changed, for the log.
@@ -643,7 +652,18 @@ impl Live {
             holds: vec![None; sources.len()],
             sources,
             keeper,
+            closed: false,
         }
+    }
+
+    /// The run loop ended: a change of the file is taken by nobody.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// Whether the run loop ended.
+    pub fn closed(&self) -> bool {
+        self.closed
     }
 
     /// The Dante -> ASIO table (one factor per RX channel).

@@ -271,7 +271,7 @@ paths:
   start); install.ps1 opens exactly that TCP port, so put the file down
   BEFORE the install. A write replaces `gains.toml` (comments by hand are
   lost) and answers once the run loop has taken it, about 2 s; one it does
-  not take within 4 s (dcontroller waits 5) is taken back. What would cut
+  not take within 4 s (dcontroller waits 5) is taken back, at a stop too. What would cut
   a channel at its highest level of the last hour is refused, never limited;
   after a power-on there is no level yet, so nothing is refused for it. A
   gain that runs and is left out of the write is refused too: 0 ends it (an

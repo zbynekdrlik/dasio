@@ -248,6 +248,7 @@ pub fn run(
     );
     // The gains over the rig-service contract (dasio#392), with rig.toml
     // only; without it, or with one that cannot be used, the bridge plays on.
+    let one_write = Arc::new(Mutex::new(()));
     let api = rig::windows::Bridge {
         live: Arc::clone(&levels),
         runner: Arc::clone(&status),
@@ -255,7 +256,7 @@ pub fn run(
         cfg: cfg.clone(),
         dir: at.dir.to_path_buf(),
         names: Mutex::default(),
-        one: Mutex::default(),
+        one: Arc::clone(&one_write),
     };
     match rig::windows::start(at.dir, api) {
         Ok(None) => {}
@@ -428,6 +429,10 @@ pub fn run(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // Nobody reads the gains file any more: a write that waits takes it
+    // back, before the process ends (else it would play at the next start).
+    lock(&levels).close();
+    drop(lock(&one_write));
     // The driver first (its side stops feeding), then the pump and the
     // device.
     runner_stop.store(true, Ordering::Release);

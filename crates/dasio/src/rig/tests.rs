@@ -195,17 +195,35 @@ fn a_config_is_whole_and_names_the_field_that_is_wrong() {
             "channels.01.x is not known",
         ),
         (add("", "x", json!(1)), "x is not known"),
-        (
-            with("/channels/01/gain_db", json!(9.5)),
-            "channels.01.gain_db and the level difference make +12.5 dB: at most +12.0",
-        ),
     ] {
         let e = gains_of(&c, 3, 2).unwrap_err();
         assert!(e.contains(why), "{c}: {e}");
     }
-    // Exactly the range's top; and a channel that does not follow is not summed.
-    assert!(gains_of(&with("/channels/01/gain_db", json!(9)), 3, 2).is_ok());
-    assert!(gains_of(&with("/channels/02/gain_db", json!(12)), 3, 2).is_ok());
+}
+
+#[test]
+fn a_sum_on_the_way_back_over_the_range_is_refused_when_it_is_raised() {
+    let t = Instant::now();
+    let l = live("");
+    let new = |one: f64, two: f64| {
+        let mut c = asked(3.0, true);
+        c["channels"]["01"]["gain_db"] = json!(one);
+        c["channels"]["02"]["gain_db"] = json!(two);
+        gains_of(&c, 3, 2).unwrap()
+    };
+    assert_eq!(
+        refusal(&l, &new(9.5, 0.0), &names(), t).unwrap(),
+        "channels.01.gain_db and the level difference make +12.5 dB: at most +12.0"
+    );
+    // Exactly the range's top; a channel that does not follow is not summed.
+    assert_eq!(refusal(&l, &new(9.0, 12.0), &names(), t), None);
+    // Such a sum that runs already (by hand) blocks no other change.
+    let l = live("[from_asio.channels]\n1 = 10\n[level_difference]\ndb = 5\ntx = [1]");
+    let mut c = settings(&l);
+    c["sources"]["player"] = json!(-3.0);
+    assert_eq!(refusal(&l, &gains_of(&c, 3, 2).unwrap(), &names(), t), None);
+    c["channels"]["01"]["gain_db"] = json!(10.5);
+    assert!(refusal(&l, &gains_of(&c, 3, 2).unwrap(), &names(), t).is_some());
 }
 
 #[test]
@@ -332,9 +350,86 @@ fn a_write_the_bridge_does_not_take_is_taken_back() {
     let e = put(&l, &path, &c, Duration::ZERO).unwrap_err();
     assert!(e.ends_with("nothing changed"), "{e}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
-    // Somebody else's change in the meantime stays.
-    take_back(&path, "ours", Some("before")).unwrap();
+    // Somebody else's change in the meantime stays, also a deleted file.
+    take_back(&path, "ours", Some(b"before")).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    take_back(&dir.join("gone"), "ours", Some(b"before")).unwrap();
+    assert!(!dir.join("gone").exists());
+    // A file no text editor of ours wrote comes back byte by byte too.
+    let wide = [0xff, 0xfe, b'#', 0];
+    std::fs::write(&path, wide).unwrap();
+    let l = Mutex::new(live(""));
+    for _ in 0..2 {
+        let read = std::fs::read_to_string(&path);
+        l.lock().unwrap().file_read(read);
+    }
+    l.lock()
+        .unwrap()
+        .refresh(&[None, None, None], Instant::now());
+    put(&l, &path, &asked(3.0, true), Duration::ZERO).unwrap_err();
+    assert_eq!(std::fs::read(&path).unwrap(), wide);
+    // One that does not read is no missing file: said, and left alone.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let e = put(&l, &path, &asked(3.0, true), Duration::ZERO).unwrap_err();
+    assert!(e.starts_with("gains.toml could not be read: "), "{e}");
+    assert!(take_back(&path, "ours", None).is_err());
+    assert!(path.is_dir());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_write_at_the_stop_never_plays_at_the_next_start() {
+    let dir = tempdir("stop");
+    let path = dir.join(gains::FILE);
+    let l = Arc::new(Mutex::new(live("")));
+    // The run loop ends while the write waits.
+    let ends = {
+        let (l, path) = (Arc::clone(&l), path.clone());
+        std::thread::spawn(move || {
+            let end = Instant::now() + LONG;
+            while !path.exists() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            l.lock().unwrap().close();
+        })
+    };
+    let t = Instant::now();
+    let e = put(&l, &path, &asked(3.0, true), LONG).unwrap_err();
+    assert_eq!(e, "config: dasio is stopping, nothing changed");
+    assert!(t.elapsed() < LONG / 2, "at once");
+    assert!(!path.exists());
+    ends.join().unwrap();
+    // One that comes after it writes nothing.
+    let e = put(&l, &path, &asked(3.0, true), LONG).unwrap_err();
+    assert_eq!(e, "config: dasio is stopping, nothing changed");
+    assert!(!path.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_config_that_runs_already_is_not_written() {
+    let dir = tempdir("same");
+    let path = dir.join(gains::FILE);
+    let hand = "# why: the desk is hot\n[to_asio.devices]\nplayer = -11\n";
+    std::fs::write(&path, hand).unwrap();
+    let l = Mutex::new(live(hand));
+    let c = settings(&l.lock().unwrap());
+    assert_eq!(put(&l, &path, &c, Duration::ZERO), Ok(c));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), hand);
+    // So the next change comes through at once (here nobody takes it).
+    let e = put(&l, &path, &json!({}), LONG).unwrap_err();
+    assert_eq!(e, "version is missing");
+    // Over a file that is broken the same config is written.
+    std::fs::write(&path, "x").unwrap();
+    for _ in 0..2 {
+        l.lock().unwrap().file_read(Ok("x".into()));
+    }
+    let sources = l.lock().unwrap().patched().to_vec();
+    l.lock().unwrap().refresh(&sources, Instant::now());
+    let c = settings(&l.lock().unwrap());
+    let e = put(&l, &path, &c, Duration::ZERO).unwrap_err();
+    assert!(e.contains("did not take it within 0 s"), "{e}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -353,10 +448,10 @@ fn a_write_waits_for_no_other_and_overwrites_no_fresh_hand_edit() {
     let hand = "[to_asio.devices]\nplayer = -20\n";
     std::fs::write(&path, hand).unwrap();
     let e = apply(&l, &one, &path, &c, &names(), LONG).unwrap_err();
-    assert!(e.contains("just changed by hand"), "{e}");
+    assert!(e.contains("was just changed"), "{e}");
     l.lock().unwrap().file_read(Ok(hand.into()));
     let e = apply(&l, &one, &path, &c, &names(), LONG).unwrap_err();
-    assert!(e.contains("just changed by hand"), "one read only: {e}");
+    assert!(e.contains("was just changed"), "one read only: {e}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), hand);
     // The write's own error, with nothing left behind.
     std::fs::remove_file(&path).unwrap();
