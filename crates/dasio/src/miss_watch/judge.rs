@@ -440,4 +440,22 @@ mod tests {
         assert_eq!(due, vec![(tone(5, 230), Label::Stall)]);
         assert!(j.flush_tones(|_| Some(0)).is_empty());
     }
+
+    /// The loop (Windows only, no test runs it) must ask the reception for
+    /// the tone's flow at every tick and at the end: a slot it does not give
+    /// makes every break the host's (dasio#386, found in the review).
+    #[test]
+    fn the_loop_gives_the_judge_the_tones_flow_both_times() {
+        let src: String = include_str!("../run/watch_log.rs")
+            .split_whitespace()
+            .collect();
+        let gives = |call: &str| src.contains(&format!("{call}|i|tone_slot(w,rx,i))"));
+        assert!(
+            gives(".tones(std::mem::take(&mutself.tone_breaks),"),
+            "tick"
+        );
+        assert!(gives(".flush_tones("), "flush");
+        assert_eq!(src.matches(".tones(").count(), 1);
+        assert_eq!(src.matches(".flush_tones(").count(), 1);
+    }
 }
