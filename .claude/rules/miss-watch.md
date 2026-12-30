@@ -69,6 +69,8 @@ paths:
   samples 256 earlier), then right again: master wrote its block too late. **Wrong half:** 128 samples at -149 deg
   (the NEXT block, a place too early), then 128 at -62 deg: master was in time and the card's driver named the wrong
   half (its interrupt was disturbed, `.claude/rules/kernel-trace.md`). Load and Live's settings matter only for the first.
+  **A whole buffer late:** 256 samples as an exact copy of the 256 before, then the tone goes on 128 samples late: Live was late by
+  more than a block (29.12.2026 19:00:20 CET, somebody changed the routing in the running set).
 - **A change in master's running set breaks its output by itself** (traced 27.12.2026 01:33 CET, dasio#207): a plug-in loaded,
   removed or rerouted costs one or more breaks in that second, as pieces of 160 to 191 samples at -54 to -62 deg or a lasting
   phase shift. The trace showed one block of 2.06 ms in one piece (period 1.33 ms), the card and dasio clean. So ask who worked

@@ -58,6 +58,15 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - R rows (ReadyThread) carry byTid/byPid from the event header; in a kernel trace both read 4294967295, so the readers
   ignore them and take the thread running on that CPU at that time as the waker.
 - ISR-MSI is opcode 50.
+- **Every program of the PC needs 20-30 % more processor time at once, no switch shows why, and one program on quite other
+  CPUs starts in that second: it empties the address tables of all CPUs** (FOH 30.12.2026, dasio#384). Sum the running time per
+  program in bins of 100 ms: Live, AudioGridder, the master and dasio all rise together. Then name the kernel functions of the 1 ms samples on the
+  DAW's CPUs, the burst against a quiet second: `KiIpiInterruptSubDispatch` + `KiIpiProcessRequests` + the flush 970 a second against 3-32, and
+  `KiIpiSendRequestEx` in the thread that asks for it. No CPU mask and no priority helps, the program has to go. FOH's was Chrome's extension AdBlock,
+  12 MB of memory and file once a minute, second 7 to 10.
+- Misses at the same second of every minute: look for a process start of that rhythm in `pc-keep.log` (`kept <name> (pid ..)`), then for the file it writes.
+  A person's browser extension shows only as `chrome.exe`; its id is the folder name under `IndexedDB` / `Local Extension Settings`.
+  Chrome takes a new policy value within 15 minutes, without a restart.
 - **Packets late in both directions at once, no thread of ours late:** `csw_dpc.py <cut> --module ndis.sys` (0.1.242)
   lists the gaps between the Dante NIC's DPCs with the thread that held that CPU and its stack. A thread inside tcpip
   runs at DISPATCH_LEVEL, so it stops every DPC of its CPU however low its priority is, and no switch shows it.

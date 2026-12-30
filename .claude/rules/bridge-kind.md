@@ -21,7 +21,8 @@ paths:
 - Before the last dasio device of a PC goes while other dstack apps stay (mbc, 28.12.2026): dasio's service, SYSTEM, held
   the Dante address's info port (UDP 8700) for all of them. Where Dante Controller is installed, Audinate's service
   `conmon` (SYSTEM, `0.0.0.0:8700`, first at boot) keeps an app of a normal user from it (AccessDenied): no clock and loss
-  figures, and the app's next start ends without a device (dstack issue 716). So first `conmon` to Manual, with an entry in
+  figures, and the app's next start ends without a device (dstack issue 716; from dstack 1.5.2, dasio 1.0.27, it starts, but
+  without them). So first `conmon` to Manual, with an entry in
   the PC's `pc-profile.toml`; read back `Get-NetUDPEndpoint -LocalPort 8700` = the app on the Dante address.
 - dasio's own keys (`iface`, `[bridge]`, `pc_only`) are removed in
   `place::device_config` before dstack's `DeviceConfig` reads the file
