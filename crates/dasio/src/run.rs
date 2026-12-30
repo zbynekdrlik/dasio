@@ -249,8 +249,7 @@ pub fn run(
                     .now_ns()
                     .map(|ns| dstack::clock::to_samples(ns, cfg.sample_rate))
             };
-            let (rx_trouble, rx_flows) = rx_view(&media.rx);
-            watch_reader.tick(w, media_now, cfg.sample_rate, &rx_trouble, &rx_flows);
+            watch_reader.tick(w, media_now, cfg.sample_rate, &media.rx);
         }
         if crate::pc_profile::check_due(
             profile_at.map(|t| now.duration_since(t).as_secs()),
@@ -389,8 +388,7 @@ pub fn run(
                 .now_ns()
                 .map(|ns| dstack::clock::to_samples(ns, cfg.sample_rate))
         };
-        let (rx_trouble, rx_flows) = rx_view(&media.rx);
-        watch_reader.flush(w, media_now, cfg.sample_rate, &rx_trouble, &rx_flows);
+        watch_reader.flush(w, media_now, cfg.sample_rate, &media.rx);
     }
     // The minute in progress, before anything stops: a stall just before a
     // restart is the minute to keep (dasio#28).
@@ -956,26 +954,6 @@ pub fn quiet_crashes() -> u32 {
         }
         GetErrorMode()
     }
-}
-
-/// Each RX flow slot's trouble (packets lost or too late, dstack's own
-/// counters) and flow id for the output watch's verdict (dasio#207, #386).
-/// Relaxed reads per slot, not one snapshot: a flow change landing between
-/// them pairs the old id with the new count, which `Stall` reads as no
-/// change for one tick and a change on the next (one tick's error at most).
-fn rx_view(
-    rx: &dstack::media::rx::RxShared,
-) -> (
-    [u64; dstack::media::rx::MAX_FLOWS],
-    [u64; dstack::media::rx::MAX_FLOWS],
-) {
-    (
-        std::array::from_fn(|slot| {
-            let lane = rx.lane(slot);
-            crate::miss_watch::stall::trouble(lane.gaps, lane.late, lane.late_at_read)
-        }),
-        std::array::from_fn(|slot| crate::miss_watch::stall::flow_id(rx.source(slot))),
-    )
 }
 
 #[cfg(test)]

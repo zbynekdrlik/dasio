@@ -69,7 +69,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   processors at once. `ntoskrnl` reads no registry value for it (its whole `CmControlVector` list looked through, 19041.7844).
   What costs (samples/s in it on the band's 16 CPUs, one Idle process on CPUs 0-1 doing nothing else for 2 s): fresh private memory 968, a new
   shared section 1305, writing a file 853-1053, starting programs (35 a second) 767; free: reading a cached file 53, mapping it 88, `VirtualProtect` 45,
-  nothing 76. So beside a playing DAW a helper keeps its buffers, writes no big files and starts no programs; reading costs nothing.
+  nothing 76. So beside a playing DAW a helper keeps its buffers, writes no big files and starts no programs; reading a cached file costs nothing.
 - Misses at the same second of every minute: look for a process start of that rhythm in `pc-keep.log` (`kept <name> (pid ..)`), then for the file it writes.
   A person's browser extension shows only as `chrome.exe`; its id is the folder name under `IndexedDB` / `Local Extension Settings`.
   Chrome takes a new policy value within 15 minutes, without a restart.

@@ -7,11 +7,11 @@
 //! [`TICK_MS`] x ticks late: `held_ms` says how much.
 //!
 //! A watched tone's breaks are held alike ([`Judge::tones`], dasio#386), but
-//! one flow in trouble is enough for them: the tone comes over one flow, and
-//! its count is read as the watched host's clicks.
+//! judged by the one flow their channel comes over: its trouble is enough,
+//! another flow's says nothing about them.
 
 use super::stall::{HOLD, Hold, Stall};
-use super::tone::ToneBreak;
+use super::tone::{ToneBreak, ToneKind};
 use super::{Break, ProgramJump};
 
 /// Milliseconds of one tick of the run loop.
@@ -34,8 +34,8 @@ fn split<T>(held: Vec<(T, usize)>) -> (Vec<T>, u64) {
 pub enum Label {
     /// A host's miss (a `broke` / `jumped` line).
     Normal,
-    /// Cut by an RX stall: several sources (a tone's break: one) lost
-    /// packets or sent them too late around it.
+    /// Cut by an RX stall: several sources (a tone's break: its own) lost
+    /// packets or had them come too late around it.
     Stall,
 }
 
@@ -45,11 +45,12 @@ pub fn verdict(stalled: bool) -> Label {
     if stalled { Label::Stall } else { Label::Normal }
 }
 
-/// The label for a tone's break given how many sources lost packets or sent
-/// them too late around it. A packet's hole is never one sample long: such a
-/// break is two clean pieces of the tone set together, the host's.
-pub fn tone_verdict(b: &ToneBreak, sources: u32) -> Label {
-    verdict(sources > 0 && b.len > 1)
+/// The label for a tone's break given whether its own flow lost packets or
+/// took them in too late around it. Such a hole is a click longer than one
+/// sample: a break of one is two clean pieces of the tone set together, and
+/// a level step leaves the sine whole, so both are the host's.
+pub fn tone_verdict(b: &ToneBreak, troubled: bool) -> Label {
+    verdict(troubled && b.kind == ToneKind::Click && b.len > 1)
 }
 
 /// The events due at one tick, all with one label.
@@ -110,30 +111,37 @@ impl Judge {
     }
 
     /// The tone breaks drained in this tick, after its [`Judge::tick`];
-    /// returns those due, each with its label.
+    /// returns those due, each with its label. `slot_of` gives the flow slot
+    /// a tone channel (its place in the config's list) comes over now.
     pub fn tones(
         &mut self,
         new: Vec<ToneBreak>,
-        _slot_of: impl Fn(usize) -> Option<usize>,
+        slot_of: impl Fn(usize) -> Option<usize>,
     ) -> Vec<(ToneBreak, Label)> {
         let due = self.tones.tick(new);
-        self.judged(due)
+        Self::judged(&self.stall, due, slot_of)
     }
 
     /// The tone breaks still held, after the [`Judge::flush`] at the
     /// device loop's end.
     pub fn flush_tones(
         &mut self,
-        _slot_of: impl Fn(usize) -> Option<usize>,
+        slot_of: impl Fn(usize) -> Option<usize>,
     ) -> Vec<(ToneBreak, Label)> {
         let (due, _) = split(self.tones.flush());
-        self.judged(due)
+        Self::judged(&self.stall, due, slot_of)
     }
 
-    fn judged(&self, due: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
-        let sources = self.stall.sources();
+    fn judged(
+        stall: &Stall,
+        due: Vec<ToneBreak>,
+        slot_of: impl Fn(usize) -> Option<usize>,
+    ) -> Vec<(ToneBreak, Label)> {
         due.into_iter()
-            .map(|b| (b, tone_verdict(&b, sources)))
+            .map(|b| {
+                let troubled = slot_of(b.channel).is_some_and(|slot| stall.troubled(slot));
+                (b, tone_verdict(&b, troubled))
+            })
             .collect()
     }
 
@@ -159,7 +167,6 @@ impl Judge {
 mod tests {
     use super::*;
     use crate::miss_watch::Kind;
-    use crate::miss_watch::tone::ToneKind;
 
     fn brk(at: u64) -> Break {
         Break {
