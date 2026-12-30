@@ -972,7 +972,7 @@ fn rx_view(
     (
         std::array::from_fn(|slot| {
             let lane = rx.lane(slot);
-            crate::miss_watch::stall::trouble(lane.gaps, lane.late)
+            crate::miss_watch::stall::trouble(lane.gaps, lane.late, lane.late_at_read)
         }),
         std::array::from_fn(|slot| crate::miss_watch::stall::flow_id(rx.source(slot))),
     )

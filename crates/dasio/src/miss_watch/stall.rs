@@ -71,7 +71,7 @@ impl Stall {
 
 /// What a flow slot's reception lost for the ear: the gaps of packets that
 /// never came and the packets that came after their place was played.
-pub fn trouble(gaps: u64, late: u64) -> u64 {
+pub fn trouble(gaps: u64, late: u64, _late_at_read: u64) -> u64 {
     gaps.saturating_add(late)
 }
 
@@ -141,11 +141,18 @@ mod tests {
 
     #[test]
     fn late_packets_are_trouble_like_lost_ones() {
-        assert_eq!(trouble(0, 0), 0);
-        assert_eq!(trouble(2, 0), 2);
-        assert_eq!(trouble(0, 14), 14);
-        assert_eq!(trouble(2, 14), 16);
-        assert_eq!(trouble(u64::MAX, 1), u64::MAX);
+        assert_eq!(trouble(0, 0, 0), 0);
+        assert_eq!(trouble(2, 0, 0), 2);
+        assert_eq!(trouble(0, 14, 0), 14);
+        assert_eq!(trouble(2, 14, 14), 30);
+        assert_eq!(trouble(u64::MAX, 1, 1), u64::MAX);
+    }
+
+    // Older than the latency by less than a block: dstack counts such a
+    // packet only as `late_at_read`, and it leaves a hole all the same.
+    #[test]
+    fn a_packet_the_pump_had_just_passed_is_trouble_too() {
+        assert_eq!(trouble(0, 0, 1), 1);
     }
 
     #[test]

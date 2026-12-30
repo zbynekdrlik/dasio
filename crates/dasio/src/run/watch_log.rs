@@ -160,7 +160,9 @@ impl Reader {
             std::mem::take(&mut self.breaks),
             std::mem::take(&mut self.program_jumps),
         );
-        let tones = self.judge.tones(std::mem::take(&mut self.tone_breaks));
+        let tones = self
+            .judge
+            .tones(std::mem::take(&mut self.tone_breaks), |_| None);
         if due.is_empty() && tones.is_empty() && self.loops.is_empty() {
             return;
         }
@@ -312,7 +314,7 @@ impl Reader {
         rx_flows: &[u64],
     ) {
         let due = self.judge.flush(rx_trouble, rx_flows);
-        let tones = self.judge.flush_tones();
+        let tones = self.judge.flush_tones(|_| None);
         if due.is_empty() && tones.is_empty() {
             return;
         }
