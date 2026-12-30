@@ -184,11 +184,9 @@ impl Reader {
             std::mem::take(&mut self.breaks),
             std::mem::take(&mut self.program_jumps),
         );
-        let tones = self
-            .judge
-            .tones(std::mem::take(&mut self.tone_breaks), |i| {
-                tone_slot(w, rx, i)
-            });
+        let slot_of = |i| tone_slot(w, rx, i);
+        let tones = std::mem::take(&mut self.tone_breaks);
+        let tones = self.judge.tones(tones, slot_of);
         if due.is_empty() && tones.is_empty() && self.loops.is_empty() {
             return;
         }
@@ -340,7 +338,8 @@ impl Reader {
     ) {
         let (rx_trouble, rx_flows) = rx_view(rx);
         let due = self.judge.flush(&rx_trouble, &rx_flows);
-        let tones = self.judge.flush_tones(|i| tone_slot(w, rx, i));
+        let slot_of = |i| tone_slot(w, rx, i);
+        let tones = self.judge.flush_tones(slot_of);
         if due.is_empty() && tones.is_empty() {
             return;
         }
