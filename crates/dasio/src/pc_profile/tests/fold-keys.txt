@@ -223,3 +223,4 @@ registry|HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorE
 registry|HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|AutoAdminLogon
 registry|{user}\Control Panel\Desktop|DelayLockInterval
 registry|{user}\Software\Microsoft\Windows\CurrentVersion\Policies\System|DisableLockWorkstation
+registry|HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist|384

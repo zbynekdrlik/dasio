@@ -254,7 +254,8 @@ pub fn setup(dir: &std::path::Path, device_rx: &[String]) -> Result<Option<Confi
 
 /// The device's RX channel names as it lists them now (dasio#207): the
 /// state file's, where a Dante rename (dcontroller) is kept, over the
-/// config's defaults. The watch's names are matched against these.
+/// config's defaults (dstack 1.5.3 on: unless the config's own name of the
+/// channel changed since). The watch's names are matched against these.
 pub fn rx_names_now(cfg: &dstack::device::DeviceConfig) -> Result<Vec<String>, String> {
     dstack::device::DeviceState::load_or_default(cfg)
         .map(|state| state.rx)

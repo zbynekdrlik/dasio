@@ -58,7 +58,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - R rows (ReadyThread) carry byTid/byPid from the event header; in a kernel trace both read 4294967295, so the readers
   ignore them and take the thread running on that CPU at that time as the waker.
 - ISR-MSI is opcode 50.
-- **Every program of the PC needs 20-30 % more processor time at once, no switch shows why, and one program on quite other
+- **Every program of the PC needs 18-35 % more processor time at once, no switch shows why, and one program on quite other
   CPUs starts in that second: it empties the address tables of all CPUs** (FOH 30.12.2026, dasio#384). Sum the running time per
   program in bins of 100 ms: Live, AudioGridder, the master and dasio all rise together. Then name the kernel functions of the 1 ms samples on the
   DAW's CPUs, the burst against a quiet second: `KiIpiInterruptSubDispatch` + `KiIpiProcessRequests` + the flush 970 a second against 3-32, and
@@ -101,7 +101,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - **A running `dasio-stk.wprp` makes master Live on the Yamaha card click.** FOH 23.12.2026: 7 clicks on master's pilot in
   the 10 min it ran beside a playing song, 0 in the 47 min of songs around it. In the cut the card's ASIO thread is in time
   in all 127 blocks and the card's DPC too, so the reader shows no cause. Use it with the hall muted, and do not count
-  master's clicks in those minutes. mbc's armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
+  master's clicks in those minutes. An armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
 - `wpr -setprofint` takes 1221 at the least (0.1221 ms): 1000 fails with 0x80070057, and the trace then runs
   at the default 1 ms.
 
@@ -110,7 +110,9 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - Never run a trace, or start any process, on a DAW PC during a measurement other than the planned one. That
   includes a waiting trigger trace (`txev-trigger.ps1`): analyse off the box, or stop the trigger first. Only one
   kernel trace runs at a time, so a stack probe also stops the trigger, and the trigger is armed again after.
-- During a service, `event-trace.ps1` holds the csw ring on the DAW PC, and mbc runs `tone-trigger.ps1` with its default `-Match`
+- **No trap is armed since 28.12.2026** (dasio#207): its trigger listened on mbc, which has no dasio device any more; the FOH task and
+  firewall rule are removed. To have one for a service, arm both roles again (below), the trigger on the PC that gets the tone (songs-snv).
+  Then `event-trace.ps1` holds the csw ring on the DAW PC, and the listening PC runs `tone-trigger.ps1` with its default `-Match`
   (`a watched output broke`; `a watched test tone broke` as long as a host's own miss, 1 sample or a silent block of 128, 256 or
   512: other lengths are the listening PC's lost packets, 3 of 5 saves on 26.12.2026; `output looped` / `output jumped` with
   `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026; loops took no floor until 0.1.193:

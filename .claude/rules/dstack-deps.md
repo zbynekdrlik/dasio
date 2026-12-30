@@ -74,4 +74,5 @@ paths:
 - A stock Dante transmitter can leave out single packets of a flow asked at 4 frames a packet (dstack's default for one whose
   record names no size): `RX packets missing ... gaps=1 frames=4 socket_drops=0` from one transmitter every few minutes, the
   other flows clean (FOH 28.12.2026, 12 in 97 minutes; the same at another card, iemmixer issue 175). `rx_fpp_override =
-  { "<its name>" = 8 }` at the top of `device.toml`, no latency change while it fits the playout; then 0 in 4 h 24 min.
+  { "<its name>" = 8 }` at the top of `device.toml`, no latency change while it fits the playout; then 0 in 4 h 24 min
+  (the flow was asked for anew at that moment, so which of the two cured it is not separated).

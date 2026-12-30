@@ -21,7 +21,11 @@ paths:
   ```
 
   Names are the device's RX channel names as it lists them now: a Dante
-  rename (dcontroller) kept in state.toml wins over device.toml's `rx`
+  rename (dcontroller) kept in state.toml wins over device.toml's `rx`,
+  as long as that channel's name in device.toml stays as it is. From dstack
+  1.5.3 (dasio 1.0.27) a name CHANGED in device.toml wins and undoes the
+  rename, so change none there; the first start on 1.0.27 only records the
+  config's names, one edited in the same step is not taken
   (`miss_watch::rx_names_now`; before 0.1.180 a rename turned the whole watch
   off at the next start). Names are matched once, at the device's start: a
   rename while it runs needs a dasio restart. 1 to 16 per list; a channel may
@@ -76,7 +80,7 @@ paths:
   phase shift. The trace showed one block of 2.06 ms in one piece (period 1.33 ms), the card and dasio clean. So ask who worked
   in the set (Live's Log.txt, fohmixer) before looking for a cause, and leave such breaks out of a count.
 - **A set opened by a double click on FOH cracks the master** (28.12.2026, dasio#207): `.als` opens there in `AbletonLiveMaster.exe`,
-  so the keeper gives the second Live the master's processors 8-15. 370 breaks in 16 minutes, `samples=1`, all on one `at % 64`, no
+  so the keeper gives the second Live the master's processors 8-15. 370 breaks in 16 minutes, `samples=1`, all at `at % 128` 62 or 63, no
   packet lost, 0 after it was closed. `pc-keep.log` names every start with its CPUs; a copy is opened by the band's starter only.
 - **No breaks is no proof while the tone is quiet:** on 27.12.2026 PILOT's fader stood at -21 dB through the whole service, the tone
   lay under -80 dBFS and nothing was checked. Read `checked=` and `amp_max_dbfs` (-70 is right) at the rehearsal.
