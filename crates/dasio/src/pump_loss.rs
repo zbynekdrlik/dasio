@@ -61,6 +61,10 @@ pub struct Wake {
     pub behind_us: u64,
     /// The pump re-bootstrapped at this wake.
     pub rebootstrap: bool,
+    /// How far past its own target the sleep before it returned, whole µs;
+    /// `None` when unmeasured (a pump behind on its own asks for a time
+    /// already past).
+    pub oversleep_us: Option<u64>,
 }
 
 /// The pump's late wakes as read at one look: `end`, the index past the
