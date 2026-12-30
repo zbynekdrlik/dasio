@@ -270,9 +270,12 @@ paths:
   instance's folder (`addr`, `machine`, optional `token_file`; read at the
   start); install.ps1 opens exactly that TCP port, so put the file down
   BEFORE the install. A write replaces `gains.toml` (comments by hand are
-  lost) and answers once the run loop has taken it, about 2 s. What would cut
+  lost) and answers once the run loop has taken it, about 2 s; one it does
+  not take within 4 s (dcontroller waits 5) is taken back. What would cut
   a channel at its highest level of the last hour is refused, never limited;
-  after a power-on there is no level yet, so nothing is refused.
+  after a power-on there is no level yet, so nothing is refused for it. A
+  gain that runs and is left out of the write is refused too: 0 ends it (an
+  older dcontroller scene knows nothing of a device added since).
 - **The bridge's threads need CPUs of their own from the first install**
   (dasio#190, 30.12.2026): `pump_cpu`, `io_cpu` and `rx_cpu` in its
   `device.toml`. Without them `own_cpus` is 0: no real-time class and no

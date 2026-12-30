@@ -5,7 +5,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use dstack::device::{DeviceConfig, DeviceState};
 use dstack_asio::{RunState, Status};
@@ -28,6 +28,10 @@ pub struct Bridge {
     pub cfg: DeviceConfig,
     /// The instance's folder.
     pub dir: PathBuf,
+    /// The names as last read, and the state file's time then.
+    pub names: Mutex<Option<(Option<SystemTime>, Names)>>,
+    /// One write at a time ([`super::apply`]).
+    pub one: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -36,10 +40,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Bridge {
     /// The channels' names now; the config's own while the state file does
-    /// not read (a rename is being written).
+    /// not read (a rename is being written). Read only when the file
+    /// changed: the loader is the start's, it logs, and the status is asked
+    /// for every two seconds.
     fn names(&self) -> Names {
+        let time = std::fs::metadata(&self.cfg.state_file).and_then(|m| m.modified());
+        let time = time.ok();
+        let mut last = lock(&self.names);
+        if let Some((at, names)) = &*last
+            && *at == time
+        {
+            return names.clone();
+        }
         match DeviceState::load_or_default(&self.cfg) {
-            Ok(s) => Names { rx: s.rx, tx: s.tx },
+            Ok(s) => {
+                let names = Names { rx: s.rx, tx: s.tx };
+                *last = Some((time, names.clone()));
+                names
+            }
             Err(_) => Names {
                 rx: self.cfg.rx.clone(),
                 tx: self.cfg.tx.clone(),
@@ -73,7 +91,8 @@ impl Service for Bridge {
 
     fn apply_config(&self, config: Value, _caller: &str) -> Result<Value, String> {
         let path = self.dir.join(gains::FILE);
-        super::apply(&self.live, &path, &config, &self.names(), TAKEN_WITHIN)
+        let names = self.names();
+        super::apply(&self.live, &self.one, &path, &config, &names, TAKEN_WITHIN)
     }
 
     fn schema(&self) -> Value {

@@ -77,6 +77,7 @@ fn the_level_before_the_gain_is_forgotten_after_an_hour() {
 
 #[test]
 fn only_a_sample_over_full_scale_is_a_cut_and_it_shows_for_a_while() {
+    assert!(!is_cut(FULL) && is_cut(FULL + 1e-9));
     let (m, t) = (Meter::new(1), Instant::now());
     let mut l = Levels::new(1, t);
     // The most negative integer sample.

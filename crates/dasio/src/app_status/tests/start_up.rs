@@ -193,4 +193,11 @@ fn the_bridge_instance_plays_both_directions_at_their_gains() {
     at("let side = Gained::new(side, Arc::clone(&gain), opened.rate as u32);");
     let pass = at("        follow_gains(&levels, read, &sources(&media), now);");
     assert!(at("let why = loop {") < pass && pass < at("runner_stop.store(true"));
+    // dasio#392: without the look no channel has a level, and the rig
+    // service would refuse nothing; without the start there is none.
+    let look = at(
+        "        follow_gains(&levels, read, &sources(&media), now);\n        lock(&levels).look_at_levels(now);\n",
+    );
+    assert_eq!(look, pass);
+    assert!(at("match rig::windows::start(at.dir, api) {") < at("let why = loop {"));
 }

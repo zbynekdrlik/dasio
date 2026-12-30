@@ -822,8 +822,10 @@ function Set-RigRule([string]$Exe, [string]$RigFile) {
     $name = "dasio-rig-in-$(Split-Path -Leaf $Exe)"
     $port = $null
     if (Test-Path -LiteralPath $RigFile) {
-        if ((Get-Content -LiteralPath $RigFile -Raw) -notmatch '(?m)^\s*addr\s*=\s*"[^"]*:(\d{1,5})"') { throw "$RigFile names no address and port (addr); nothing changed" }
-        $port = $Matches[1]
+        # \x22 and \x27: TOML's two quotes.
+        if ((Get-Content -LiteralPath $RigFile -Raw) -notmatch '(?m)^\s*addr\s*=\s*[\x22\x27][^\x22\x27]*:(\d{1,5})[\x22\x27]') { throw "$RigFile names no address and port (addr); nothing changed" }
+        $port = [int]$Matches[1]
+        if ($port -lt 1 -or $port -gt 65535) { throw "$RigFile names port ${port}: 1 to 65535; nothing changed" }
     }
     $there = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
     if ($there) { Remove-NetFirewallRule -Name $name -ErrorAction Stop }

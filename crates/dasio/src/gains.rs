@@ -243,10 +243,17 @@ fn db(v: &toml::Value, of: &str) -> Result<f64, String> {
 }
 
 impl Gains {
-    /// The gain of each RX channel, dB: `sources` is its subscription's
-    /// Dante device (`None`: not subscribed); the level difference is taken
-    /// from every one. A sum stays within [`MAX_DB`].
+    /// The gain of each RX channel, dB ([`Gains::to_asio_sums`]), within
+    /// [`MAX_DB`].
     pub fn to_asio(&self, sources: &[Option<String>]) -> Vec<f64> {
+        let sums = self.to_asio_sums(sources);
+        sums.into_iter().map(|db| db.min(MAX_DB)).collect()
+    }
+
+    /// What each RX channel's gains add up to, dB: `sources` is its
+    /// subscription's Dante device (`None`: not subscribed); the level
+    /// difference is taken from every one.
+    pub fn to_asio_sums(&self, sources: &[Option<String>]) -> Vec<f64> {
         sources
             .iter()
             .enumerate()
@@ -258,7 +265,7 @@ impl Gains {
                         .map(|(_, db)| *db)
                 });
                 let channel = self.to_asio_channels.get(&rx).copied();
-                (device.unwrap_or(0.0) + channel.unwrap_or(0.0) - self.difference.db).min(MAX_DB)
+                device.unwrap_or(0.0) + channel.unwrap_or(0.0) - self.difference.db
             })
             .collect()
     }
@@ -410,13 +417,7 @@ impl Keeper {
     /// The run loop's read ([`READ_EVERY`]): a new text counts once two
     /// reads in a row gave it. Why it cannot be used, said once.
     pub fn look(&mut self, read: io::Result<String>) -> Option<String> {
-        let read = match read {
-            // No file and no gain: an instance that never had one.
-            Err(e) if e.kind() == io::ErrorKind::NotFound && self.gains == Gains::default() => {
-                Ok(String::new())
-            }
-            r => r.map_err(|e| e.to_string()),
-        };
+        let read = self.as_kept(read);
         if read != self.last {
             self.last = read;
             self.decided = false;
@@ -438,6 +439,23 @@ impl Keeper {
             Err(e) => Some(e),
         };
         self.problem.clone()
+    }
+
+    /// `read` as [`Keeper::look`] compares it.
+    fn as_kept(&self, read: io::Result<String>) -> Result<String, String> {
+        match read {
+            // No file and no gain: an instance that never had one.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.gains == Gains::default() => {
+                Ok(String::new())
+            }
+            r => r.map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Whether `read` is what the last decision was made on: nobody changed
+    /// the file since.
+    pub fn decided_on(&self, read: io::Result<String>) -> bool {
+        self.decided && self.as_kept(read) == self.last
     }
 }
 
@@ -646,6 +664,17 @@ impl Live {
     /// The gains that run, as the file names them.
     pub fn gains(&self) -> &Gains {
         self.keeper.gains()
+    }
+
+    /// The file's keeper.
+    pub fn keeper(&self) -> &Keeper {
+        &self.keeper
+    }
+
+    /// Each RX channel's source device, the last one while it has none:
+    /// whose gain the channel has.
+    pub fn sources(&self) -> &[Option<String>] {
+        &self.sources
     }
 
     /// Each RX channel's source device now (`None`: not subscribed).

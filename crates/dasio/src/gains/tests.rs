@@ -409,3 +409,33 @@ fn the_patched_sources_are_the_ones_now() {
     l.refresh(&one, Instant::now());
     assert_eq!(l.patched(), one);
 }
+
+#[test]
+fn the_keeper_knows_whether_the_file_is_still_the_one_it_took() {
+    let mut k = Keeper::new(missing(), 1, 1).unwrap();
+    assert!(k.decided_on(missing()), "no file and no gain");
+    let a = "[from_asio.channels]\n1 = -6";
+    assert!(!k.decided_on(text(a)));
+    k.look(text(a));
+    assert!(!k.decided_on(text(a)), "read once, not taken yet");
+    k.look(text(a));
+    assert!(k.decided_on(text(a)));
+    assert!(!k.decided_on(missing()), "deleted since");
+    // A broken file that was looked at twice may be replaced.
+    k.look(text("x"));
+    k.look(text("x"));
+    assert!(k.decided_on(text("x")));
+}
+
+#[test]
+fn the_sums_into_asio_are_not_clamped() {
+    let g = parse(
+        "[to_asio.devices]\na = 6\n[level_difference]\ndb = -24",
+        2,
+        1,
+    )
+    .unwrap();
+    let from = from(&["a", ""]);
+    assert_eq!(g.to_asio_sums(&from), [30.0, 24.0]);
+    assert_eq!(g.to_asio(&from), [MAX_DB, MAX_DB]);
+}

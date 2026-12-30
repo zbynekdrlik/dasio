@@ -57,6 +57,8 @@ fn the_api_reads_and_sets_the_running_gains_over_http() {
         driver: "Desk ASIO".into(),
         cfg: cfg.clone(),
         dir: dir.clone(),
+        names: Mutex::default(),
+        one: Mutex::default(),
     };
     assert_eq!(start(&dir, bridge()), Ok(None), "no rig.toml, no API");
     let token = dir.join("token");
@@ -97,6 +99,12 @@ fn the_api_reads_and_sets_the_running_gains_over_http() {
     assert_eq!(s["switchable"], json!(false));
     assert_eq!(s["health"], "ok");
     assert_eq!(s["outputs"][0]["label"], "MAIN L");
+    // A rename over Dante, kept in the state file, shows at the next read.
+    let mut state = DeviceState::load_or_default(&cfg).unwrap();
+    state.tx[0] = "DESK L".into();
+    state.save(&cfg.state_file).unwrap();
+    let (_, _, s) = http(at, "GET /api/status", "", "");
+    assert_eq!(s["outputs"][0]["label"], "DESK L");
     let (code, etag, mut c) = http(at, "GET /api/config", "", "");
     assert_eq!((code, etag.is_empty()), (200, false));
     let (code, _, schema) = http(at, "GET /api/schema", "", "");

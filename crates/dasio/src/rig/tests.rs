@@ -268,22 +268,25 @@ fn run_loop(live: Arc<Mutex<Live>>, path: PathBuf, stop: Arc<AtomicBool>) {
     }
 }
 
+/// `apply` with a guard of its own.
+fn put(l: &Mutex<Live>, path: &Path, c: &Value, within: Duration) -> Result<Value, String> {
+    apply(l, &Mutex::new(()), path, c, &names(), within)
+}
+
+const LONG: Duration = Duration::from_secs(20);
+
 #[test]
 fn a_write_answers_with_what_the_running_bridge_took() {
     let dir = tempdir("apply");
     let path = dir.join(gains::FILE);
     let l = Arc::new(Mutex::new(live("")));
     let table = l.lock().unwrap().from_asio();
-    // Nobody reads the file: said, never answered as if it ran.
-    let e = apply(&l, &path, &asked(3.0, true), &names(), Duration::ZERO).unwrap_err();
-    assert!(e.contains("did not take it within 0 s"), "{e}");
     let stop = Arc::new(AtomicBool::new(false));
     let t = {
         let (l, path, stop) = (Arc::clone(&l), path.clone(), Arc::clone(&stop));
         std::thread::spawn(move || run_loop(l, path, stop))
     };
-    let within = Duration::from_secs(20);
-    let got = apply(&l, &path, &asked(-2.5, true), &names(), within).unwrap();
+    let got = put(&l, &path, &asked(-2.5, true), LONG).unwrap();
     assert_eq!(got["level_difference_db"], json!(-2.5));
     assert_eq!(got["channels"]["01"]["follows"], json!(true));
     let text = std::fs::read_to_string(&path).unwrap();
@@ -294,17 +297,167 @@ fn a_write_answers_with_what_the_running_bridge_took() {
     assert!((out[0] - gains::factor(-2.5)).abs() < 1e-12, "{out:?}");
     // Refused: the file and the gains stay.
     play(&mut l.lock().unwrap(), 1.0, Instant::now());
-    let e = apply(&l, &path, &asked(3.0, true), &names(), within).unwrap_err();
+    let e = put(&l, &path, &asked(3.0, true), LONG).unwrap_err();
     assert!(e.contains("MAIN L reached 0.0 dBFS"), "{e}");
-    let e = apply(&l, &path, &json!({}), &names(), within).unwrap_err();
-    assert_eq!(e, "version is missing");
+    assert_eq!(
+        put(&l, &path, &json!({}), LONG).unwrap_err(),
+        "version is missing"
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     stop.store(true, Ordering::Relaxed);
     t.join().unwrap();
-    // A folder that is gone: the write's own error.
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+    assert_eq!(left.len(), 1, "no new file is left: {left:?}");
     std::fs::remove_dir_all(&dir).unwrap();
-    let e = apply(&l, &path, &asked(-2.5, false), &names(), within).unwrap_err();
+}
+
+#[test]
+fn a_write_the_bridge_does_not_take_is_taken_back() {
+    let dir = tempdir("back");
+    let path = dir.join(gains::FILE);
+    // No file before: none after.
+    let l = Mutex::new(live(""));
+    let e = put(&l, &path, &asked(3.0, true), Duration::ZERO).unwrap_err();
+    assert_eq!(
+        e,
+        "config: the bridge did not take it within 0 s, nothing changed"
+    );
+    assert!(!path.exists());
+    // The file of before, byte by byte.
+    let old = "# by hand\n[to_asio.devices]\nplayer = -11\n";
+    std::fs::write(&path, old).unwrap();
+    let l = Mutex::new(live(old));
+    let mut c = asked(3.0, true);
+    c["sources"]["player"] = json!(-10.0);
+    let e = put(&l, &path, &c, Duration::ZERO).unwrap_err();
+    assert!(e.ends_with("nothing changed"), "{e}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    // Somebody else's change in the meantime stays.
+    take_back(&path, "ours", Some("before")).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_write_waits_for_no_other_and_overwrites_no_fresh_hand_edit() {
+    let dir = tempdir("one");
+    let path = dir.join(gains::FILE);
+    let l = Mutex::new(live(""));
+    let one = Mutex::new(());
+    let c = asked(3.0, true);
+    let held = one.lock().unwrap();
+    let e = apply(&l, &one, &path, &c, &names(), LONG).unwrap_err();
+    assert!(e.contains("another change is just being taken"), "{e}");
+    drop(held);
+    // By hand, not taken by the bridge yet.
+    let hand = "[to_asio.devices]\nplayer = -20\n";
+    std::fs::write(&path, hand).unwrap();
+    let e = apply(&l, &one, &path, &c, &names(), LONG).unwrap_err();
+    assert!(e.contains("just changed by hand"), "{e}");
+    l.lock().unwrap().file_read(Ok(hand.into()));
+    let e = apply(&l, &one, &path, &c, &names(), LONG).unwrap_err();
+    assert!(e.contains("just changed by hand"), "one read only: {e}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), hand);
+    // The write's own error, with nothing left behind.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(path.with_extension("toml.new")).unwrap();
+    let l = Mutex::new(live(""));
+    let e = put(&l, &path, &c, LONG).unwrap_err();
     assert!(e.starts_with("gains.toml could not be written: "), "{e}");
+    assert!(!path.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_gain_that_runs_never_ends_by_being_left_out() {
+    let g = parse(
+        "[to_asio.devices]\nPlayer = -11\nold = 0\n[to_asio.channels]\n2 = 0\n3 = -1",
+        3,
+        2,
+    )
+    .unwrap();
+    let with = |sources: Value, inputs: Value| {
+        let mut c = asked(0.0, false);
+        (c["sources"], c["inputs"]) = (sources, inputs);
+        left_out(&g, &c)
+    };
+    assert_eq!(
+        with(json!({}), json!({"3": 0})).unwrap(),
+        "sources.Player is missing, its gain of -11.0 dB runs: 0 ends it, leaving it out does not"
+    );
+    assert_eq!(
+        with(json!({"player": 0}), json!({"02": 1})).unwrap(),
+        "inputs.03 is missing, its gain of -1.0 dB runs: 0 ends it, leaving it out does not"
+    );
+    assert_eq!(with(json!({"PLAYER": 0}), json!({"03": 0})), None);
+    // And the write asks it, before anything is written.
+    let dir = tempdir("left-out");
+    let path = dir.join(gains::FILE);
+    let text = "[to_asio.devices]\nplayer = -11";
+    std::fs::write(&path, text).unwrap();
+    let mut c = asked(0.0, false);
+    c["sources"] = json!({});
+    let e = put(&Mutex::new(live(text)), &path, &c, LONG).unwrap_err();
+    assert!(e.starts_with("sources.player is missing"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_input_is_judged_by_its_last_source_while_it_has_none() {
+    let mut l = live("[to_asio.devices]\nplayer = -20\n[level_difference]\ndb = -6");
+    let t = Instant::now();
+    play(&mut l, 1.0, t);
+    l.refresh(&[None, None, None], t);
+    // The config as it runs is no change.
+    let as_it_runs = gains_of(&settings(&l), 3, 2).unwrap();
+    assert_eq!(refusal(&l, &as_it_runs, &names(), t), None);
+    // A gain that counts again once the device is patched back is refused now.
+    let mut c = settings(&l);
+    c["sources"]["player"] = json!(5.0);
+    let why = refusal(&l, &gains_of(&c, 3, 2).unwrap(), &names(), t).unwrap();
+    assert!(
+        why.starts_with("input 01 TO 1 reached 0.0 dBFS") && why.contains("+11.0 dB"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_sum_into_asio_over_the_range_is_refused_when_it_is_raised() {
+    let t = Instant::now();
+    let l = live("");
+    let new = |difference: f64, player: f64| {
+        let mut c = asked(difference, false);
+        c["sources"]["player"] = json!(player);
+        gains_of(&c, 3, 2).unwrap()
+    };
+    assert_eq!(
+        refusal(&l, &new(-24.0, 6.0), &names(), t).unwrap(),
+        "input 01 TO 1: its gains and the level difference make +30.0 dB: at most +12.0"
+    );
+    // Exactly the top; and an input nobody ever fed does not count.
+    assert_eq!(refusal(&l, &new(-6.0, 6.0), &names(), t), None);
+    assert_eq!(refusal(&l, &new(-24.0, -20.0), &names(), t), None);
+    // Such a sum that runs already (by hand) may stay and may go down.
+    let l = live("[to_asio.devices]\nplayer = 10\n[to_asio.channels]\n1 = 10");
+    let mut c = settings(&l);
+    assert_eq!(refusal(&l, &gains_of(&c, 3, 2).unwrap(), &names(), t), None);
+    c["inputs"]["01"] = json!(11.0);
+    assert!(refusal(&l, &gains_of(&c, 3, 2).unwrap(), &names(), t).is_some());
+}
+
+#[test]
+fn full_scale_itself_is_no_cut_for_the_refusal_either() {
+    let mut l = live("[from_asio.channels]\n1 = -6");
+    let t = Instant::now();
+    // The most negative integer sample is a hair above full scale.
+    play(&mut l, 1.0 + 1.0 / 8_388_607.0, t);
+    let new = |db: f64| {
+        let mut c = asked(0.0, false);
+        c["channels"]["01"]["gain_db"] = json!(db);
+        gains_of(&c, 3, 2).unwrap()
+    };
+    assert_eq!(refusal(&l, &new(0.0), &names(), t), None);
+    assert!(refusal(&l, &new(0.5), &names(), t).is_some());
 }
 
 #[test]

@@ -254,6 +254,8 @@ pub fn run(
         driver: bridge.driver.clone(),
         cfg: cfg.clone(),
         dir: at.dir.to_path_buf(),
+        names: Mutex::default(),
+        one: Mutex::default(),
     };
     match rig::windows::start(at.dir, api) {
         Ok(None) => {}

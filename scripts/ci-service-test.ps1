@@ -219,6 +219,16 @@ function Assert-ProgramRule([string]$Exe, [int]$Want, [string]$When) {
         if ("$($r.Direction) $($r.Action) $($r.Enabled) $($r.Profile) $udp" -ne "Inbound Allow True Any UDP") { throw "${When}: the rule of $Exe is $($r.Direction) $($r.Action) enabled=$($r.Enabled) $($r.Profile) $udp" }
     }
 }
+# The rig service's own rule (dasio#392): one TCP port, only with a rig.toml.
+function Assert-RigRule([string]$Exe, [int]$Want, [string]$When) {
+    $rules = @(Get-NetFirewallRule -Name "dasio-rig-in-$(Split-Path -Leaf $Exe)" -ErrorAction SilentlyContinue)
+    if ($rules.Count -ne $Want) { throw "${When}: $($rules.Count) rig service rules of $Exe, not $Want" }
+    foreach ($r in $rules) {
+        $port = $r | Get-NetFirewallPortFilter
+        $is = "$($r.Direction) $($r.Action) $($r.Enabled) $($port.Protocol) $($port.LocalPort) $(($r | Get-NetFirewallApplicationFilter).Program)"
+        if ($is -ne "Inbound Allow True TCP 8795 $Exe") { throw "${When}: the rig service's rule is $is" }
+    }
+}
 function Assert-Refused([scriptblock]$Install, [string]$Why) {
     $refused = $false
     try { & $Install } catch { $refused = $_.Exception.Message -match $Why; Write-Output "refused: $($_.Exception.Message)" }
@@ -559,10 +569,15 @@ $sums = Get-Content (Join-Path $newer "SHA256SUMS") | ForEach-Object {
     "$((Get-FileHash (Join-Path $newer $file) -Algorithm SHA256).Hash.ToLower())  $file"
 }
 Set-Content -Path (Join-Path $newer "SHA256SUMS") -Value $sums
-& (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
-$want = (Get-FileHash (Join-Path $newer "dasio.exe")).Hash
 # A device already named dasio-*: its binary keeps the name (no doubled prefix).
 $own2 = Join-Path $env:ProgramFiles "dasio\dasio-ci-2.exe"
+Assert-RigRule $own2 0 "before its rig.toml"
+$rig2 = Join-Path $data "instance-$second\rig.toml"
+Set-Content -Path $rig2 -Value "machine = 'ci'", "addr = '127.0.0.1:8795'"
+& (Join-Path $newer "install.ps1") -Instance $second -Ip $ip -Config $cfg2 -Name "ci-asio-dante-2" -TestClock
+Assert-RigRule $own2 1 "after the update"
+Remove-Item -LiteralPath $rig2
+$want = (Get-FileHash (Join-Path $newer "dasio.exe")).Hash
 if ((Get-FileHash $exe).Hash -ne $want) { throw "the installed binary is not the new one" }
 if ((Get-FileHash $own2).Hash -ne $want) { throw "the second instance's binary is not the new one" }
 if ((Get-FileHash $own).Hash -eq $want) { throw "the first instance's binary changed without its install" }
@@ -603,6 +618,8 @@ $first2 = Get-ServicePid
 $renamedExe2 = Join-Path $env:ProgramFiles "dasio\dasio-ci-2-snv.exe"
 Assert-ProgramRule $renamedExe2 1 "after the rename"
 Assert-ProgramRule $own2 0 "after the rename"
+Assert-RigRule $own2 0 "after the rename"
+Assert-RigRule $renamedExe2 0 "after the rename"
 if ((Get-Service "dasio-$second").Status -ne "Running") { throw "dasio-$second is not running after its rename" }
 if ((Get-CimInstance Win32_Service -Filter "Name='dasio-$second'").PathName -notlike "`"$renamedExe2`"*") { throw "dasio-$second does not run its renamed binary" }
 if (Test-Path -LiteralPath $own2) { throw "the rename left the old binary $own2 (dasio#271)" }

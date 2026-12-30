@@ -18,6 +18,11 @@ use std::time::{Duration, Instant};
 /// over the positive full scale is a hair above 1): not a cut.
 pub const FULL: f64 = 1.000_001;
 
+/// Whether a peak is cut where the sound leaves the bridge.
+pub fn is_cut(peak: f64) -> bool {
+    peak > FULL
+}
+
 /// How long a cut channel stays shown.
 pub const CUT_SHOWN: Duration = Duration::from_secs(10);
 
@@ -141,7 +146,7 @@ impl Levels {
             let slot = &mut k.minutes[minute as usize % MINUTES];
             *slot = slot.max(before);
             k.top = k.top.max(after);
-            if after > FULL {
+            if is_cut(after) {
                 k.cut = Some(now);
             }
         }

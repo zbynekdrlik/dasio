@@ -13,7 +13,10 @@
 //!
 //! The store of every setting stays `gains.toml` ([`crate::gains`]): a write
 //! ([`apply`]) puts the file down and answers once the running bridge has
-//! taken it, so the answer is what runs, never only what was asked.
+//! taken it, so the answer is what runs, never only what was asked. A write
+//! that is refused changes nothing: one the bridge does not take in time is
+//! taken back, one that leaves out a gain that runs is refused (nobody asked
+//! for the louder sound), and so is one over a file somebody just changed.
 //!
 //! **Refused, never limited** ([`refusal`]): a change that makes a channel
 //! louder is refused when its highest level of the last hour would then be
@@ -23,15 +26,18 @@
 //! Portable and tested on every OS but for the glue.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::gains::{Difference, Gains, Live, MAX_DB, MAX_DIFFERENCE_DB, MIN_DB, MIN_DIFFERENCE_DB};
-use crate::levels::View;
+use crate::gains::{
+    Difference, Gains, Live, MAX_DB, MAX_DIFFERENCE_DB, MIN_DB, MIN_DIFFERENCE_DB, factor,
+};
+use crate::levels::{self, View};
 
 #[cfg(windows)]
 pub mod windows;
@@ -44,8 +50,9 @@ pub const FILE: &str = "rig.toml";
 pub const VERSION: u64 = 1;
 
 /// How long a write waits for the running bridge to take the file: the run
-/// loop reads it once a second and takes it after two equal reads.
-pub const TAKEN_WITHIN: Duration = Duration::from_secs(5);
+/// loop reads it once a second and takes it after two equal reads. Under
+/// the 5 s dcontroller waits for the answer, so it hears the refusal.
+pub const TAKEN_WITHIN: Duration = Duration::from_secs(4);
 
 /// `rig.toml` as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,11 +279,49 @@ pub fn gains_of(config: &Value, rx: usize, tx: usize) -> Result<Gains, String> {
     Ok(gains)
 }
 
-/// Why `new` is not taken over the running gains at `now`: a channel it
-/// makes louder would, at its highest level of the last hour, be over full
-/// scale. A channel that was silent for an hour has no such level.
+/// The running gain that `config` (a whole one, [`gains_of`]) leaves out,
+/// as a refusal: it would end, and the sound could become louder, without
+/// anybody having asked for it (an older scene without that device).
+fn left_out(running: &Gains, config: &Value) -> Option<String> {
+    let has = |part: &str, same: &dyn Fn(&str) -> bool| {
+        let keys = config[part].as_object();
+        keys.is_some_and(|m| m.keys().any(|k| same(k)))
+    };
+    let why = |at: String, db: f64| {
+        format!("{at} is missing, its gain of {db:+.1} dB runs: 0 ends it, leaving it out does not")
+    };
+    let device = running
+        .to_asio_devices
+        .iter()
+        .find(|(name, db)| **db != 0.0 && !has("sources", &|k| k.eq_ignore_ascii_case(name)));
+    if let Some((name, db)) = device {
+        return Some(why(format!("sources.{name}"), *db));
+    }
+    let input = running
+        .to_asio_channels
+        .iter()
+        .find(|(ch, db)| **db != 0.0 && !has("inputs", &|k| k.parse() == Ok(**ch + 1)));
+    input.map(|(ch, db)| why(format!("inputs.{}", key(*ch)), *db))
+}
+
+/// Why `new` is not taken over the running gains at `now`: it raises the
+/// gains of an input somebody feeds to a sum over the range's top (the file
+/// clamps such a sum; here somebody asked for it), or a channel it makes
+/// louder would, at its highest level of the last hour, be over full scale.
+/// A channel that was silent for an hour has no such level.
 pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<String> {
-    let running = live.shown();
+    let sums = new.to_asio_sums(live.sources());
+    let run = live.gains().to_asio_sums(live.sources());
+    let too_much = (0..sums.len())
+        .find(|&ch| sums[ch] > MAX_DB && sums[ch] > run[ch] && live.sources()[ch].is_some());
+    if let Some(ch) = too_much {
+        return Some(format!(
+            "input {}: its gains and the level difference make {:+.1} dB: at most {MAX_DB:+.1}",
+            title(ch, &names.rx),
+            sums[ch]
+        ));
+    }
+    let outputs = live.shown().from_asio.len();
     let hot =
         |was: &[f64], gain: Vec<f64>, level: &dyn Fn(usize) -> View, of: &str, n: &[String]| {
             gain.iter()
@@ -286,7 +331,7 @@ pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<
                 .filter_map(|(ch, (gain, _))| {
                     let top = level(ch).hour_before?;
                     let over = top + gain;
-                    (over > 0.0).then(|| {
+                    levels::is_cut(factor(over)).then(|| {
                     format!(
                         "{of} {} reached {top:.1} dBFS in the last hour: a gain of {gain:+.1} dB \
                          would cut it by {over:.1} dB",
@@ -297,15 +342,17 @@ pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<
                 .collect::<Vec<_>>()
         };
     let mut why = hot(
-        &running.from_asio,
-        new.from_asio(running.from_asio.len()),
+        &live.gains().from_asio(outputs),
+        new.from_asio(outputs),
         &|ch| live.from_asio_level(ch, now),
         "channel",
         &names.tx,
     );
     why.extend(hot(
-        &running.to_asio,
-        new.to_asio(live.patched()),
+        // Both by the same sources: a channel without one keeps the gain of
+        // its last, which it has again when it is patched back.
+        &live.gains().to_asio(live.sources()),
+        new.to_asio(live.sources()),
         &|ch| live.to_asio_level(ch, now),
         "input",
         &names.rx,
@@ -313,36 +360,79 @@ pub fn refusal(live: &Live, new: &Gains, names: &Names, now: Instant) -> Option<
     (!why.is_empty()).then(|| why.join("; "))
 }
 
-/// Writes `text` to `path` in one step: a reader sees the old or the new
-/// file, never a part.
+/// Writes `text` to `path` in one step, on the disk before its name is: a
+/// reader sees the old or the new file, never a part, also after a power
+/// cut (an empty file would be no gain at all at the next start).
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let new = path.with_extension("toml.new");
-    std::fs::write(&new, text)
-        .and_then(|()| std::fs::rename(&new, path))
-        .map_err(|e| format!("gains.toml could not be written: {e}"))
+    let put = || {
+        let mut f = std::fs::File::create(&new)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&new, path)
+    };
+    put().map_err(|e| {
+        let _ = std::fs::remove_file(&new); // the write's own error counts
+        format!("gains.toml could not be written: {e}")
+    })
+}
+
+/// Puts the file back as it was before our `text` (`None`: there was none),
+/// unless somebody changed it since.
+fn take_back(path: &Path, text: &str, before: Option<&str>) -> Result<(), String> {
+    match std::fs::read_to_string(path) {
+        Ok(now) if now == text => match before {
+            Some(before) => write(path, before),
+            None => std::fs::remove_file(path).map_err(|e| e.to_string()),
+        },
+        _ => Ok(()),
+    }
 }
 
 /// The contract's `PUT /api/config`: checks `config`, writes the gains file
 /// `path` and waits at most `within` for the running bridge (`live`, kept
-/// by the run loop) to take it. The config that runs then, or the refusal.
+/// by the run loop) to take it. The config that runs then, or the refusal,
+/// which changes nothing. `one` lets one write through at a time: the
+/// server's own guard ends with a caller that hangs up, this one with the
+/// write.
 pub fn apply(
     live: &Mutex<Live>,
+    one: &Mutex<()>,
     path: &Path,
     config: &Value,
     names: &Names,
     within: Duration,
 ) -> Result<Value, String> {
+    let _one = match one.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::Poisoned(g)) => g.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            return Err("config: another change is just being taken, try again".into());
+        }
+    };
     let lock = || live.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = std::fs::read_to_string(path);
+    let old = before.as_ref().ok().cloned();
     let new = {
         let l = lock();
         let (rx, tx) = (l.shown().to_asio.len(), l.shown().from_asio.len());
         let new = gains_of(config, rx, tx)?;
+        if !l.keeper().decided_on(before) {
+            return Err(
+                "config: gains.toml was just changed by hand, read the config again".into(),
+            );
+        }
+        if let Some(why) = left_out(l.gains(), config) {
+            return Err(why);
+        }
         if let Some(why) = refusal(&l, &new, names, Instant::now()) {
             return Err(why);
         }
         new
     };
-    write(path, &new.to_toml())?;
+    let text = new.to_toml();
+    write(path, &text)?;
     let end = Instant::now() + within;
     loop {
         {
@@ -352,8 +442,12 @@ pub fn apply(
             }
         }
         if Instant::now() >= end {
+            let back = match take_back(path, &text, old.as_deref()) {
+                Ok(()) => "nothing changed".to_string(),
+                Err(e) => format!("and the file could not be put back, it may still take it: {e}"),
+            };
             return Err(format!(
-                "config was written to gains.toml, but the bridge did not take it within {} s",
+                "config: the bridge did not take it within {} s, {back}",
                 within.as_secs()
             ));
         }
@@ -367,7 +461,7 @@ pub fn schema(live: &Live, names: &Names) -> Value {
     let gain = |title: &str, description: &str| {
         json!({
             "type": "number", "title": title, "description": description,
-            "unit": "dB", "minimum": MIN_DB, "maximum": MAX_DB, "multipleOf": 0.5, "default": 0.0
+            "unit": "dB", "minimum": MIN_DB, "maximum": MAX_DB, "default": 0.0
         })
     };
     let outputs = live.shown().from_asio.len();
@@ -401,7 +495,7 @@ pub fn schema(live: &Live, names: &Names) -> Value {
             "level_difference_db": {
                 "type": "number", "title": "Desk against Dante", "unit": "dB",
                 "description": "0 is no difference. From Dante to the desk every channel is lowered by it, back to Dante the channels that follow it are raised by it",
-                "minimum": MIN_DIFFERENCE_DB, "maximum": MAX_DIFFERENCE_DB, "multipleOf": 0.5, "default": 0.0
+                "minimum": MIN_DIFFERENCE_DB, "maximum": MAX_DIFFERENCE_DB, "default": 0.0
             },
             "sources": {
                 "type": "object", "title": "From Dante, by device",
