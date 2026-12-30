@@ -186,7 +186,9 @@ impl Reader {
         );
         let tones = self
             .judge
-            .tones(std::mem::take(&mut self.tone_breaks), |_| None);
+            .tones(std::mem::take(&mut self.tone_breaks), |i| {
+                tone_slot(w, rx, i)
+            });
         if due.is_empty() && tones.is_empty() && self.loops.is_empty() {
             return;
         }
