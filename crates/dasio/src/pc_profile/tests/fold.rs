@@ -67,6 +67,26 @@ fn the_baseline_turns_defender_s_kernel_driver_off() {
     assert!(e.absent_ok && !e.check_only);
 }
 
+/// AdBlock in Chrome stores its whole list once a minute, and Windows then
+/// empties the address tables of every processor: band Live missed 2 to 6
+/// blocks each time (dasio#384). Chrome reads the entries of a policy list
+/// from values with a number for a name.
+#[test]
+fn the_baseline_keeps_the_ad_blocker_that_stalls_live_out_of_chrome() {
+    let b = baseline().unwrap();
+    let e = b
+        .registry
+        .iter()
+        .find(|e| e.string.as_deref() == Some("gighmmpiobklfepjocnamgkkbiglidom"))
+        .expect("the extension's id in the baseline");
+    assert_eq!(
+        e.key,
+        r"HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist"
+    );
+    assert!(e.name.parse::<u32>().is_ok(), "{:?}", e.name);
+    assert!(!e.check_only && !e.absent_ok);
+}
+
 #[test]
 fn the_fold_fixture_is_whole() {
     // An emptied or cut fixture would pass the test above for nothing:

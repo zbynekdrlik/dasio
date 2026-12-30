@@ -48,6 +48,10 @@ paths:
   group 224.0.0.251 (dsg, whenever its second card's link came up, 26.12.2026,
   dasio#372; the switch was not it). From dstack v1.1.6 the socket's owner, the device
   or `dmdns`, asks, opens it again and shows `mdns_deaf_s`. A restart of the PC with that link up helped too.
+  A second card's link-up alone does not do it: 40 link-ups of songs-snv's Wi-Fi beside sockets that had joined once, 20 of
+  them with a new `Public` network profile, cost no packet (29.12.2026). Do not repeat that test; what is left is the bridge's own second port.
+  The repair was tried on an installed PC (songs-snv, 29.12.2026): a firewall rule that blocks inbound UDP to local port 5353 on
+  the Dante card makes the socket deaf; opened again after 68 s, line in `C:\ProgramData\dstack\dmdns\dmdns.log`.
 - The same symptom has a second cause: no inbound firewall rule for `dmdns.exe` on a PC whose firewall blocks by
   default (`dmdns service install` makes it from dstack 1.4.1 on; dasio 1.0.19 to 1.0.24 made one of its own, dasio#372). The sign: after dcontroller's own start the device
   comes into its list up to half a minute after all others, while its flows run on. To tell the causes apart use
@@ -67,3 +71,8 @@ paths:
 - A test that starts a device (the e2e test's `dasio run` children inherit the variable) uses 127.0.0.1, never the routed address: on dev1 that put test mDNS on the LAN next to FOH's Dante leg (dasio#127). The one exception is CI's `scripts/ci-service-test.ps1`: it installs the real SCM service (no cargo, so no variable; production refuses loopback) on the runner's routed address, on a GitHub runner's network, outside `mdns_watch`'s window.
 - The Windows CI test job runs the suite under `scripts/mdns_watch.py --require-loopback`: Dante mDNS (`_netaudio`) heard from the runner's routed address fails the job; the devices' announcements on 127.0.0.1 and a control query of its own must be heard.
 - dstack v0.6.165+: `spin_no_yield_tail` (DeviceConfig, default false) stays OFF in every dasio config until dstack says the dstack issue 351 soak passed and flips the default.
+- A stock Dante transmitter can leave out single packets of a flow asked at 4 frames a packet (dstack's default for one whose
+  record names no size): `RX packets missing ... gaps=1 frames=4 socket_drops=0` from one transmitter every few minutes, the
+  other flows clean (FOH 28.12.2026, 12 in 97 minutes; the same at another card, iemmixer issue 175). `rx_fpp_override =
+  { "<its name>" = 8 }` at the top of `device.toml`, no latency change while it fits the playout; then 0 in 4 h 24 min
+  (the flow was asked for anew at that moment, so which of the two cured it is not separated).

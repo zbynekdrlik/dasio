@@ -58,6 +58,15 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - R rows (ReadyThread) carry byTid/byPid from the event header; in a kernel trace both read 4294967295, so the readers
   ignore them and take the thread running on that CPU at that time as the waker.
 - ISR-MSI is opcode 50.
+- **Every program of the PC needs 18-35 % more processor time at once, no switch shows why, and one program on quite other
+  CPUs starts in that second: it empties the address tables of all CPUs** (FOH 30.12.2026, dasio#384). Sum the running time per
+  program in bins of 100 ms: Live, AudioGridder, the master and dasio all rise together. Then name the kernel functions of the 1 ms samples on the
+  DAW's CPUs, the burst against a quiet second: `KiIpiInterruptSubDispatch` + `KiIpiProcessRequests` + the flush 970 a second against 3-32, and
+  `KiIpiSendRequestEx` in the thread that asks for it. No CPU mask and no priority helps, the program has to go. FOH's was Chrome's extension AdBlock,
+  12 MB of memory and file once a minute, second 7 to 10.
+- Misses at the same second of every minute: look for a process start of that rhythm in `pc-keep.log` (`kept <name> (pid ..)`), then for the file it writes.
+  A person's browser extension shows only as `chrome.exe`; its id is the folder name under `IndexedDB` / `Local Extension Settings`.
+  Chrome takes a new policy value within 15 minutes, without a restart.
 - **Packets late in both directions at once, no thread of ours late:** `csw_dpc.py <cut> --module ndis.sys` (0.1.242)
   lists the gaps between the Dante NIC's DPCs with the thread that held that CPU and its stack. A thread inside tcpip
   runs at DISPATCH_LEVEL, so it stops every DPC of its CPU however low its priority is, and no switch shows it.
@@ -92,7 +101,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - **A running `dasio-stk.wprp` makes master Live on the Yamaha card click.** FOH 23.12.2026: 7 clicks on master's pilot in
   the 10 min it ran beside a playing song, 0 in the 47 min of songs around it. In the cut the card's ASIO thread is in time
   in all 127 blocks and the card's DPC too, so the reader shows no cause. Use it with the hall muted, and do not count
-  master's clicks in those minutes. mbc's armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
+  master's clicks in those minutes. An armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
 - `wpr -setprofint` takes 1221 at the least (0.1221 ms): 1000 fails with 0x80070057, and the trace then runs
   at the default 1 ms.
 
@@ -101,7 +110,9 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - Never run a trace, or start any process, on a DAW PC during a measurement other than the planned one. That
   includes a waiting trigger trace (`txev-trigger.ps1`): analyse off the box, or stop the trigger first. Only one
   kernel trace runs at a time, so a stack probe also stops the trigger, and the trigger is armed again after.
-- During a service, `event-trace.ps1` holds the csw ring on the DAW PC, and mbc runs `tone-trigger.ps1` with its default `-Match`
+- **No trap is armed since 28.12.2026** (dasio#207): its trigger listened on mbc, which has no dasio device any more; the FOH task and
+  firewall rule are removed. To have one for a service, arm both roles again (below), the trigger on the PC that gets the tone (songs-snv).
+  Then `event-trace.ps1` holds the csw ring on the DAW PC, and the listening PC runs `tone-trigger.ps1` with its default `-Match`
   (`a watched output broke`; `a watched test tone broke` as long as a host's own miss, 1 sample or a silent block of 128, 256 or
   512: other lengths are the listening PC's lost packets, 3 of 5 saves on 26.12.2026; `output looped` / `output jumped` with
   `peak_dbfs` louder than -46 dBFS, i.e. -45.x up to a full-scale 0.0, 27.11.2026; loops took no floor until 0.1.193:
@@ -132,6 +143,8 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   crashed runner (`MultipleInstances IgnoreNew`). The ring role also adds a Windows firewall rule, inbound UDP 39099 only
   (`dasio event trace (UDP 39099)`): the trigger's packets do not reach a SYSTEM task's powershell without it. The installer logs
   what it did to `C:\ProgramData\dasio\tmp\arm-event-trace.txt`.
+- Off means `arm-event-trace.ps1 -Role Ring -Remove` (put it on the PC first, it is not left there). "not armed: 6 saved traces"
+  is not off: the task looks again every 5 min and arms by itself once the saves are gone (FOH 28.12.2026).
 - `trace-run.ps1` loops by itself (what is a hit and what refuses to arm are in `trace-run-lib.ps1`): `event-trace.ps1` (with `-KeepFlag`) / `tone-trigger.ps1` with `-Minutes 1440`. After a run
   to its timeout it starts again at once; a child that ended in under 60 s (a failed start) is followed by 30 s; after a hit it
   waits `-GapMinutes` (10) and no more, so one burst does not save twice. A hit counts only from lines the child wrote in its own run (the

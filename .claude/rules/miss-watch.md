@@ -7,6 +7,8 @@ paths:
 
 # The output watch, its test-tone check and its program-audio splice detector (dasio#207)
 
+- Where the master's pilot tone is counted: the songs PC, inputs 3/4 (since 28.12.2026; mbc before). The tone is a track of
+  its own in the master set, so silence there = ask fohmixer first; breaks inside a hold of `master-live` are that work's.
 - Config: the instance folder's `watch.toml`, never a `device.toml` table
   (dtray refuses unknown keys there):
 
@@ -19,7 +21,11 @@ paths:
   ```
 
   Names are the device's RX channel names as it lists them now: a Dante
-  rename (dcontroller) kept in state.toml wins over device.toml's `rx`
+  rename (dcontroller) kept in state.toml wins over device.toml's `rx`,
+  as long as that channel's name in device.toml stays as it is. From dstack
+  1.5.3 (dasio 1.0.27) a name CHANGED in device.toml wins and undoes the
+  rename, so change none there; the first start on 1.0.27 only records the
+  config's names, one edited in the same step is not taken
   (`miss_watch::rx_names_now`; before 0.1.180 a rename turned the whole watch
   off at the next start). Names are matched once, at the device's start: a
   rename while it runs needs a dasio restart. 1 to 16 per list; a channel may
@@ -67,10 +73,15 @@ paths:
   samples 256 earlier), then right again: master wrote its block too late. **Wrong half:** 128 samples at -149 deg
   (the NEXT block, a place too early), then 128 at -62 deg: master was in time and the card's driver named the wrong
   half (its interrupt was disturbed, `.claude/rules/kernel-trace.md`). Load and Live's settings matter only for the first.
+  **A whole buffer late:** 256 samples as an exact copy of the 256 before, then the tone goes on 128 samples late: Live was late by
+  more than a block (29.12.2026 19:00:20 CET, somebody changed the routing in the running set).
 - **A change in master's running set breaks its output by itself** (traced 27.12.2026 01:33 CET, dasio#207): a plug-in loaded,
   removed or rerouted costs one or more breaks in that second, as pieces of 160 to 191 samples at -54 to -62 deg or a lasting
   phase shift. The trace showed one block of 2.06 ms in one piece (period 1.33 ms), the card and dasio clean. So ask who worked
   in the set (Live's Log.txt, fohmixer) before looking for a cause, and leave such breaks out of a count.
+- **A set opened by a double click on FOH cracks the master** (28.12.2026, dasio#207): `.als` opens there in `AbletonLiveMaster.exe`,
+  so the keeper gives the second Live the master's processors 8-15. 370 breaks in 16 minutes, `samples=1`, all at `at % 128` 62 or 63, no
+  packet lost, 0 after it was closed. `pc-keep.log` names every start with its CPUs; a copy is opened by the band's starter only.
 - **No breaks is no proof while the tone is quiet:** on 27.12.2026 PILOT's fader stood at -21 dB through the whole service, the tone
   lay under -80 dBFS and nothing was checked. Read `checked=` and `amp_max_dbfs` (-70 is right) at the rehearsal.
 - Limits of the check (measured, keep them): the threshold never goes under

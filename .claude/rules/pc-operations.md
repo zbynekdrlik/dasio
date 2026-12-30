@@ -173,7 +173,11 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   `http://127.0.0.1/api/setlist` on FOH once Live has loaded; if it refuses, stop AbleSet's main process and
   start `AbleSet.exe` again (App launch, the user's session). Never click in its window.
   FOH's `Start FOH.ahk` (Desktop, by App launch) asks first (10 s, then it goes on), opens the saved set and
-  starts AbleSet 90 s after Live: judge AbleSet only 2.5 min after the launch (22.12.2026).
+  starts AbleSet 90 s after Live. Since 29.12.2026 it checks the setlist itself and starts AbleSet again when it
+  has no songs, three starts at most (fohmixer's change, issue 355 there): judge AbleSet by the last line of
+  `start-foh-ableset.log` in the user's temp folder, up to 5 min after the launch, and do not stop it before.
+- **`ListProcesses` can name a program by a dead one's name** (29.12.2026, remoteos-mcp issue 222): band Live stood
+  there as `dsend.exe`. Never kill by a PID from that list; `pc-keep.log` has Live's real PID (`started`, `kept`).
 - **Move band Live from dev1, with nothing started on FOH** (dasio#22, 22.12.2026). AbleSet listens for OSC on
   UDP 39051 from the network: `/subscribe <my ip> <port>`, `/setlist/jumpToTime <beats as float>` (exact),
   `/global/isPlaying`, `/global/beatsPosition`. `/setlist/jumpToSong N` counts the ACTIVE setlist
