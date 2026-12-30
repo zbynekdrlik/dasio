@@ -1655,6 +1655,10 @@ why = "Edge's updater task (its name ends in a GUID): owner 16.11.2026: no brows
 task = '\MicrosoftEdgeUpdateBrowserReplacementTask'
 why = "Edge's updater task, added by Edge's MSI install next to the two families and left after them (dsg 17.11.2026): owner 16.11.2026: no browser and no updater on a dasio PC, removed, not only disabled (dasio#128)"
 
+[[absent]]
+task = '\Microsoft\Windows\PI\Secure-Boot-Update'
+why = "Windows' task for the keys of Secure Boot, 5 minutes after a boot and then every 12 hours: on songs-snv it held the whole PC for up to 7 ms (30.12.2026: 4 of 24 runs by hand made packets 5.6 to 6.9 ms old, 1.2 ms without it), so a service got a cut; Secure Boot is off on a dasio PC (the filter is test-signed), the task has nothing to do there (dasio#388)"
+
 # The Dante NIC's driver package per NIC family (dasio#128), by the NIC's
 # hardware, whichever driver is bound now. Its driver (`service`) is
 # must-have (dasio#298, owner 18.12.2026): a RTL8125/8168 on any other
