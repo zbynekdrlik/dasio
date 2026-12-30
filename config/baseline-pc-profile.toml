@@ -56,6 +56,12 @@ dword = 0
 why = "no telemetry work, dasio#120"
 
 [[registry]]
+key = 'HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist'
+name = "384"
+string = "gighmmpiobklfepjocnamgkkbiglidom"
+why = "Chrome's extension AdBlock stores its whole list (12 MB) once a minute and Windows then empties the address tables of every processor: band Live missed 2 to 6 blocks each time (30.12.2026, dasio#384). The list takes values named by a number"
+
+[[registry]]
 key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
 name = "NoAutoUpdate"
 dword = 1
