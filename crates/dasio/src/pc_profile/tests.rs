@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::*;
 
 mod absent_caller;
+mod absent_hold;
 mod absent_kind;
 mod cpu_share;
 mod device_guard;

@@ -273,9 +273,8 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   `sc stop` + `sc delete`; widen the list in code, under review, never in
   a profile), `task = '\<path>'` (a trailing `*` matches the rest of a
   name in that folder: Edge's task names end in a GUID). The check reports
-  each one found (WARN + tray count, every 10 min, so a Windows upgrade
-  bringing it back shows); `apply` removes exactly what was found and
-  prints each removal; what an earlier removal already took with it
+  each one found (WARN + tray count, every 10 min); `apply` removes exactly
+  what was found and prints each removal; what an earlier removal already took with it
   (EdgeUpdate's uninstaller removes its services and tasks) is fine; an
   exe still there after its uninstaller, or an uninstaller still running
   after 10 min (killed), is a FAILED line. Tasks are read from
@@ -283,6 +282,12 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   absences too. A site profile with `[[absent]]` needs the first dasio
   after 0.1.113 (the one shipping it): an older one refuses the whole
   profile.
+- Between two installs the keeper removes it (1.0.29+, dasio#389, `pc_profile::absent_hold`): a minute after its start and then every 5 min
+  it looks for the entries' services and tasks, and for the exe of an entry with a `remove_dir`; `pc-keep.log` says `it came back and is
+  removed: ...`; at most 3 looks an hour remove something, a removal that failed waits an hour. An exe without `remove_dir` (the browser) is left to `apply`: its
+  setup must not start beside a show. Why it is needed: Windows' repair service (`WaaSMedicSvc`, `C:\Windows\Logs\waasmedic`) puts Edge's
+  updater back every week or two at no fixed time (`brand=WAAS`; dsg 29.12.2026, mbc four times in five weeks), and sets its own Start
+  back from 4 whenever it works: turning it off does not help.
 - The baseline removes Edge (`setup.exe --uninstall --msedge
   --system-level --verbose-logging --log-file=... --force-uninstall`),
   EdgeUpdate (`/uninstall`), its services edgeupdate / edgeupdatem / MicrosoftEdgeElevationService and

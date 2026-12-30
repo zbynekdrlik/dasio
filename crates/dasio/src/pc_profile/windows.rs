@@ -479,10 +479,8 @@ fn system32_tool(tool: &str, args: &[impl AsRef<str>]) -> Result<(), String> {
     // System32's tool by its full path: apply runs elevated, and a lookup
     // by name would try the exe's own folder first.
     let dir = system32().map_err(|e| format!("{cmd}: {e}"))?;
-    let out = std::process::Command::new(format!(r"{dir}\{tool}.exe"))
-        .args(&args)
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
+    let mut run = std::process::Command::new(format!(r"{dir}\{tool}.exe"));
+    let out = output_within(run.args(&args), TOOL_LIMIT).map_err(|e| format!("{cmd}: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
@@ -496,6 +494,37 @@ fn system32_tool(tool: &str, args: &[impl AsRef<str>]) -> Result<(), String> {
         out.status,
         text.trim().lines().next().unwrap_or("")
     ))
+}
+
+/// The longest a System32 tool may take. Each answers within a second; the
+/// keeper waits for it (dasio#389), and one that hangs would end its hold
+/// on the CPUs.
+const TOOL_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Runs `cmd` to its end and gives its output; past `limit` it is ended and
+/// that is the error. For tools that print a few lines: more than a pipe
+/// holds would wait for a reader.
+fn output_within(
+    cmd: &mut std::process::Command,
+    limit: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let start = std::time::Instant::now();
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if start.elapsed() > limit {
+            // Not waited for: one that cannot be ended would hold this too.
+            let _ = child.kill();
+            return Err(format!("still running after {} s, ended", limit.as_secs()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().map_err(|e| e.to_string())
 }
 
 /// Whether `path` exists; an error other than "not found" (access denied)
@@ -651,6 +680,13 @@ fn remove(r: &Removal) -> Result<(), String> {
             windows_caller,
             fallback,
         } => exe::remove(exe, uninstall, before, *windows_caller, fallback.as_ref()),
+        Removal::Folder { exe, fallback } => {
+            run_fallback(fallback)?;
+            if file_there(exe)? {
+                return Err(format!("{exe} is still there"));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -658,9 +694,10 @@ fn remove(r: &Removal) -> Result<(), String> {
 /// the folder stopped, then the folder deleted. The folder is checked
 /// against [`absent::REMOVABLE_DIRS`] again before the delete.
 fn run_fallback(fb: &Fallback) -> Result<(), String> {
+    let mut left = Vec::new();
     for step in fb.steps() {
         match step {
-            Step::Stop { name, dir } => stop_inside(&name, &dir)?,
+            Step::Stop { name, dir } => left.extend(stop_inside(&name, &dir)?),
             Step::RemoveDir(dir) => {
                 if !absent::removable(&dir) {
                     return Err(format!(
@@ -673,7 +710,10 @@ fn run_fallback(fb: &Fallback) -> Result<(), String> {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         println!("fallback: {dir} was already gone")
                     }
-                    Err(e) => return Err(format!("deleting {dir}: {e}")),
+                    Err(e) => {
+                        left.insert(0, format!("deleting {dir}: {e}"));
+                        return Err(left.join("; "));
+                    }
                 }
             }
         }
@@ -685,20 +725,26 @@ fn run_fallback(fb: &Fallback) -> Result<(), String> {
 const STOP_LOOKS: u32 = 100;
 
 /// Stops every process named `name` whose image lies inside `dir`; one
-/// elsewhere, or one whose path cannot be read, is left (and printed: a
-/// left one inside the folder makes its delete fail, which says so).
-fn stop_inside(name: &str, dir: &str) -> Result<(), String> {
+/// elsewhere, or one whose path cannot be read, is left, printed and
+/// given back: a left one inside the folder makes its delete fail, whose
+/// error names it.
+fn stop_inside(name: &str, dir: &str) -> Result<Vec<String>, String> {
+    let mut left = Vec::new();
+    let mut leave = |what: String| {
+        println!("fallback: {what}");
+        left.push(what);
+    };
     for pid in find_processes(name)? {
         let image = match image_path(pid) {
             Ok(image) => image,
             Err(e) => {
                 // Ended since the snapshot, or not ours to read.
-                println!("fallback: left {name} pid {pid}: {e}");
+                leave(format!("left {name} pid {pid}: {e}"));
                 continue;
             }
         };
         if !absent::inside(dir, &image) {
-            println!("fallback: left {name} pid {pid} ({image}): not inside {dir}");
+            leave(format!("left {name} pid {pid} ({image}): not inside {dir}"));
             continue;
         }
         // taskkill turns on the debug privilege a stop of the updater's
@@ -720,7 +766,7 @@ fn stop_inside(name: &str, dir: &str) -> Result<(), String> {
         }
         println!("fallback: stopped {name} pid {pid} ({image})");
     }
-    Ok(())
+    Ok(left)
 }
 
 /// The full image path of process `pid`.
@@ -1031,4 +1077,47 @@ pub(super) fn snapshot() -> Result<Vec<(u32, String)>, String> {
     // SAFETY: the snapshot opened above.
     unsafe { CloseHandle(snap) };
     Ok(procs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keeper waits for these tools: one that hangs must not end its
+    /// hold on the CPUs (dasio#389).
+    #[test]
+    fn a_tool_that_hangs_is_ended() {
+        let start = std::time::Instant::now();
+        let mut cmd = std::process::Command::new("ping");
+        cmd.args(["-n", "60", "127.0.0.1"]);
+        let err = output_within(&mut cmd, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("still running after 1 s, ended"), "{err}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/c", "echo out& echo err 1>&2& exit 3"]);
+        let out = output_within(&mut cmd, TOOL_LIMIT).unwrap();
+        assert_eq!(out.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("out"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("err"));
+    }
+
+    /// The keeper deletes a folder without asking: only one on the list.
+    #[test]
+    fn a_folder_that_is_not_on_the_list_stays() {
+        let dir = std::env::temp_dir().join(format!("dasio-absent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("a.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let err = remove(&Removal::Folder {
+            exe: exe.to_string_lossy().into_owned(),
+            fallback: Fallback {
+                dir: dir.to_string_lossy().into_owned(),
+                stop: vec!["dasio-no-such-program.exe".into()],
+            },
+        })
+        .unwrap_err();
+        assert!(err.contains("not a folder dasio deletes"), "{err}");
+        assert!(exe.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
