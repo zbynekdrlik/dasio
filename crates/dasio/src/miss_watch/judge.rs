@@ -7,6 +7,7 @@
 //! [`TICK_MS`] x ticks late: `held_ms` says how much.
 
 use super::stall::{HOLD, Hold, Stall};
+use super::tone::ToneBreak;
 use super::{Break, ProgramJump};
 
 /// Milliseconds of one tick of the run loop.
@@ -95,6 +96,18 @@ impl Judge {
         self.due(breaks, jumps, bh, jh)
     }
 
+    /// The tone breaks drained in this tick, after its [`Judge::tick`];
+    /// returns those due, each with its label.
+    pub fn tones(&mut self, new: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
+        new.into_iter().map(|b| (b, Label::Normal)).collect()
+    }
+
+    /// The tone breaks still held, after the [`Judge::flush`] at the
+    /// device loop's end.
+    pub fn flush_tones(&mut self) -> Vec<(ToneBreak, Label)> {
+        Vec::new()
+    }
+
     fn due(
         &self,
         breaks: Vec<Break>,
@@ -117,6 +130,7 @@ impl Judge {
 mod tests {
     use super::*;
     use crate::miss_watch::Kind;
+    use crate::miss_watch::tone::ToneKind;
 
     fn brk(at: u64) -> Break {
         Break {
@@ -269,5 +283,74 @@ mod tests {
         assert!(d.breaks.is_empty() && !d.jumps.is_empty());
         assert!(!d.is_empty());
         assert!(j.tick(&g(0, 0), &[], vec![], vec![]).is_empty());
+    }
+
+    fn tone(at: u64, len: u32) -> ToneBreak {
+        ToneBreak {
+            channel: 0,
+            kind: ToneKind::Click,
+            at,
+            len,
+            rel: 1.0,
+        }
+    }
+
+    /// One tick with the counts `now` and the tone breaks `new`.
+    fn look(j: &mut Judge, now: [u64; 2], new: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
+        j.tick(&now, &[], vec![], vec![]);
+        j.tones(new)
+    }
+
+    // songs-snv, 30.12.2026 04:16:02.9 CET (dasio#386): 14 packets of the
+    // card and 15 of the band came 6.8 ms old at a latency of 4 ms, and the
+    // hole of 230 samples went out as a break of the master.
+    #[test]
+    fn a_tone_break_beside_late_packets_is_the_receptions_own() {
+        let mut j = Judge::default();
+        assert!(look(&mut j, g(0, 0), vec![]).is_empty());
+        assert!(look(&mut j, g(14, 15), vec![tone(26, 230)]).is_empty());
+        assert!(look(&mut j, g(14, 15), vec![]).is_empty());
+        let due = look(&mut j, g(14, 15), vec![]);
+        assert_eq!(due, vec![(tone(26, 230), Label::Stall)]);
+        assert!(look(&mut j, g(14, 15), vec![]).is_empty());
+    }
+
+    #[test]
+    fn one_flow_in_trouble_is_enough_for_a_tone_break() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 2)]);
+        look(&mut j, g(0, 0), vec![]);
+        let due = look(&mut j, g(1, 0), vec![]);
+        assert_eq!(due, vec![(tone(5, 2), Label::Stall)]);
+    }
+
+    #[test]
+    fn a_tone_break_with_a_clean_reception_is_the_hosts() {
+        let mut j = Judge::default();
+        look(&mut j, g(3, 4), vec![tone(5, 230)]);
+        look(&mut j, g(3, 4), vec![]);
+        let due = look(&mut j, g(3, 4), vec![]);
+        assert_eq!(due, vec![(tone(5, 230), Label::Normal)]);
+    }
+
+    #[test]
+    fn a_tone_break_of_one_sample_stays_the_hosts_beside_late_packets() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 1), tone(9, 2)]);
+        look(&mut j, g(7, 7), vec![]);
+        let due = look(&mut j, g(7, 7), vec![]);
+        assert_eq!(
+            due,
+            vec![(tone(5, 1), Label::Normal), (tone(9, 2), Label::Stall)]
+        );
+    }
+
+    #[test]
+    fn the_last_look_judges_the_tone_breaks_still_held() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 230)]);
+        j.flush(&g(0, 2), &[]);
+        assert_eq!(j.flush_tones(), vec![(tone(5, 230), Label::Stall)]);
+        assert!(j.flush_tones().is_empty());
     }
 }
