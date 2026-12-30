@@ -1039,3 +1039,28 @@ pub(super) fn snapshot() -> Result<Vec<(u32, String)>, String> {
     unsafe { CloseHandle(snap) };
     Ok(procs)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keeper deletes a folder without asking: only one on the list.
+    #[test]
+    fn a_folder_that_is_not_on_the_list_stays() {
+        let dir = std::env::temp_dir().join(format!("dasio-absent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("a.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let err = remove(&Removal::Folder {
+            exe: exe.to_string_lossy().into_owned(),
+            fallback: Fallback {
+                dir: dir.to_string_lossy().into_owned(),
+                stop: vec!["dasio-no-such-program.exe".into()],
+            },
+        })
+        .unwrap_err();
+        assert!(err.contains("not a folder dasio deletes"), "{err}");
+        assert!(exe.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

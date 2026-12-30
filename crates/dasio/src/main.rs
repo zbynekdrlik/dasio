@@ -649,15 +649,17 @@ fn pc_networks(_ip: std::net::Ipv4Addr) -> ExitCode {
 /// through an instance the DAW's CPUs (dasio#296), and every other
 /// process still on every CPU the profile's `others_affinity`, every
 /// [`keep::EVERY_MS`](dasio::pc_profile::keep::EVERY_MS), what Process
-/// Lasso did; and the power plan the profile pins stays active (dasio#348). Runs until stopped, on the system CPUs below normal; reloads
+/// Lasso did; the power plan the profile pins stays active (dasio#348);
+/// and what must not exist is removed when Windows puts it back
+/// (dasio#389). Runs until stopped, on the system CPUs below normal; reloads
 /// the profile when its file changes; logs each change to
 /// [`keep::LOG_PATH`](dasio::pc_profile::keep::LOG_PATH).
 #[cfg(windows)]
 fn pc_keep(path: &str) -> ExitCode {
     use dasio::pc_profile::{
-        Layout, keep, load,
+        Action, Layout, absent_hold, keep, load,
         windows::{
-            cpu_count,
+            Pc, cpu_count,
             keep::{pass, started, system_mask},
             starts::Starts,
         },
@@ -710,6 +712,8 @@ fn pc_keep(path: &str) -> ExitCode {
     let mut fights = keep::Fights::default();
     let mut failed = std::collections::HashSet::new();
     let mut plan = dasio::pc_profile::plan_hold::PlanHold::default();
+    // What Windows puts back that must not exist (dasio#389).
+    let mut gone = absent_hold::AbsentHold::default();
     let start = std::time::Instant::now();
     // The starts of processes as they happen (dasio#24); without them the
     // keeper finds a new process at its next pass.
@@ -782,6 +786,13 @@ fn pc_keep(path: &str) -> ExitCode {
                 .collect();
             for line in keep::pass_lines(woken_by.take(), kept) {
                 log(&line);
+            }
+            // Last: a removal may take seconds, the CPUs are given by then.
+            if gone.due(now) {
+                let pc = Pc::new(p);
+                for line in gone.pass(p, &pc, |r| pc.apply(&Action::Remove(r.clone())), now) {
+                    log(&line);
+                }
             }
         }
         if starts.is_none() && start.elapsed() >= watch_at {

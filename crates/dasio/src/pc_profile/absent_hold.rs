@@ -37,8 +37,12 @@ pub struct AbsentHold {
 
 /// `r` as the keeper does it; `None` for one it leaves to `apply`.
 pub fn light(r: Removal) -> Option<Removal> {
-    let _ = r;
-    None
+    match r {
+        Removal::Exe { exe, fallback, .. } => {
+            fallback.map(|fallback| Removal::Folder { exe, fallback })
+        }
+        light => Some(light),
+    }
 }
 
 impl AbsentHold {
@@ -46,8 +50,11 @@ impl AbsentHold {
     /// after the keeper's start: at a boot and after an install `apply`
     /// removes the same things.
     pub fn due(&mut self, now_ms: u64) -> bool {
-        let _ = now_ms;
-        self.next.is_some()
+        let due = self.next.is_some_and(|at| now_ms >= at);
+        if due || self.next.is_none() {
+            self.next = Some(now_ms + EVERY_MS);
+        }
+        due
     }
 
     /// One look at `now_ms`: everything light that came back is removed.
@@ -59,7 +66,36 @@ impl AbsentHold {
         mut remove: impl FnMut(&Removal) -> Result<(), String>,
         now_ms: u64,
     ) -> Vec<String> {
-        let _ = (plan(&p.absent, r), &mut remove, now_ms, &self.failed);
-        Vec::new()
+        let found: Vec<(String, Removal)> = plan(&p.absent, r)
+            .into_iter()
+            .filter_map(light)
+            .map(|r| (r.describe(), r))
+            .collect();
+        // One that is gone starts over when it comes back.
+        self.failed
+            .retain(|what, _| found.iter().any(|(f, _)| f == what));
+        let mut lines = Vec::new();
+        for (what, removal) in found {
+            let before = self.failed.get(&what);
+            if before.is_some_and(|(at, _)| now_ms.saturating_sub(*at) < AGAIN_MS) {
+                continue;
+            }
+            match remove(&removal) {
+                Ok(()) => {
+                    lines.push(format!("it came back and is removed: {what}"));
+                    self.failed.remove(&what);
+                }
+                Err(e) => {
+                    if before.is_none_or(|(_, said)| *said != e) {
+                        lines.push(format!(
+                            "it came back and is not removed: {what}: {e}; the next try in {} min",
+                            AGAIN_MS / 60_000
+                        ));
+                    }
+                    self.failed.insert(what, (now_ms, e));
+                }
+            }
+        }
+        lines
     }
 }
