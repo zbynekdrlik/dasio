@@ -217,6 +217,43 @@ fn beside_an_overrun_every_late_re_bootstrap_needs_its_own_oversleep() {
 }
 
 #[test]
+fn beside_an_overrun_another_re_bootstrap_s_sleep_excuses_nothing() {
+    // A torn read left a wake over: the next look reads two for the one it
+    // judges, and that one did not sleep.
+    let mut t = started();
+    t.take(counts(3, 0, 1, 1), None);
+    assert_eq!(
+        t.take(counts(18, 1, 2, 2), ring(2, &[SLEPT, LATE])),
+        lost(0, 5_999)
+    );
+    // A wake recorded after the counts were read: not this look's.
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(2, &[LATE, SLEPT])),
+        lost(0, 3_333)
+    );
+    // The judged re-bootstrap's wake was read a look before, the new one
+    // belongs to the next.
+    let mut t = started();
+    t.take(Counts::default(), ring(1, &[LATE]));
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(2, &[LATE, SLEPT])),
+        lost(0, 3_333)
+    );
+}
+
+#[test]
+fn a_deferred_look_beside_an_overrun_is_judged_with_its_wake() {
+    // The cause counted, its blocks not yet: both looks' overrun and wake
+    // are judged together.
+    for (wake, want) in [(SLEPT, lost(3_333, 0)), (LATE, lost(0, 3_333))] {
+        let mut t = started();
+        assert_eq!(t.take(counts(0, 1, 1, 1), ring(1, &[wake])), lost(0, 0));
+        assert_eq!(t.take(counts(10, 1, 1, 1), ring(1, &[wake])), want);
+    }
+}
+
+#[test]
 fn a_re_bootstrap_of_another_cause_makes_the_look_the_device_s() {
     let mut t = started();
     // One late and one re-anchor in the same look.
