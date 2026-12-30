@@ -651,6 +651,13 @@ fn remove(r: &Removal) -> Result<(), String> {
             windows_caller,
             fallback,
         } => exe::remove(exe, uninstall, before, *windows_caller, fallback.as_ref()),
+        Removal::Folder { exe, fallback } => {
+            run_fallback(fallback)?;
+            if file_there(exe)? {
+                return Err(format!("{exe} is still there"));
+            }
+            Ok(())
+        }
     }
 }
 

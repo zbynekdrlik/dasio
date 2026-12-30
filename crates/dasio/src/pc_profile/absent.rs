@@ -513,6 +513,9 @@ pub enum Removal {
         windows_caller: bool,
         fallback: Option<Fallback>,
     },
+    /// An exe's fallback alone, without its uninstaller: the keeper's way
+    /// ([`absent_hold`](super::absent_hold), dasio#389).
+    Folder { exe: String, fallback: Fallback },
 }
 
 /// One step of an exe's removal, in the order `apply` takes them while the
@@ -592,6 +595,11 @@ impl Removal {
                     uninstall.join(" ")
                 )
             }
+            Removal::Folder { exe, fallback } => format!(
+                "the absence of {exe} (stops {} inside it, deletes {})",
+                fallback.stop.join(", "),
+                fallback.dir
+            ),
         }
     }
 }

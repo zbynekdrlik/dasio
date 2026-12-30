@@ -76,6 +76,7 @@
 use serde::Deserialize;
 
 pub mod absent;
+pub mod absent_hold;
 mod baseline;
 pub mod device;
 pub mod device_keys;
