@@ -2,11 +2,16 @@
 //! portable decision behind `run/watch_log.rs`'s lines (the Windows glue
 //! only logs what it says). A zero/repeat break or a program jump drained
 //! at tick T is held two ticks ([`Hold`]) and judged at T + 2 against the
-//! RX gaps of ticks T - 1 to T + 2 ([`Stall`]): a stall's cut is labelled
+//! RX trouble (packets lost or too late) of ticks T - 1 to T + 2 ([`Stall`]): a stall's cut is labelled
 //! [`Label::Stall`], any other one [`Label::Normal`]. A held line comes out
 //! [`TICK_MS`] x ticks late: `held_ms` says how much.
+//!
+//! A watched tone's breaks are held alike ([`Judge::tones`], dasio#386), but
+//! judged by the one flow their channel comes over: its trouble is enough,
+//! another flow's says nothing about them.
 
 use super::stall::{HOLD, Hold, Stall};
+use super::tone::{ToneBreak, ToneKind};
 use super::{Break, ProgramJump};
 
 /// Milliseconds of one tick of the run loop.
@@ -29,7 +34,8 @@ fn split<T>(held: Vec<(T, usize)>) -> (Vec<T>, u64) {
 pub enum Label {
     /// A host's miss (a `broke` / `jumped` line).
     Normal,
-    /// Cut by an RX stall: several sources lost packets around it.
+    /// Cut by an RX stall: several sources (a tone's break: its own) lost
+    /// packets or had them come too late around it.
     Stall,
 }
 
@@ -37,6 +43,14 @@ pub enum Label {
 /// sources.
 pub fn verdict(stalled: bool) -> Label {
     if stalled { Label::Stall } else { Label::Normal }
+}
+
+/// The label for a tone's break given whether its own flow lost packets or
+/// took them in too late around it. Such a hole is a click longer than one
+/// sample: a break of one is two clean pieces of the tone set together, and
+/// a level step leaves the sine whole, so both are the host's.
+pub fn tone_verdict(b: &ToneBreak, troubled: bool) -> Label {
+    verdict(troubled && b.kind == ToneKind::Click && b.len > 1)
 }
 
 /// The events due at one tick, all with one label.
@@ -60,16 +74,17 @@ impl Due {
     }
 }
 
-/// The stall window and the two holds.
+/// The stall window and the three holds.
 #[derive(Debug, Default)]
 pub struct Judge {
     stall: Stall,
     breaks: Hold<Break>,
     jumps: Hold<ProgramJump>,
+    tones: Hold<ToneBreak>,
 }
 
 impl Judge {
-    /// One tick: each RX slot's gap count and flow id ([`Stall::note`]),
+    /// One tick: each RX slot's trouble count and flow id ([`Stall::note`]),
     /// the breaks and jumps drained now; returns what is due.
     pub fn tick(
         &mut self,
@@ -93,6 +108,41 @@ impl Judge {
         let (breaks, bh) = split(self.breaks.flush());
         let (jumps, jh) = split(self.jumps.flush());
         self.due(breaks, jumps, bh, jh)
+    }
+
+    /// The tone breaks drained in this tick, after its [`Judge::tick`];
+    /// returns those due, each with its label. `slot_of` gives the flow slot
+    /// a tone channel (its place in the config's list) comes over now.
+    pub fn tones(
+        &mut self,
+        new: Vec<ToneBreak>,
+        slot_of: impl Fn(usize) -> Option<usize>,
+    ) -> Vec<(ToneBreak, Label)> {
+        let due = self.tones.tick(new);
+        Self::judged(&self.stall, due, slot_of)
+    }
+
+    /// The tone breaks still held, after the [`Judge::flush`] at the
+    /// device loop's end.
+    pub fn flush_tones(
+        &mut self,
+        slot_of: impl Fn(usize) -> Option<usize>,
+    ) -> Vec<(ToneBreak, Label)> {
+        let (due, _) = split(self.tones.flush());
+        Self::judged(&self.stall, due, slot_of)
+    }
+
+    fn judged(
+        stall: &Stall,
+        due: Vec<ToneBreak>,
+        slot_of: impl Fn(usize) -> Option<usize>,
+    ) -> Vec<(ToneBreak, Label)> {
+        due.into_iter()
+            .map(|b| {
+                let troubled = slot_of(b.channel).is_some_and(|slot| stall.troubled(slot));
+                (b, tone_verdict(&b, troubled))
+            })
+            .collect()
     }
 
     fn due(
@@ -269,5 +319,138 @@ mod tests {
         assert!(d.breaks.is_empty() && !d.jumps.is_empty());
         assert!(!d.is_empty());
         assert!(j.tick(&g(0, 0), &[], vec![], vec![]).is_empty());
+    }
+
+    fn tone(at: u64, len: u32) -> ToneBreak {
+        ToneBreak {
+            channel: 0,
+            kind: ToneKind::Click,
+            at,
+            len,
+            rel: 1.0,
+        }
+    }
+
+    /// One tick with the counts `now` and the tone breaks `new`; the tone's
+    /// channel comes over flow slot 0.
+    fn look(j: &mut Judge, now: [u64; 2], new: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
+        j.tick(&now, &[], vec![], vec![]);
+        j.tones(new, |_| Some(0))
+    }
+
+    // songs-snv, 30.12.2026 04:16:02.9 CET (dasio#386): 14 packets of the
+    // card and 15 of the band came 6.8 ms old at a latency of 4 ms, and the
+    // hole of 230 samples went out as a break of the master.
+    #[test]
+    fn a_tone_break_beside_late_packets_is_the_receptions_own() {
+        let mut j = Judge::default();
+        assert!(look(&mut j, g(0, 0), vec![]).is_empty());
+        assert!(look(&mut j, g(14, 15), vec![tone(26, 230)]).is_empty());
+        assert!(look(&mut j, g(14, 15), vec![]).is_empty());
+        let due = look(&mut j, g(14, 15), vec![]);
+        assert_eq!(due, vec![(tone(26, 230), Label::Stall)]);
+        assert!(look(&mut j, g(14, 15), vec![]).is_empty());
+    }
+
+    #[test]
+    fn the_tones_own_flow_in_trouble_is_enough() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 2)]);
+        look(&mut j, g(0, 0), vec![]);
+        let due = look(&mut j, g(1, 0), vec![]);
+        assert_eq!(due, vec![(tone(5, 2), Label::Stall)]);
+    }
+
+    #[test]
+    fn another_flow_in_trouble_does_not_excuse_the_host() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 128)]);
+        look(&mut j, g(0, 9), vec![]);
+        let due = look(&mut j, g(0, 18), vec![]);
+        assert_eq!(due, vec![(tone(5, 128), Label::Normal)]);
+    }
+
+    #[test]
+    fn each_tone_is_judged_by_the_flow_of_its_own_channel() {
+        let mut j = Judge::default();
+        let second = ToneBreak {
+            channel: 1,
+            ..tone(5, 128)
+        };
+        j.tick(&g(0, 0), &[], vec![], vec![]);
+        j.tones(vec![tone(5, 128), second], Some);
+        j.tick(&g(0, 3), &[], vec![], vec![]);
+        j.tones(vec![], Some);
+        j.tick(&g(0, 3), &[], vec![], vec![]);
+        assert_eq!(
+            j.tones(vec![], Some),
+            vec![(tone(5, 128), Label::Normal), (second, Label::Stall)]
+        );
+    }
+
+    #[test]
+    fn a_tone_on_no_flow_is_the_hosts() {
+        let mut j = Judge::default();
+        j.tick(&g(0, 0), &[], vec![], vec![]);
+        j.tones(vec![tone(5, 128)], |_| None);
+        j.tick(&g(3, 3), &[], vec![], vec![]);
+        let due = j.flush_tones(|_| None);
+        assert_eq!(due, vec![(tone(5, 128), Label::Normal)]);
+    }
+
+    #[test]
+    fn a_tone_break_with_a_clean_reception_is_the_hosts() {
+        let mut j = Judge::default();
+        look(&mut j, g(3, 4), vec![tone(5, 230)]);
+        look(&mut j, g(3, 4), vec![]);
+        let due = look(&mut j, g(3, 4), vec![]);
+        assert_eq!(due, vec![(tone(5, 230), Label::Normal)]);
+    }
+
+    #[test]
+    fn a_tone_break_of_one_sample_stays_the_hosts_beside_late_packets() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 1), tone(9, 2)]);
+        look(&mut j, g(7, 7), vec![]);
+        let due = look(&mut j, g(7, 7), vec![]);
+        assert_eq!(
+            due,
+            vec![(tone(5, 1), Label::Normal), (tone(9, 2), Label::Stall)]
+        );
+    }
+
+    #[test]
+    fn a_step_in_the_tones_level_stays_the_hosts_beside_late_packets() {
+        let mut j = Judge::default();
+        let level = ToneBreak {
+            kind: ToneKind::Level,
+            ..tone(5, 4800)
+        };
+        look(&mut j, g(0, 0), vec![level]);
+        look(&mut j, g(7, 7), vec![]);
+        assert_eq!(look(&mut j, g(7, 7), vec![]), vec![(level, Label::Normal)]);
+    }
+
+    #[test]
+    fn the_last_look_judges_the_tone_breaks_still_held() {
+        let mut j = Judge::default();
+        look(&mut j, g(0, 0), vec![tone(5, 230)]);
+        j.flush(&g(2, 0), &[]);
+        let due = j.flush_tones(|_| Some(0));
+        assert_eq!(due, vec![(tone(5, 230), Label::Stall)]);
+        assert!(j.flush_tones(|_| Some(0)).is_empty());
+    }
+
+    /// The loop (Windows only, no test runs it) must ask the reception for
+    /// the tone's flow at every tick and at the end: a slot it does not give
+    /// makes every break the host's (dasio#386, found in the review).
+    #[test]
+    fn the_loop_gives_the_judge_the_tones_flow_both_times() {
+        let src = include_str!("../run/watch_log.rs");
+        let count = |s: &str| src.matches(s).count();
+        assert_eq!(count("let slot_of = |i| tone_slot(w, rx, i);"), 2);
+        assert_eq!(count("self.judge.tones(tones, slot_of)"), 1, "tick");
+        assert_eq!(count("self.judge.flush_tones(slot_of)"), 1, "flush");
+        assert_eq!(count(".tones(") + count(".flush_tones("), 2);
     }
 }

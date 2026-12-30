@@ -6,7 +6,9 @@
 //! flow slot (`RxShared::lane(slot).gaps`, the source of its `RX packets
 //! missing ... never reached our socket` line); the run loop reads the same
 //! counters every tick and [`Stall`] says when several sources lost packets
-//! within the last few ticks.
+//! within the last few ticks. A packet that comes after its place was played
+//! leaves the same hole and is counted apart (`late`): [`trouble`] is both
+//! (dasio#386).
 
 /// Ticks (100 ms each) a source's loss stays in view: the tick it was read
 /// in and the three before. dstack confirms a hole a little after the audio
@@ -56,15 +58,34 @@ impl Stall {
         self.recent[self.at] = mask;
     }
 
+    /// The mask of the slots that lost packets in the last [`TICKS`] ticks.
+    fn slots(&self) -> u32 {
+        self.recent.iter().fold(0, |all, m| all | m)
+    }
+
     /// How many distinct sources lost packets in the last [`TICKS`] ticks.
     pub fn sources(&self) -> u32 {
-        self.recent.iter().fold(0, |all, m| all | m).count_ones()
+        self.slots().count_ones()
+    }
+
+    /// Whether flow slot `slot` lost packets in the last [`TICKS`] ticks.
+    pub fn troubled(&self, slot: usize) -> bool {
+        slot < SLOTS && self.slots() & (1 << slot) != 0
     }
 
     /// Whether several sources lost packets together: an RX stall.
     pub fn stalled(&self) -> bool {
         self.sources() >= SEVERAL
     }
+}
+
+/// What a flow slot's reception lost for the ear, dstack's `RxCounts` of
+/// the slot: the gaps of packets that never came, the packets older than
+/// the latency and a block (`late`), and those whose place the pump had
+/// just played (`late_at_read`). One packet can be in two of them: read it
+/// only as "it rose".
+pub fn trouble(gaps: u64, late: u64, late_at_read: u64) -> u64 {
+    gaps.saturating_add(late).saturating_add(late_at_read)
 }
 
 /// An id of a flow slot's transmitter for [`Stall::note`]: 0 without one
@@ -129,6 +150,34 @@ mod tests {
             s.note(t, &[]);
         }
         s
+    }
+
+    #[test]
+    fn late_packets_are_trouble_like_lost_ones() {
+        assert_eq!(trouble(0, 0, 0), 0);
+        assert_eq!(trouble(2, 0, 0), 2);
+        assert_eq!(trouble(0, 14, 0), 14);
+        assert_eq!(trouble(2, 14, 14), 30);
+        assert_eq!(trouble(u64::MAX, 1, 1), u64::MAX);
+    }
+
+    // Older than the latency by less than a block: dstack counts such a
+    // packet only as `late_at_read`, and it leaves a hole all the same.
+    #[test]
+    fn a_packet_the_pump_had_just_passed_is_trouble_too() {
+        assert_eq!(trouble(0, 0, 1), 1);
+    }
+
+    #[test]
+    fn troubled_names_the_slot_and_no_other() {
+        let mut first = [0u64; SLOTS + 1];
+        let mut s = stall_with(&[&first]);
+        first[0] = 1;
+        first[SLOTS - 1] = 1;
+        first[SLOTS] = 1;
+        s.note(&first, &[]);
+        let hit: Vec<usize> = (0..SLOTS + 2).filter(|&n| s.troubled(n)).collect();
+        assert_eq!(hit, vec![0, SLOTS - 1]);
     }
 
     #[test]

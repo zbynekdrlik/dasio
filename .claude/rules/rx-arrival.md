@@ -51,3 +51,8 @@ paths:
   96 kHz = 8.36 / 9.0 ms; misread as 0.8 ms it blamed songplayer-pp's sender
   for packets the network had delayed 6-9 ms, dstack #424/#425). The `_ns`
   and `_us` keys are what they say.
+- **Late packets that come back at the same time of day, or 12 hours apart, of every sender at once: a scheduled task on the receiving
+  PC.** List the tasks with their `LastRunTime` (`Get-ScheduledTask | Get-ScheduledTaskInfo`), take the one of that second, start it by
+  hand 20 times and compare the seconds with it and without it in dcontroller's history (`max_us`, `step=1`). So was
+  `\Microsoft\Windows\PI\Secure-Boot-Update` found on songs-snv (dasio#388, 30.12.2026: 6.9 ms in 4 of 24 runs; FOH, mbc and
+  soundgrid-pp show nothing at theirs).

@@ -57,6 +57,15 @@ paths:
   glitch is one break: the channel re-fits (2048 residuals, ~21 ms at
   96 kHz) after every break, so a second glitch inside that window is not
   reported on its own.
+- **A click longer than one sample: first look at the reception of the listening PC** (dasio#386). On 30.12.2026 04:16:02.9 CET
+  songs-snv took in the packets of two senders 6.8 ms late at a latency of 4 ms, 14 packets of 16 samples, and `samples=230` was
+  told to another project as a break of the master. Since 1.0.28 such a break, held two ticks and judged by the flow of its own
+  channel, has a line of its own, `a watched test tone was cut while packets of its flow came too late or not at all`, and counts
+  in the 10-second line's `by_rx`. `breaks` holds it too: the watched host's are `breaks` less `by_rx`, summed over several
+  windows, because a break of a window's last 200 ms counts there in the next one. Still the host's by name: a flow that is away
+  for longer than a second (`samples` = the rate; look for `RX packets missing` right after it). Up to 1.0.27: the device's `late`
+  for that second in dcontroller's history (`/api/history/<device>?from=&to=&step=1`). The same flow at another receiver tells
+  this PC from the sender.
 - A click with `samples=1` is a splice, two clean pieces of the tone set
   together: a host's missed buffer (or, in tests and when someone moves the
   pilot's gain, one damaged sample or a gain step: the clip shows which). All 38 of master's own on 22.-23.12.2026
@@ -201,28 +210,29 @@ paths:
   The zero/repeat watch stays quiet on such a loop (one block of lag, 8
   blocks at most, channel above -60 dBFS).
 - An RX stall is not a host miss (0.1.182, `miss_watch/stall.rs`): every 100 ms
-  tick `run.rs` reads each RX flow slot's `gaps` (dstack's own counters, the source
-  of its `RX packets missing ... never reached our socket` line) and its flow id
+  tick `watch_log.rs` reads each RX flow slot's `gaps` (dstack's own counters, the source
+  of its `RX packets missing ... never reached our socket` line), `late` and `late_at_read` (1.0.28:
+  a late packet leaves the same hole; one late by less than a block is only in the last) and its flow id
   (`flow_id` of `RxShared::source`, which is `None` after a plan change); `Stall`
   keeps the slots whose count rose in the last 4 ticks. The zero/repeat breaks AND
   the program jumps are held two ticks (`Hold`; dstack confirms a hole after the
   audio shows it, so an item of tick T is judged at T+2 against T-1..T+2); with 2 or
   more sources in the window they log as `a watched output was cut while RX packets
-  were missing from several sources: an RX stall ...` (the `broke` line's fields +
-  `sources`) and `a watched program audio step came while RX packets were missing
-  from several sources ...` instead of `a watched output broke` / `a watched program
+  were missing or late from several sources: an RX stall ...` (the `broke` line's fields +
+  `sources`) and `a watched program audio step came while RX packets were missing or late
+  from several sources ...` (without `or late` up to 1.0.27) instead of `a watched output broke` / `a watched program
   output jumped`, so the event trigger (`tone-trigger.ps1`) matches neither. The
   event is still in the log. Why program jumps too: a zero run's edges are steps
   (a cut to digital silence is a step, see above), so an RX stall can fire the loud-step
-  trigger as well. Tone and loop lines are not held or changed.
-- The decision is portable and tested (`miss_watch/judge.rs`: `Judge` = `Stall` + two
-  `Hold`s, `verdict`, `Due`); `run/watch_log.rs` (Windows-only, outside the mutation
+  trigger as well. Tone lines are held too (dasio#386, above), loop lines are not.
+- The decision is portable and tested (`miss_watch/judge.rs`: `Judge` = `Stall` + three
+  `Hold`s, `verdict`, `tone_verdict`, `Due`); `run/watch_log.rs` (Windows-only, outside the mutation
   gate) only logs what `Due` says. A held line comes out 200 ms after its event, so it
-  is NOT in log order with tone, loop and 10 s lines: `held_ms` on the line says how
+  is NOT in log order with loop and 10 s lines: `held_ms` on the line (not on a tone's) says how
   long it was held (`ago_ms` is read at log time, so it includes it) and `at` (the
   media sample) orders lines. At the end of the device loop `Reader::flush` takes one
   more look at the RX gaps and flows (`Judge::flush`) before judging what is left
-  (`held_ms` = the ticks it was held + that look). `run.rs`'s `rx_view` reads gaps
+  (`held_ms` = the ticks it was held + that look). `watch_log.rs`'s `rx_view` reads the counts
   and flow id as two relaxed reads per slot: a flow change landing between them
   shifts the change by one tick at most.
 - What is no loss to `Stall`: a slot's first look (a base, also a slot first seen

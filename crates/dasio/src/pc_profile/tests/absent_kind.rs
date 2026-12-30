@@ -314,6 +314,16 @@ fn the_bridges_in_process_check_keeps_the_absences() {
     assert_eq!(in_process(&profile()).absent.len(), 3);
 }
 
+/// Windows' task for the keys of Secure Boot, 5 minutes after a boot and
+/// then every 12 hours, held songs-snv for up to 7 ms (dasio#388). Secure
+/// Boot is off on a dasio PC, so the task has nothing to do there.
+#[test]
+fn the_baseline_keeps_the_secure_boot_task_off_every_pc() {
+    let b = baseline().unwrap();
+    let task = Target::Task(r"\Microsoft\Windows\PI\Secure-Boot-Update");
+    assert!(b.absent.iter().any(|e| e.target() == Some(task)));
+}
+
 #[test]
 fn the_baseline_keeps_edge_and_its_updater_off_every_pc() {
     let b = baseline().unwrap();

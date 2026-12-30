@@ -629,8 +629,13 @@ class ToneTriggerDefault(unittest.TestCase):
             self.assertFalse(self.hit(line), peak)
 
     def test_an_rx_stall_cut_does_not(self):
-        line = ("WARN a watched output was cut while RX packets were missing from several sources: an RX stall, "
-                "not an ASIO host's missed buffer (dasio#207)")
+        line = ("WARN a watched output was cut while RX packets were missing or late from several sources: an RX "
+                "stall, not an ASIO host's missed buffer (dasio#207)")
+        self.assertFalse(self.hit(line))
+
+    def test_a_tone_cut_by_the_reception_does_not(self):
+        line = ("WARN a watched test tone was cut while packets of its flow came too late or not at all: the "
+                "reception, not the watched host's sound (dasio#386)")
         self.assertFalse(self.hit(line))
 
     def test_the_summary_lines_do_not(self):

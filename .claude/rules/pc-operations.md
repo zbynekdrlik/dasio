@@ -157,6 +157,8 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   - Read such a PC with the agent's calls that start no program: ListProcesses, NetConnections, FileRead, FileList,
     FileDownload, RegRead, GetSystemInfo, Snapshot. Shell, EventLog, ServiceList, TaskList and App each leave one more hung
     process. Windows' event logs are readable as files (`FileDownload` of `winevt\Logs\...evtx`, python-evtx).
+  - After the agent's `SelfUpgrade` the old server goes on answering for about a minute (65 s on FOH, 29.12.2026): an
+    answer proves nothing, only the new version in it does.
   - Kernel dumps are read on the PC itself (`cdb` with Microsoft's symbols, SYSTEM task, idle, on the DAW's last CPUs, never
     while it plays to people), never copied off it.
 - **Band Live's long block at a jump (5.3 ms of 7.8) cannot be cleaned out of the set** (FOH, 24.12.2026, dasio#22, eight copies
