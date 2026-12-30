@@ -2,9 +2,13 @@
 //! portable decision behind `run/watch_log.rs`'s lines (the Windows glue
 //! only logs what it says). A zero/repeat break or a program jump drained
 //! at tick T is held two ticks ([`Hold`]) and judged at T + 2 against the
-//! RX gaps of ticks T - 1 to T + 2 ([`Stall`]): a stall's cut is labelled
+//! RX trouble (packets lost or too late) of ticks T - 1 to T + 2 ([`Stall`]): a stall's cut is labelled
 //! [`Label::Stall`], any other one [`Label::Normal`]. A held line comes out
 //! [`TICK_MS`] x ticks late: `held_ms` says how much.
+//!
+//! A watched tone's breaks are held alike ([`Judge::tones`], dasio#386), but
+//! one flow in trouble is enough for them: the tone comes over one flow, and
+//! its count is read as the watched host's clicks.
 
 use super::stall::{HOLD, Hold, Stall};
 use super::tone::ToneBreak;
@@ -30,7 +34,8 @@ fn split<T>(held: Vec<(T, usize)>) -> (Vec<T>, u64) {
 pub enum Label {
     /// A host's miss (a `broke` / `jumped` line).
     Normal,
-    /// Cut by an RX stall: several sources lost packets around it.
+    /// Cut by an RX stall: several sources (a tone's break: one) lost
+    /// packets or sent them too late around it.
     Stall,
 }
 
@@ -38,6 +43,13 @@ pub enum Label {
 /// sources.
 pub fn verdict(stalled: bool) -> Label {
     if stalled { Label::Stall } else { Label::Normal }
+}
+
+/// The label for a tone's break given how many sources lost packets or sent
+/// them too late around it. A packet's hole is never one sample long: such a
+/// break is two clean pieces of the tone set together, the host's.
+pub fn tone_verdict(b: &ToneBreak, sources: u32) -> Label {
+    verdict(sources > 0 && b.len > 1)
 }
 
 /// The events due at one tick, all with one label.
@@ -61,16 +73,17 @@ impl Due {
     }
 }
 
-/// The stall window and the two holds.
+/// The stall window and the three holds.
 #[derive(Debug, Default)]
 pub struct Judge {
     stall: Stall,
     breaks: Hold<Break>,
     jumps: Hold<ProgramJump>,
+    tones: Hold<ToneBreak>,
 }
 
 impl Judge {
-    /// One tick: each RX slot's gap count and flow id ([`Stall::note`]),
+    /// One tick: each RX slot's trouble count and flow id ([`Stall::note`]),
     /// the breaks and jumps drained now; returns what is due.
     pub fn tick(
         &mut self,
@@ -99,13 +112,22 @@ impl Judge {
     /// The tone breaks drained in this tick, after its [`Judge::tick`];
     /// returns those due, each with its label.
     pub fn tones(&mut self, new: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
-        new.into_iter().map(|b| (b, Label::Normal)).collect()
+        let due = self.tones.tick(new);
+        self.judged(due)
     }
 
     /// The tone breaks still held, after the [`Judge::flush`] at the
     /// device loop's end.
     pub fn flush_tones(&mut self) -> Vec<(ToneBreak, Label)> {
-        Vec::new()
+        let (due, _) = split(self.tones.flush());
+        self.judged(due)
+    }
+
+    fn judged(&self, due: Vec<ToneBreak>) -> Vec<(ToneBreak, Label)> {
+        let sources = self.stall.sources();
+        due.into_iter()
+            .map(|b| (b, tone_verdict(&b, sources)))
+            .collect()
     }
 
     fn due(

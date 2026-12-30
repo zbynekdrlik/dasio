@@ -64,6 +64,12 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   DAW's CPUs, the burst against a quiet second: `KiIpiInterruptSubDispatch` + `KiIpiProcessRequests` + the flush 970 a second against 3-32, and
   `KiIpiSendRequestEx` in the thread that asks for it. No CPU mask and no priority helps, the program has to go. FOH's was Chrome's extension AdBlock,
   12 MB of memory and file once a minute, second 7 to 10.
+  Why it hits every CPU (stacks, FOH, 30.12.2026 07:10 CET): Windows clears free pages through another cache type than a program uses, so each
+  batch of new pages changes type, and `MiChangePageAttribute[Batch]` -> `MiFlushEntireTbDueToAttributeChange` -> `KeFlushTb` goes to all
+  processors at once. `ntoskrnl` reads no registry value for it (its whole `CmControlVector` list looked through, 19041.7844).
+  What costs (samples/s in it on the band's 16 CPUs, one Idle process on CPUs 0-1 doing nothing else for 2 s): fresh private memory 968, a new
+  shared section 1305, writing a file 853-1053, starting programs (35 a second) 767; free: reading a cached file 53, mapping it 88, `VirtualProtect` 45,
+  nothing 76. So beside a playing DAW a helper keeps its buffers, writes no big files and starts no programs; reading costs nothing.
 - Misses at the same second of every minute: look for a process start of that rhythm in `pc-keep.log` (`kept <name> (pid ..)`), then for the file it writes.
   A person's browser extension shows only as `chrome.exe`; its id is the folder name under `IndexedDB` / `Local Extension Settings`.
   Chrome takes a new policy value within 15 minutes, without a restart.
@@ -102,6 +108,7 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
   the 10 min it ran beside a playing song, 0 in the 47 min of songs around it. In the cut the card's ASIO thread is in time
   in all 127 blocks and the card's DPC too, so the reader shows no cause. Use it with the hall muted, and do not count
   master's clicks in those minutes. An armed `tone-trigger.ps1` takes such a click as its hit and saves the ring early.
+  With both sets idle it made none (FOH 30.12.2026, two runs of a minute beside the memory test, tone checked). Its ring holds only the last 30 s there.
 - `wpr -setprofint` takes 1221 at the least (0.1221 ms): 1000 fails with 0x80070057, and the trace then runs
   at the default 1 ms.
 

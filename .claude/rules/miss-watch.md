@@ -57,6 +57,12 @@ paths:
   glitch is one break: the channel re-fits (2048 residuals, ~21 ms at
   96 kHz) after every break, so a second glitch inside that window is not
   reported on its own.
+- **A break longer than one sample: first look at the listening PC's own reception** (dasio#386). On 30.12.2026 04:16:02.9 CET
+  songs-snv took in the packets of two senders 6.8 ms late at a latency of 4 ms, 14 packets of 16 samples, and `samples=230` was
+  told to another project as a break of the master. Since 1.0.28 such a break has a line of its own, `a watched test tone was cut
+  while this device took RX packets in too late or lost them`, and counts in the 10-second line's `own_rx` (`breaks` holds it too:
+  the watched host's are `breaks` less `own_rx`). Up to 1.0.27: the device's `late` for that second in dcontroller's history
+  (`/api/history/<device>?from=&to=&step=1`), and the same flow at another receiver.
 - A click with `samples=1` is a splice, two clean pieces of the tone set
   together: a host's missed buffer (or, in tests and when someone moves the
   pilot's gain, one damaged sample or a gain step: the clip shows which). All 38 of master's own on 22.-23.12.2026

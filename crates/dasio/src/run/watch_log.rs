@@ -63,6 +63,9 @@ pub(super) struct Reader {
     program_silence: Silence,
     /// The RX-stall verdict on the held breaks and jumps (`miss_watch::judge`).
     judge: Judge,
+    /// Each tone channel's breaks since the last summary that were this
+    /// device's own reception.
+    tone_rx: Vec<u64>,
 }
 
 /// A dB figure for the log: to a tenth.
@@ -98,17 +101,18 @@ impl Reader {
     }
 
     /// The breaks since the last tick (100 ms), logged; `now` reads the
-    /// media position (samples at `rate`) for their age. `rx_gaps` is each
-    /// RX flow slot's cumulative count of lost-packet gaps: the zero and
-    /// repeat breaks and the program jumps are held two ticks and logged as
-    /// a host's miss and a jump, or, with several sources losing packets around
-    /// them, as an RX stall's cut.
+    /// media position (samples at `rate`) for their age. `rx_trouble` is each
+    /// RX flow slot's cumulative count of packets lost or too late: the zero
+    /// and repeat breaks, the program jumps and the tones' breaks are held
+    /// two ticks and logged as a host's miss, a jump and a break, or, with
+    /// several sources (a tone's break: one) in trouble around them, as this
+    /// device's own reception.
     pub(super) fn tick(
         &mut self,
         w: &Setup,
         now: impl Fn() -> Option<u64>,
         rate: u32,
-        rx_gaps: &[u64],
+        rx_trouble: &[u64],
         rx_flows: &[u64],
     ) {
         self.save_clips(w, rate);
@@ -151,29 +155,18 @@ impl Reader {
             );
         }
         let due = self.judge.tick(
-            rx_gaps,
+            rx_trouble,
             rx_flows,
             std::mem::take(&mut self.breaks),
             std::mem::take(&mut self.program_jumps),
         );
-        if due.is_empty() && self.tone_breaks.is_empty() && self.loops.is_empty() {
+        let tones = self.judge.tones(std::mem::take(&mut self.tone_breaks));
+        if due.is_empty() && tones.is_empty() && self.loops.is_empty() {
             return;
         }
         let now = now();
         self.log_breaks(w, &due, now, rate);
-        for b in &self.tone_breaks {
-            warn!(
-                watch = %w.cfg.name,
-                channel = %w.cfg.tone.get(b.channel).map_or("?", |(_, n)| n.as_str()),
-                kind = b.kind.name(),
-                at = b.at,
-                samples = b.len,
-                db = tenth_db(b.rel),
-                ago_ms = now.map(|n| miss_watch::age_ms(b.at, n, rate)),
-                "a watched test tone broke: click = samples off the sine (db: the worst residual \
-                 against the tone), level = its level stepped (db: the step) (dasio#207)"
-            );
-        }
+        self.log_tones(w, &tones, now, rate);
         self.log_jumps(w, &due, now, rate);
         for l in looped::lines(&self.loops) {
             warn!(
@@ -193,6 +186,44 @@ impl Reader {
         }
     }
 
+    /// The tones' breaks due now, as the watched host's or as this device's
+    /// own reception (dasio#386); the second counts for the 10-second line.
+    fn log_tones(&mut self, w: &Setup, due: &[(ToneBreak, Label)], now: Option<u64>, rate: u32) {
+        for (b, label) in due {
+            let channel = w.cfg.tone.get(b.channel).map_or("?", |(_, n)| n.as_str());
+            let ago_ms = now.map(|n| miss_watch::age_ms(b.at, n, rate));
+            if *label == Label::Stall {
+                if self.tone_rx.len() <= b.channel {
+                    self.tone_rx.resize(b.channel + 1, 0);
+                }
+                self.tone_rx[b.channel] += 1;
+                warn!(
+                    watch = %w.cfg.name,
+                    channel,
+                    kind = b.kind.name(),
+                    at = b.at,
+                    samples = b.len,
+                    db = tenth_db(b.rel),
+                    ago_ms,
+                    "a watched test tone was cut while this device took RX packets in too late \
+                     or lost them: its own reception, not the watched host (dasio#386)"
+                );
+                continue;
+            }
+            warn!(
+                watch = %w.cfg.name,
+                channel,
+                kind = b.kind.name(),
+                at = b.at,
+                samples = b.len,
+                db = tenth_db(b.rel),
+                ago_ms,
+                "a watched test tone broke: click = samples off the sine (db: the worst residual \
+                 against the tone), level = its level stepped (db: the step) (dasio#207)"
+            );
+        }
+    }
+
     /// The zero and repeat breaks due now, as a host's miss or, in an RX
     /// stall, as its cut (a line the event trigger does not match).
     fn log_breaks(&self, w: &Setup, due: &Due, now: Option<u64>, rate: u32) {
@@ -208,7 +239,7 @@ impl Reader {
                     broke = g.channels.len(),
                     of = w.cfg.rx.len(),
                     sources = due.sources,
-                    "a watched output was cut while RX packets were missing from several \
+                    "a watched output was cut while RX packets were missing or late from several \
                      sources: an RX stall, not an ASIO host's missed buffer (dasio#207)"
                 );
                 continue;
@@ -241,8 +272,8 @@ impl Reader {
                     ago_ms = now.map(|n| miss_watch::age_ms(l.at, n, rate)),
                     held_ms = due.jump_held_ms,
                     sources = due.sources,
-                    "a watched program audio step came while RX packets were missing from several \
-                     sources: an RX stall's cut, not an ASIO host's missed buffer (dasio#207)"
+                    "a watched program audio step came while RX packets were missing or late from \
+                     several sources: an RX stall's cut, not an ASIO host's missed buffer (dasio#207)"
                 );
                 continue;
             }
@@ -277,15 +308,17 @@ impl Reader {
         w: &Setup,
         now: impl Fn() -> Option<u64>,
         rate: u32,
-        rx_gaps: &[u64],
+        rx_trouble: &[u64],
         rx_flows: &[u64],
     ) {
-        let due = self.judge.flush(rx_gaps, rx_flows);
-        if due.is_empty() {
+        let due = self.judge.flush(rx_trouble, rx_flows);
+        let tones = self.judge.flush_tones();
+        if due.is_empty() && tones.is_empty() {
             return;
         }
         let now = now();
         self.log_breaks(w, &due, now, rate);
+        self.log_tones(w, &tones, now, rate);
         self.log_jumps(w, &due, now, rate);
     }
 }
@@ -314,11 +347,14 @@ pub(super) fn summary(r: &mut Reader, w: &Setup, rate: u32) {
         // No level window ended (breaks faster than one): no amplitude.
         let levels = s.amp_max > 0.0;
         let hz = (tone::hz(s.c, rate) * 10.0).round() / 10.0;
+        // Held two ticks, so a break near a window's end counts in the next.
+        let own_rx = r.tone_rx.get_mut(i).map_or(0, std::mem::take);
         info!(
             watch = %w.cfg.name,
             channel = %name,
             checked = s.checked,
             breaks = s.breaks,
+            own_rx,
             worst_db = tenth_db(s.worst),
             amp_min_dbfs = levels.then(|| tenth_db(s.amp_min)),
             amp_max_dbfs = levels.then(|| tenth_db(s.amp_max)),

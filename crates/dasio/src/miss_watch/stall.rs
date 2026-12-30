@@ -6,7 +6,9 @@
 //! flow slot (`RxShared::lane(slot).gaps`, the source of its `RX packets
 //! missing ... never reached our socket` line); the run loop reads the same
 //! counters every tick and [`Stall`] says when several sources lost packets
-//! within the last few ticks.
+//! within the last few ticks. A packet that comes after its place was played
+//! leaves the same hole and is counted apart (`late`): [`trouble`] is both
+//! (dasio#386).
 
 /// Ticks (100 ms each) a source's loss stays in view: the tick it was read
 /// in and the three before. dstack confirms a hole a little after the audio
@@ -65,6 +67,12 @@ impl Stall {
     pub fn stalled(&self) -> bool {
         self.sources() >= SEVERAL
     }
+}
+
+/// What a flow slot's reception lost for the ear: the gaps of packets that
+/// never came and the packets that came after their place was played.
+pub fn trouble(gaps: u64, late: u64) -> u64 {
+    gaps.saturating_add(late)
 }
 
 /// An id of a flow slot's transmitter for [`Stall::note`]: 0 without one
@@ -129,6 +137,15 @@ mod tests {
             s.note(t, &[]);
         }
         s
+    }
+
+    #[test]
+    fn late_packets_are_trouble_like_lost_ones() {
+        assert_eq!(trouble(0, 0), 0);
+        assert_eq!(trouble(2, 0), 2);
+        assert_eq!(trouble(0, 14), 14);
+        assert_eq!(trouble(2, 14), 16);
+        assert_eq!(trouble(u64::MAX, 1), u64::MAX);
     }
 
     #[test]
