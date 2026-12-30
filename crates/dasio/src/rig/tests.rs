@@ -573,6 +573,20 @@ fn the_schema_has_a_field_for_everything_the_settings_have() {
         s["properties"]["sources"]["additionalProperties"]["maximum"],
         MAX_DB
     );
+    // A form draws the fields in this order (dcontroller): the one number
+    // for both directions before the sources and the 16 channels.
+    let order = [
+        "level_difference_db",
+        "sources",
+        "inputs",
+        "channels",
+        "version",
+    ];
+    assert_eq!(keys(&s["properties"]), order);
+    assert_eq!(keys(&one["properties"]), ["gain_db", "follows"]);
+    let text = s["properties"].to_string();
+    let at = |field: &str| text.find(&format!("\"{field}\":{{")).unwrap();
+    assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{text}");
     // Without the names the numbers stand alone.
     let s = schema(&l, &Names::default());
     assert_eq!(
