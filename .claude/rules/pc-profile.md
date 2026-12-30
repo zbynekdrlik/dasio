@@ -284,7 +284,7 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   profile.
 - Between two installs the keeper removes it (1.0.29+, dasio#389, `pc_profile::absent_hold`): a minute after its start and then every 5 min
   it looks for the entries' services and tasks, and for the exe of an entry with a `remove_dir`; `pc-keep.log` says `it came back and is
-  removed: ...`; one thing is removed, or tried, at most once an hour. An exe without `remove_dir` (the browser) is left to `apply`: its
+  removed: ...`; at most 3 looks an hour remove something, a removal that failed waits an hour. An exe without `remove_dir` (the browser) is left to `apply`: its
   setup must not start beside a show. Why it is needed: Windows' repair service (`WaaSMedicSvc`, `C:\Windows\Logs\waasmedic`) puts Edge's
   updater back every week or two at no fixed time (`brand=WAAS`; dsg 29.12.2026, mbc four times in five weeks), and sets its own Start
   back from 4 whenever it works: turning it off does not help.

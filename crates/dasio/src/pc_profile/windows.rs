@@ -518,8 +518,8 @@ fn output_within(
     let start = std::time::Instant::now();
     while child.try_wait().map_err(|e| e.to_string())?.is_none() {
         if start.elapsed() > limit {
+            // Not waited for: one that cannot be ended would hold this too.
             let _ = child.kill();
-            let _ = child.wait();
             return Err(format!("still running after {} s, ended", limit.as_secs()));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));

@@ -26,18 +26,23 @@ pub const FIRST_MS: u64 = 60_000;
 /// How often the keeper looks: the reads are a few files and registry keys.
 pub const EVERY_MS: u64 = 300_000;
 
-/// How long one thing is left alone after a removal, worked or failed:
-/// each starts a program, also beside a show.
+/// How long a removal that failed is left alone, and the time [`LOOKS`]
+/// counts in: each removal starts a program, also beside a show.
 pub const AGAIN_MS: u64 = 3_600_000;
+
+/// How many looks may remove something within [`AGAIN_MS`]. More than one:
+/// a look may fall into the seconds of Windows' own install.
+const LOOKS: u32 = 3;
 
 /// What the hold remembers between two looks.
 #[derive(Debug, Default)]
 pub struct AbsentHold {
     /// When it looks next; `None` before the first pass.
     next: Option<u64>,
-    /// The removals made, and the failed ones still there: when last, and
-    /// the error said (`None` for one that worked).
-    done: HashMap<String, (u64, Option<String>)>,
+    /// The removals that failed and are still there: when, and the error said.
+    failed: HashMap<String, (u64, String)>,
+    /// When its hour began, and how many looks removed something in it.
+    window: Option<(u64, u32)>,
 }
 
 /// `r` as the keeper does it; `None` for one it leaves to `apply`.
@@ -71,34 +76,49 @@ impl AbsentHold {
         mut remove: impl FnMut(&Removal) -> Result<(), String>,
         now_ms: u64,
     ) -> Vec<String> {
+        let (since, looks) = match self.window {
+            Some((since, n)) if now_ms.saturating_sub(since) < AGAIN_MS => (since, n),
+            _ => (now_ms, 0),
+        };
+        if looks >= LOOKS {
+            return Vec::new();
+        }
         let found: Vec<(String, Removal)> = plan(&p.absent, r)
             .into_iter()
             .filter_map(light)
             .map(|r| (r.describe(), r))
             .collect();
-        // A failure is over when the thing is gone. A removal that worked is
-        // kept, so one put back at once is no endless fight (a name or two
-        // in a week).
-        self.done
-            .retain(|what, (_, error)| error.is_none() || found.iter().any(|(f, _)| f == what));
+        // One that is gone starts over when it comes back.
+        self.failed
+            .retain(|what, _| found.iter().any(|(f, _)| f == what));
         let mut lines = Vec::new();
         for (what, removal) in found {
-            let before = self.done.get(&what);
+            let before = self.failed.get(&what);
             if before.is_some_and(|(at, _)| now_ms.saturating_sub(*at) < AGAIN_MS) {
                 continue;
             }
-            let error = remove(&removal).err();
-            match &error {
-                None => lines.push(format!("it came back and is removed: {what}")),
-                Some(e) if before.is_none_or(|(_, said)| said.as_ref() != Some(e)) => {
-                    lines.push(format!(
-                        "it came back and is not removed: {what}: {e}; the next try in {} min",
-                        AGAIN_MS / 60_000
-                    ));
+            self.window = Some((since, looks + 1));
+            match remove(&removal) {
+                Ok(()) => {
+                    lines.push(format!("it came back and is removed: {what}"));
+                    self.failed.remove(&what);
                 }
-                Some(_) => {}
+                Err(e) => {
+                    if before.is_none_or(|(_, said)| *said != e) {
+                        lines.push(format!(
+                            "it came back and is not removed: {what}: {e}; the next try in {} min",
+                            AGAIN_MS / 60_000
+                        ));
+                    }
+                    self.failed.insert(what, (now_ms, e));
+                }
             }
-            self.done.insert(what, (now_ms, error));
+        }
+        if self.window == Some((since, LOOKS)) {
+            lines.push(format!(
+                "it was put back {LOOKS} times within {} min; the next removal is after that time",
+                AGAIN_MS / 60_000
+            ));
         }
         lines
     }
