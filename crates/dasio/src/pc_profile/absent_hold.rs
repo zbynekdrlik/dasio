@@ -20,19 +20,24 @@ use std::collections::HashMap;
 use super::absent::{Removal, plan};
 use super::{Profile, Reader};
 
-/// How often the keeper looks: the reads are a few files and registry keys.
-pub const EVERY_MS: u64 = 5 * 60_000;
+/// The first look after the keeper's start: nothing runs `apply` at a boot.
+pub const FIRST_MS: u64 = 60_000;
 
-/// When a removal that failed is tried again: each try starts a program.
-pub const AGAIN_MS: u64 = 60 * 60_000;
+/// How often the keeper looks: the reads are a few files and registry keys.
+pub const EVERY_MS: u64 = 300_000;
+
+/// How long one thing is left alone after a removal, worked or failed:
+/// each starts a program, also beside a show.
+pub const AGAIN_MS: u64 = 3_600_000;
 
 /// What the hold remembers between two looks.
 #[derive(Debug, Default)]
 pub struct AbsentHold {
     /// When it looks next; `None` before the first pass.
     next: Option<u64>,
-    /// The removals that failed: when, and the error said.
-    failed: HashMap<String, (u64, String)>,
+    /// The removals made, and the failed ones still there: when last, and
+    /// the error said (`None` for one that worked).
+    done: HashMap<String, (u64, Option<String>)>,
 }
 
 /// `r` as the keeper does it; `None` for one it leaves to `apply`.
@@ -46,15 +51,15 @@ pub fn light(r: Removal) -> Option<Removal> {
 }
 
 impl AbsentHold {
-    /// Whether a look is due at `now_ms`. The first one comes [`EVERY_MS`]
-    /// after the keeper's start: at a boot and after an install `apply`
-    /// removes the same things.
+    /// Whether a look is due at `now_ms`: the first [`FIRST_MS`] after the
+    /// keeper's start, then one every [`EVERY_MS`].
     pub fn due(&mut self, now_ms: u64) -> bool {
-        let due = self.next.is_some_and(|at| now_ms >= at);
-        if due || self.next.is_none() {
-            self.next = Some(now_ms + EVERY_MS);
+        let at = *self.next.get_or_insert(now_ms + FIRST_MS);
+        if now_ms < at {
+            return false;
         }
-        due
+        self.next = Some(now_ms + EVERY_MS);
+        true
     }
 
     /// One look at `now_ms`: everything light that came back is removed.
@@ -71,30 +76,29 @@ impl AbsentHold {
             .filter_map(light)
             .map(|r| (r.describe(), r))
             .collect();
-        // One that is gone starts over when it comes back.
-        self.failed
-            .retain(|what, _| found.iter().any(|(f, _)| f == what));
+        // A failure is over when the thing is gone. A removal that worked is
+        // kept, so one put back at once is no endless fight (a name or two
+        // in a week).
+        self.done
+            .retain(|what, (_, error)| error.is_none() || found.iter().any(|(f, _)| f == what));
         let mut lines = Vec::new();
         for (what, removal) in found {
-            let before = self.failed.get(&what);
+            let before = self.done.get(&what);
             if before.is_some_and(|(at, _)| now_ms.saturating_sub(*at) < AGAIN_MS) {
                 continue;
             }
-            match remove(&removal) {
-                Ok(()) => {
-                    lines.push(format!("it came back and is removed: {what}"));
-                    self.failed.remove(&what);
+            let error = remove(&removal).err();
+            match &error {
+                None => lines.push(format!("it came back and is removed: {what}")),
+                Some(e) if before.is_none_or(|(_, said)| said.as_ref() != Some(e)) => {
+                    lines.push(format!(
+                        "it came back and is not removed: {what}: {e}; the next try in {} min",
+                        AGAIN_MS / 60_000
+                    ));
                 }
-                Err(e) => {
-                    if before.is_none_or(|(_, said)| *said != e) {
-                        lines.push(format!(
-                            "it came back and is not removed: {what}: {e}; the next try in {} min",
-                            AGAIN_MS / 60_000
-                        ));
-                    }
-                    self.failed.insert(what, (now_ms, e));
-                }
+                Some(_) => {}
             }
+            self.done.insert(what, (now_ms, error));
         }
         lines
     }
