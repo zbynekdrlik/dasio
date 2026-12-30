@@ -1044,6 +1044,24 @@ pub(super) fn snapshot() -> Result<Vec<(u32, String)>, String> {
 mod tests {
     use super::*;
 
+    /// The keeper waits for these tools: one that hangs must not end its
+    /// hold on the CPUs (dasio#389).
+    #[test]
+    fn a_tool_that_hangs_is_ended() {
+        let start = std::time::Instant::now();
+        let mut cmd = std::process::Command::new("ping");
+        cmd.args(["-n", "60", "127.0.0.1"]);
+        let err = output_within(&mut cmd, std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("still running after 1 s, ended"), "{err}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/c", "echo out& echo err 1>&2& exit 3"]);
+        let out = output_within(&mut cmd, TOOL_LIMIT).unwrap();
+        assert_eq!(out.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("out"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("err"));
+    }
+
     /// The keeper deletes a folder without asking: only one on the list.
     #[test]
     fn a_folder_that_is_not_on_the_list_stays() {

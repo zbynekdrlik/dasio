@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 
 use super::super::absent::{Fallback, Removal};
-use super::super::absent_hold::{AGAIN_MS, AbsentHold, EVERY_MS, light};
+use super::super::absent_hold::{AGAIN_MS, AbsentHold, EVERY_MS, FIRST_MS, light};
 use super::super::*;
 use super::Pc;
 
@@ -133,9 +133,6 @@ fn a_failed_removal_waits_an_hour_and_its_error_is_said_once() {
     assert_eq!(lines.len(), 1, "a new error is said");
     let (_, lines) = pass(&mut h, &pc, 1000 + 3 * AGAIN_MS, &Ok(()));
     assert!(lines[0].starts_with("it came back and is removed: "));
-    // Gone from the PC and back again: no old failure holds the new one up.
-    let (asked, _) = pass(&mut h, &pc, 1001 + 3 * AGAIN_MS, &no);
-    assert_eq!(asked.len(), 1);
 }
 
 #[test]
@@ -163,15 +160,33 @@ fn an_unreadable_pc_removes_nothing() {
 }
 
 #[test]
-fn it_looks_every_five_minutes_and_not_at_the_start() {
+fn it_looks_a_minute_after_its_start_and_then_every_five() {
+    // Nothing runs `apply` at a boot, and Windows' Secure-Boot-Update comes
+    // five minutes after one.
+    assert_eq!((FIRST_MS, EVERY_MS), (60_000, 300_000));
     let mut h = AbsentHold::default();
-    assert!(!h.due(7000), "apply runs at a boot and at an install");
-    assert!(!h.due(7000 + EVERY_MS - 1));
-    assert!(h.due(7000 + EVERY_MS));
-    assert!(!h.due(7001 + EVERY_MS), "once");
+    assert!(!h.due(7000));
+    assert!(!h.due(7000 + FIRST_MS - 1));
+    assert!(h.due(7000 + FIRST_MS));
+    assert!(!h.due(7000 + FIRST_MS + EVERY_MS - 1), "once");
+    assert!(h.due(7000 + FIRST_MS + EVERY_MS));
     // A PC that slept: one look, not one per missed time.
     assert!(h.due(7000 + 9 * EVERY_MS));
     assert!(!h.due(7001 + 9 * EVERY_MS));
+}
+
+#[test]
+fn what_comes_back_again_and_again_is_removed_once_an_hour() {
+    let mut h = AbsentHold::default();
+    let pc = came_back();
+    let (asked, _) = pass(&mut h, &pc, 1000, &Ok(()));
+    assert_eq!(asked.len(), 4);
+    // Gone between two looks, and back.
+    pass(&mut h, &Pc::default(), 1000 + EVERY_MS, &Ok(()));
+    let (asked, lines) = pass(&mut h, &pc, 1000 + AGAIN_MS - 1, &Ok(()));
+    assert_eq!((asked.len(), lines.len()), (0, 0), "each starts a program");
+    let (asked, lines) = pass(&mut h, &pc, 1000 + AGAIN_MS, &Ok(()));
+    assert_eq!((asked.len(), lines.len()), (4, 4));
 }
 
 /// The loop is Windows only and no test runs it (dasio#386): its call is
