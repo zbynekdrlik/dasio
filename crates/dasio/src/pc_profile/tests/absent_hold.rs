@@ -176,16 +176,39 @@ fn it_looks_a_minute_after_its_start_and_then_every_five() {
 }
 
 #[test]
-fn what_comes_back_again_and_again_is_removed_once_an_hour() {
+fn what_comes_back_again_and_again_is_removed_in_three_looks_an_hour() {
     let mut h = AbsentHold::default();
-    let pc = came_back();
-    let (asked, _) = pass(&mut h, &pc, 1000, &Ok(()));
-    assert_eq!(asked.len(), 4);
-    // Gone between two looks, and back.
-    pass(&mut h, &Pc::default(), 1000 + EVERY_MS, &Ok(()));
-    let (asked, lines) = pass(&mut h, &pc, 1000 + AGAIN_MS - 1, &Ok(()));
-    assert_eq!((asked.len(), lines.len()), (0, 0), "each starts a program");
-    let (asked, lines) = pass(&mut h, &pc, 1000 + AGAIN_MS, &Ok(()));
+    // Edge's tasks may have a new GUID each time.
+    let mut look = |n: u64, now: u64| {
+        let pc = Pc {
+            task_names: vec![format!(r"\MicrosoftEdgeUpdateTaskMachineUA{{{n}}}")],
+            ..Pc::default()
+        };
+        let (asked, lines) = pass(&mut h, &pc, now, &Ok(()));
+        (asked.len(), lines)
+    };
+    let one = |l: &(usize, Vec<String>)| (l.0, l.1.len());
+    assert_eq!(one(&look(1, 1000)), (1, 1));
+    assert_eq!(one(&look(2, 1000 + EVERY_MS)), (1, 1));
+    let (asked, lines) = look(3, 1000 + 2 * EVERY_MS);
+    assert_eq!((asked, lines.len()), (1, 2));
+    assert_eq!(
+        lines[1],
+        "it was put back 3 times within 60 min; the next removal is after that time"
+    );
+    assert_eq!(one(&look(4, 1000 + 3 * EVERY_MS)), (0, 0));
+    assert_eq!(one(&look(5, 1000 + AGAIN_MS - 1)), (0, 0));
+    assert_eq!(one(&look(6, 1000 + AGAIN_MS)), (1, 1), "a new hour");
+    assert_eq!(one(&look(7, 1001 + AGAIN_MS)), (1, 1));
+}
+
+#[test]
+fn a_look_that_removes_nothing_is_not_counted() {
+    let mut h = AbsentHold::default();
+    for n in 0..5 {
+        pass(&mut h, &Pc::default(), n * EVERY_MS, &Ok(()));
+    }
+    let (asked, lines) = pass(&mut h, &came_back(), 5 * EVERY_MS, &Ok(()));
     assert_eq!((asked.len(), lines.len()), (4, 4));
 }
 
