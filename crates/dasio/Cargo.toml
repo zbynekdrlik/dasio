@@ -25,7 +25,8 @@ asio-driver = { path = "../asio-driver" }
 serde = { version = "1.0", features = ["derive"] }
 # dstack's NIC standard's per-chip values (dasio#278): the embedded file
 # is JSON, and dstack's own parse leaves the values out.
-serde_json = "1.0"
+# preserve_order: a form draws the rig service's fields in the schema's order (#392).
+serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
