@@ -21,6 +21,13 @@ fn ring(end: u64, recent: &[Wake]) -> Option<Wakes<'_>> {
 const LATE: Wake = Wake {
     behind_us: 11_000,
     rebootstrap: true,
+    oversleep_us: None,
+};
+
+/// A late wake whose sleep alone was past W.
+const SLEPT: Wake = Wake {
+    oversleep_us: Some(11_000),
+    ..LATE
 };
 
 /// A tracker that took its first look at zero counts and no wakes.
@@ -144,6 +151,109 @@ fn an_overrun_in_the_look_before_makes_the_next_look_s_blocks_the_device_s() {
 }
 
 #[test]
+fn a_pump_left_asleep_past_its_margin_beside_an_overrun_is_the_environment_s() {
+    // CI 52829241842: one block took 775 µs and the pump then slept 12.4 ms
+    // past its target; the long block had left it 442 µs behind, short of W.
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(1, &[SLEPT])),
+        lost(3_333, 0)
+    );
+    // The look after the overrun as well.
+    let mut t = started();
+    t.take(counts(0, 1, 0, 0), ring(0, &[]));
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(1, &[SLEPT])),
+        lost(3_333, 0)
+    );
+    // Exactly W (666 µs) is past the deadline, one less is not.
+    for (us, want) in [(666, lost(3_333, 0)), (665, lost(0, 3_333))] {
+        let wake = Wake {
+            oversleep_us: Some(us),
+            ..LATE
+        };
+        let mut t = started();
+        assert_eq!(t.take(counts(10, 1, 1, 1), ring(1, &[wake])), want, "{us}");
+    }
+}
+
+#[test]
+fn beside_an_overrun_every_late_re_bootstrap_needs_its_own_oversleep() {
+    // Two re-bootstraps, one of them not known to have slept.
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(20, 1, 2, 2), ring(2, &[SLEPT, LATE])),
+        lost(0, 6_666)
+    );
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(20, 1, 2, 2), ring(2, &[SLEPT, SLEPT])),
+        lost(6_666, 0)
+    );
+    // A long sleep the pump caught up from is no re-bootstrap's.
+    let caught_up = Wake {
+        rebootstrap: false,
+        ..SLEPT
+    };
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(20, 1, 2, 2), ring(3, &[SLEPT, LATE, caught_up])),
+        lost(0, 6_666)
+    );
+    // Neither is one read a look before its re-bootstrap was counted: only
+    // this look's own wakes are asked, the device's side being the safe one.
+    let mut t = started();
+    t.take(Counts::default(), ring(1, &[SLEPT]));
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(1, &[SLEPT])),
+        lost(0, 3_333)
+    );
+    // Nor does it excuse a re-bootstrap of another cause.
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(10, 1, 2, 1), ring(1, &[SLEPT])),
+        lost(0, 3_333)
+    );
+}
+
+#[test]
+fn beside_an_overrun_another_re_bootstrap_s_sleep_excuses_nothing() {
+    // A torn read left a wake over: the next look reads two for the one it
+    // judges, and that one did not sleep.
+    let mut t = started();
+    t.take(counts(3, 0, 1, 1), None);
+    assert_eq!(
+        t.take(counts(18, 1, 2, 2), ring(2, &[SLEPT, LATE])),
+        lost(0, 5_999)
+    );
+    // A wake recorded after the counts were read: not this look's.
+    let mut t = started();
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(2, &[LATE, SLEPT])),
+        lost(0, 3_333)
+    );
+    // The judged re-bootstrap's wake was read a look before, the new one
+    // belongs to the next.
+    let mut t = started();
+    t.take(Counts::default(), ring(1, &[LATE]));
+    assert_eq!(
+        t.take(counts(10, 1, 1, 1), ring(2, &[LATE, SLEPT])),
+        lost(0, 3_333)
+    );
+}
+
+#[test]
+fn a_deferred_look_beside_an_overrun_is_judged_with_its_wake() {
+    // The cause counted, its blocks not yet: both looks' overrun and wake
+    // are judged together.
+    for (wake, want) in [(SLEPT, lost(3_333, 0)), (LATE, lost(0, 3_333))] {
+        let mut t = started();
+        assert_eq!(t.take(counts(0, 1, 1, 1), ring(1, &[wake])), lost(0, 0));
+        assert_eq!(t.take(counts(10, 1, 1, 1), ring(1, &[wake])), want);
+    }
+}
+
+#[test]
 fn a_re_bootstrap_of_another_cause_makes_the_look_the_device_s() {
     let mut t = started();
     // One late and one re-anchor in the same look.
@@ -159,6 +269,7 @@ fn a_wake_measured_short_of_the_margin_is_no_evidence() {
     let short = Wake {
         behind_us: 665,
         rebootstrap: true,
+        oversleep_us: None,
     };
     assert_eq!(
         t.take(counts(10, 0, 1, 1), ring(1, &[short])),
@@ -168,6 +279,7 @@ fn a_wake_measured_short_of_the_margin_is_no_evidence() {
     let at = Wake {
         behind_us: 666,
         rebootstrap: true,
+        oversleep_us: None,
     };
     let both = [short, at];
     assert_eq!(
@@ -182,6 +294,7 @@ fn a_late_wake_without_a_re_bootstrap_is_no_evidence() {
     let caught_up = Wake {
         behind_us: 11_000,
         rebootstrap: false,
+        oversleep_us: None,
     };
     assert_eq!(
         t.take(counts(10, 0, 1, 1), ring(1, &[caught_up])),
@@ -247,6 +360,7 @@ fn only_the_new_wakes_count() {
     let short = Wake {
         behind_us: 10,
         rebootstrap: true,
+        oversleep_us: None,
     };
     assert_eq!(
         t.take(counts(20, 0, 2, 2), ring(2, &[LATE, short])),
@@ -401,6 +515,7 @@ fn the_tracker_s_units_follow_its_rate() {
     let short = Wake {
         behind_us: 2_665,
         rebootstrap: true,
+        oversleep_us: None,
     };
     assert_eq!(
         t.take(counts(3, 0, 1, 1), ring(1, &[short])),
@@ -409,6 +524,7 @@ fn the_tracker_s_units_follow_its_rate() {
     let at = Wake {
         behind_us: 2_666,
         rebootstrap: true,
+        oversleep_us: None,
     };
     let both = [short, at];
     assert_eq!(

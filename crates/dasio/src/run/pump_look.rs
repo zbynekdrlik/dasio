@@ -30,6 +30,7 @@ pub(super) fn look_at_pump(
         .map(|w| Wake {
             behind_us: w.behind_us,
             rebootstrap: w.rebootstrap,
+            oversleep_us: w.oversleep_us,
         })
         .collect();
     let end_after = wakes.late_wakes();

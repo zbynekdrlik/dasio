@@ -16,7 +16,11 @@
 //! A look's new blocks are the environment's only when, since the look
 //! before: at least one re-bootstrap for lateness and none of another
 //! cause, no block overran in this look's window or the one before (a long
-//! block of the device's own puts the pump behind for its next wake), every
+//! block of the device's own puts the pump behind for its next wake) or the
+//! look's late re-bootstraps are the ring's new ones, one for one, and the
+//! sleep before each returned W or more past its target (a pump behind on
+//! its own asks for a time already past, which measures no oversleep;
+//! dasio#162), every
 //! late re-bootstrap counted so far has its own late wake in the ring
 //! measured at or past W, and the ring's new wakes were all read. Anything
 //! else is the device's. (dstack flags a wake late only past W, so the
@@ -38,8 +42,8 @@
 //! a row, each a window of nanoseconds in 100 ms.
 //!
 //! A runner stall that lands inside a block's processing reads as an
-//! overrun: the device's, as the pump cannot tell its wall time from its
-//! CPU time there.
+//! overrun, as the pump cannot tell its wall time from its CPU time there:
+//! what is lost to that block itself is the device's.
 
 /// The pump's cumulative counts at one look (dstack's `PumpView`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,6 +65,10 @@ pub struct Wake {
     pub behind_us: u64,
     /// The pump re-bootstrapped at this wake.
     pub rebootstrap: bool,
+    /// How far past its own target the sleep before it returned, whole µs;
+    /// `None` when unmeasured (a pump behind on its own asks for a time
+    /// already past).
+    pub oversleep_us: Option<u64>,
 }
 
 /// The pump's late wakes as read at one look: `end`, the index past the
@@ -158,11 +166,19 @@ impl Tracker {
         }
         self.deferred = false;
         let mut read = false;
+        let new_late = now.rebootstraps_late - before.rebootstraps_late;
+        // The look's late re-bootstraps are the ring's new ones, one for
+        // one, and each one's sleep alone was past W.
+        let mut slept = false;
         if let Some(w) = wakes {
             let new = w.end - self.seen_end;
             let len = w.recent.len() as u64;
             if new <= len {
                 let fresh = &w.recent[(len - new) as usize..];
+                let mut own = fresh.iter().filter(|x| x.rebootstrap);
+                slept = self.measured == before.rebootstraps_late
+                    && own.clone().count() as u64 == new_late
+                    && own.all(|x| x.oversleep_us.is_some_and(|us| us >= self.margin_us));
                 self.measured += fresh
                     .iter()
                     .filter(|x| x.rebootstrap && x.behind_us >= self.margin_us)
@@ -176,9 +192,8 @@ impl Tracker {
             == now.rebootstraps_late - before.rebootstraps_late;
         let late = read
             && only_late
-            && now.rebootstraps_late > before.rebootstraps_late
-            && !overran
-            && !self.overran_before
+            && new_late > 0
+            && (!(overran || self.overran_before) || slept)
             && self.measured >= now.rebootstraps_late;
         let ns = (now.missed - before.missed) * self.block_ns;
         if late {
