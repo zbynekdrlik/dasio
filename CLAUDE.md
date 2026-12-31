@@ -14,6 +14,7 @@ Design: `docs/design/2026-10-29-dante-asio-design.md`; MVP plan: `docs/plans/202
 - Dante code comes from dstack (zbynekdrlik/dstack#1): `dstack` and `dstack-audio-io` are git deps pinned to a tag in `crates/dasio/Cargo.toml`. A Dante protocol bug goes there as a ticket; this repo only moves the tag.
 - dantesync is the PC's only clock owner: it alone sets the system clock. The device follows Dante PTP in process by default (dstack's `ClockSource::Linked`, read only, needs Npcap; owner 4.11.2026), with the dsync service as its fallback; `--clock dsync` uses the service only.
 - Fetch a file from a PC with a USB Dante card (mbc, alex-nb) only with `remoteos-call get` 0.7.0.dev94 or newer (parts of 1 MB: 0 of 8 fetches stopped the card) or `curl.exe -T`; never print or `FileDownload` over 1 MB in one reply: Windows frees that memory in one go and the card receives nothing for 1-4 ms (dasio#24, remoteos-mcp#202, 26.12.2026).
+- No file over a few hundred KB from or to a computer on the stage at SNV (alex-nb, iem-snv) while the stage is in use: they share one cable of a small switch without priorities, and a 4.6 MB `get` made the stage rack's packets 0.8 ms late at the PA for 2 s (limit 0.25 ms; dasio#372, 1.1.2027).
 - Every message to the owner in Slovak; code, commits and docs in English.
 
 ## Playbook router
