@@ -175,6 +175,10 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   out; no swap file at all would crash a Live that has grown to 65 GB). Crash dumps then need their own file, `DedicatedDumpFile` and
   `DumpFileSize`. It holds from the next boot; `Win32_PageFileUsage` must then show 16 MB. The three entries are in FOH's site
   profile, not in the baseline: FOH is the only Windows 10 PC, and Windows 11 (mbc) keeps the memory.
+- **More commit memory without a restart** (songs-snv, 31.12.2026, dcontroller issue 464: 1.8 GB of 23 free beside Resolume Arena):
+  `NtCreatePagingFile('\??\E:\pagefile.sys', min, max, 0)` after `RtlAdjustPrivilege(15, …)`, the call of Windows' own dialog, adds
+  a page file on another drive at once (0.4 s, no packet late); WMI and `PagingFiles` alone hold only from the next boot, so write
+  both (`C:\pagefile.sys 0 0` = sized by Windows). A page file in use cannot be taken away before the next boot.
 - **Every PC's site profile pins its power plan** (dasio#348): a `[[registry]]` entry for `…\Power\User\PowerSchemes`,
   `ActivePowerScheme`, with the plan's GUID (`powercfg /list`). `apply` activates it, `dasio-pc-keep` puts it back within 2 s
   (`pc-keep.log`: `kept the power plan`; after five times in 10 min it rests until those are over), and a profile without it, or with
