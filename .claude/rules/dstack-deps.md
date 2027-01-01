@@ -3,6 +3,7 @@ paths:
   - "crates/dasio/Cargo.toml"
   - "crates/dasio/src/place.rs"
   - "crates/dasio/src/run.rs"
+  - "crates/dasio/src/start.rs"
   - "scripts/install.ps1"
 ---
 

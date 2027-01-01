@@ -1048,7 +1048,7 @@ fn a_hold_neither_measured_nor_targeted_gives_no_figure() {
 #[test]
 fn the_bridge_fills_each_direction_s_target_from_its_own_player() {
     // dasio#187: the targets are the delays' fallback; each comes from its
-    // own direction's stats (Windows glue, read as text).
+    // own direction's stats (the bridge's loop, read as text).
     let src = include_str!("../run_bridge.rs").replace("\r\n", "\n");
     for needle in [
         "to_asio_target_ns: (to_stats.target_ms() * 1e6) as u64,",
