@@ -259,6 +259,7 @@ fn only_the_service_writes_the_record() {
     let text = |s: &str| s.replace("\r\n", "\n");
     assert!(!text(include_str!("../main.rs")).contains("shape_publish"));
     assert!(!text(include_str!("../run.rs")).contains("shape_publish"));
+    assert!(!text(include_str!("../start.rs")).contains("shape_publish"));
     let service = text(include_str!("../service/windows.rs"));
     assert_eq!(service.matches("shape_publish::at_start(").count(), 1);
 }

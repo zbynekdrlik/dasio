@@ -3,6 +3,9 @@ paths:
   - "crates/dasio/src/kind.rs"
   - "crates/dasio/src/kind/**"
   - "crates/dasio/src/run_bridge.rs"
+  - "crates/dasio/src/pc.rs"
+  - "crates/dasio/src/pc/**"
+  - "crates/dasio/src/start.rs"
   - "crates/dasio/src/place.rs"
   - "crates/dasio/src/gains.rs"
   - "crates/dasio/src/gains/**"
@@ -39,13 +42,17 @@ paths:
   at the lowest priority, `pc_profile::in_process` drops `[[bcd]]` and
   `[[task]]` (bcdedit / schtasks are child processes); the boot task's
   `pc-profile apply` covers those.
-- The runner thread makes `WinDevice::new()` itself: the device is `!Send`
-  (its COM STA lives on that thread). `Bridge` is shared as
+- The same loop runs on Linux (1.0.41, dasio#117): `run_bridge::run` takes a function that makes any dstack-asio `Device`
+  (dasio itself gives `WinDevice`; `dasio run` stays Windows only, another program calls the loop with its own device).
+  What the loop asks of the computer goes through `pc.rs` only, never `crate::run` or a `windows` module from
+  `run_bridge.rs`: `tests/bridge_instance.rs` runs a whole instance over loopback on both systems.
+- The runner thread makes the device itself: it is `!Send`
+  (an ASIO driver's COM STA lives on that thread). `Bridge` is shared as
   `Arc<Mutex<Bridge>>`: `MakeProcess` calls `asio_side` there, the main
   loop calls `collect()` every 100 ms.
 - A parked driver (`Reason::Parked`) never opens again in the process: the
   instance ends for the SCM to restart it.
-- `run_bridge.rs` and `run/profile.rs` are Windows glue, excluded from
+- `run_bridge.rs` and `run/profile.rs` are glue, excluded from
   mutants; keep decisions in `kind.rs` / `app_status.rs`, tested on Linux.
 - The from-ASIO figures (dstack issue 325, dasio issue 120, dstack
   v0.6.151): `bridge_json` writes each of `from_asio_block_age_us`,

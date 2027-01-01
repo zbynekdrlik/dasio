@@ -8,11 +8,9 @@ paths:
 
 # dstack dependencies and the device's place
 
-- A dstack crate that brings cpal (`dstack-endpoint`) goes under
-  `[target.'cfg(windows)'.dependencies]`. On the Linux CI runner cpal needs
-  ALSA's headers, which the jobs do not install. Keep the decision code it
-  feeds portable (a closure in `place.rs`), so Linux tests and the mutants
-  job still cover it (dasio#89).
+- `dstack-endpoint` brings cpal, which on Linux is built with ALSA's headers:
+  the CI's Linux jobs install `libasound2-dev`, and so must a Linux computer
+  that builds dasio (since 1.0.41, dasio#117).
 - `DeviceConfig`'s `arc_port`, `cmc_port`, `flows_port` and `process_id` are
   plain `u16` with serde defaults: "absent" is visible only in the TOML
   text. `place::device_config` reads the table for that.

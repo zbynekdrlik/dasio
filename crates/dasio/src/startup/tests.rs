@@ -197,8 +197,8 @@ fn a_restart_within_the_window_only_prolongs_it() {
     assert_eq!(split.tick(s(400), [3]).ended, Some([3]));
 }
 
-/// The Windows glue that feeds the split (read as text: it is not built
-/// on Linux). A Windows checkout has CRLF lines.
+/// The glue that feeds the split, read as text (run.rs is not built on
+/// Linux). A Windows checkout has CRLF lines.
 fn glue(src: &str) -> String {
     src.replace("\r\n", "\n")
 }

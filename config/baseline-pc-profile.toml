@@ -205,6 +205,13 @@ absent_ok = true
 why = "not needed on a dasio PC (FOH 4.11, dsg 15.11.2026, dasio#120)"
 
 [[registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\RasMan'
+name = "Start"
+dword = 4
+absent_ok = true
+why = "Windows' VPN service begins at a click on the quick settings (network, sound), and each beginning stops the Dante card, up to 8 ms: 5 of 5 on songs-snv, 0 of 4 clicks with it off (1.1.2027, dasio#396); a PC that dials a VPN by Windows itself needs its own entry"
+
+[[registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\{active_scheme}\54533251-82be-4824-96c1-47b60b740d00\893dee8e-2bef-41e0-89c6-b55d0929964c'
 name = "ACSettingIndex"
 dword = 100

@@ -91,7 +91,7 @@ fn the_look_runs_every_250_ms_as_dstack_asks() {
     assert_eq!(KEEP_EVERY, Duration::from_millis(250));
 }
 
-/// The bridge instance's glue (Windows only, so read as text here).
+/// The bridge instance's glue, read as text.
 const RUN_BRIDGE: &str = include_str!("../run_bridge.rs");
 
 fn at(needle: &str) -> usize {

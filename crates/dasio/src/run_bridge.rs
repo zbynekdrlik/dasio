@@ -1,11 +1,12 @@
-//! `dasio run` for a bridge instance on Windows (dasio#106, the owner's
-//! decision of 13.11.2026 on dstack#243): the instance's Dante device on
-//! its own address, its pump running dstack-asio's [`DanteSide`], and a
-//! local ASIO driver (e.g. Waves SoundGrid's virtual soundcard) opened as a
-//! host by a [`Runner`] over [`WinDevice`] on its own thread, whose every
-//! open builds the driver's [`AsioSide`] with [`Bridge::asio_side`]. The
-//! clock crossing each way is dstack's (dlink::bridge's FIFO and ASRC
-//! player at the app buffer, dstack#247).
+//! A bridge instance (dasio#106, the owner's decision of 13.11.2026 on
+//! dstack#243): the instance's Dante device on its own address, its pump
+//! running dstack-asio's [`DanteSide`], and a local sound device run by a
+//! [`Runner`] on its own thread, whose every open builds the driver's
+//! [`AsioSide`] with [`Bridge::asio_side`]. `dasio run` gives it a local
+//! ASIO driver on Windows (e.g. Waves SoundGrid's virtual soundcard);
+//! another program its own [`Device`], on Linux too (dasio#117). The clock
+//! crossing each way is dstack's (dlink::bridge's FIFO and ASRC player at
+//! the app buffer, dstack#247).
 //!
 //! Thin glue: the config's decisions are [`crate::kind`], the tray's line
 //! [`crate::app_status::bridge_json`]. No shared memory and no DAW: the
@@ -73,8 +74,7 @@ use dstack::host::{self, Signals, Stopped};
 use dstack::media::tx::{TxFill, TxFillStats};
 use dstack::stream::{self, Map, Pump, PumpStats, Timing};
 use dstack_asio::bridge::{BlockAge, Bridge, Seed, UnderrunWatch};
-use dstack_asio::win::WinDevice;
-use dstack_asio::{Channels, MakeProcess, Opened, Process, Reason, Runner, Status};
+use dstack_asio::{Channels, Device, MakeProcess, Opened, Process, Reason, Runner, Status};
 use tracing::{error, info, warn};
 
 use crate::app_status::BridgeFacts;
@@ -82,9 +82,8 @@ use crate::asrc_seed::{self, Keeper};
 use crate::gains::{self, Gained, Live, Table};
 use crate::kind::BridgeConfig;
 use crate::logfile::{COUNTS_EVERY, Every, STATUS_EVERY};
+use crate::pc::{self, ProfileWatch, StopEvent, place_helpers, start_device};
 use crate::rig;
-use crate::run::profile::ProfileWatch;
-use crate::run::{StopEvent, place_helpers, start_device};
 
 mod counts;
 
@@ -99,28 +98,40 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The bridge instance being run: its number and its folder (its
-/// config's, where the ASRC seed file lives).
+/// The bridge instance being run.
 pub struct Instance<'a> {
     /// The instance number (`dasio-N`).
     pub number: u32,
-    /// The instance's folder.
+    /// The instance's folder (its config's, where the ASRC seed file
+    /// lives).
     pub dir: &'a Path,
+    /// The device's address.
+    pub ip: std::net::Ipv4Addr,
+    /// Where the media clock comes from.
+    pub clock: host::ClockSource,
+    /// The service's flags.
+    pub tuning: crate::Tuning,
 }
 
 /// Runs bridge instance `at` (its `[bridge]` table `bridge`, its device
-/// config `cfg`) on `ip` with the media clock from `clock` until Ctrl+C,
-/// the instance's stop event, `stop_asked` or the device's end.
-pub fn run(
+/// config `cfg`, both of [`crate::start::device_config`]) until Ctrl+C,
+/// the instance's stop event, `stop_asked` or the device's end. The local
+/// sound device is what `sound` makes, on the thread that runs it: an ASIO
+/// driver on a dasio PC, a program's own elsewhere.
+pub fn run<D: Device + 'static>(
     at: Instance<'_>,
     bridge: BridgeConfig,
+    sound: impl FnOnce() -> D + Send + 'static,
     cfg: dstack::device::DeviceConfig,
-    ip: std::net::Ipv4Addr,
-    clock: host::ClockSource,
-    tuning: crate::Tuning,
     stop_asked: Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let instance = at.number;
+    let Instance {
+        number: instance,
+        dir,
+        ip,
+        clock,
+        tuning,
+    } = at;
     // The map against the device's channels before the device starts.
     let spec = bridge.spec(&cfg)?;
     let channels = bridge.channels();
@@ -138,7 +149,7 @@ pub fn run(
     // The gains before the driver's first open: the subscriptions are
     // known from the device's state by now.
     let levels = Arc::new(Mutex::new(start_gains(
-        at.dir,
+        dir,
         &media,
         cfg.rx.len(),
         cfg.tx.len(),
@@ -148,7 +159,7 @@ pub fn run(
     media.attach_engine(Arc::clone(&stats));
     let mut b = Bridge::new(spec).map_err(|e| format!("the bridge: {e}"))?;
     // The ASRC seed before the driver's first open (dstack v0.6.172).
-    let seed_path = asrc_seed::path(at.dir, &bridge.driver);
+    let seed_path = asrc_seed::path(dir, &bridge.driver);
     let mut keeper = seed_bridge(&mut b, &seed_path);
     // Before Pump::new, which would claim the RX rings itself.
     pull_to_driver(&mut b, &media, timing.playout, cfg.sample_rate)?;
@@ -191,6 +202,7 @@ pub fn run(
     // handover needs the pump to take it, the from-ASIO one the TX thread.
     let runner_stop = Arc::new(AtomicBool::new(false));
     let (runner, status) = match spawn_runner(
+        sound,
         bridge.driver.clone(),
         channels,
         Arc::clone(&shared),
@@ -249,16 +261,16 @@ pub fn run(
     // The gains over the rig-service contract (dasio#392), with rig.toml
     // only; without it, or with one that cannot be used, the bridge plays on.
     let one_write = Arc::new(Mutex::new(()));
-    let api = rig::windows::Bridge {
+    let api = rig::serve::Bridge {
         live: Arc::clone(&levels),
         runner: Arc::clone(&status),
         driver: bridge.driver.clone(),
         cfg: cfg.clone(),
-        dir: at.dir.to_path_buf(),
+        dir: dir.to_path_buf(),
         names: Mutex::default(),
         one: Arc::clone(&one_write),
     };
-    match rig::windows::start(at.dir, api) {
+    match rig::serve::start(dir, api) {
         Ok(None) => {}
         Ok(Some(addr)) => info!(%addr, "the rig-service API serves the bridge's gains (dasio#392)"),
         Err(why) => warn!(%why, "the rig-service API is off (dasio#392)"),
@@ -283,7 +295,7 @@ pub fn run(
     let mut save = Every::new(asrc_seed::SAVE_EVERY, start, false);
     // The read of the gains file (dasio#294).
     let mut read_gains = Every::new(gains::READ_EVERY, start, false);
-    let gains_path = at.dir.join(gains::FILE);
+    let gains_path = dir.join(gains::FILE);
     // The underrun counts at the last counts tick (dstack v0.6.173).
     let mut underruns = UnderrunWatch::new();
     let profile = ProfileWatch::new(own);
@@ -506,7 +518,7 @@ impl FactsFrom {
                     u32::MAX => None,
                     n => Some(n),
                 },
-                crate::run::tx_path(*kernel_tx),
+                pc::tx_path(*kernel_tx),
                 age.report(),
             )
         }
@@ -532,7 +544,7 @@ fn device_end(
     // dasio's NDIS filter came unbound from the adapter: no silent
     // UDP fallback (dasio#125); the SCM restarts the device, whose
     // start checks the binding again.
-    if kernel_tx && crate::kernel_tx::windows::unbound() {
+    if kernel_tx && pc::filter_gone() {
         let e = "dasio's NDIS filter is no longer bound to the device's adapter: the device ends (dasio does not run without it)".to_string();
         error!(why = %e, "the device ends");
         return Some(e);
@@ -755,11 +767,12 @@ fn stop_device(stop: &AtomicBool, pump: JoinHandle<()>, device: host::Host) {
     }
 }
 
-/// The runner's thread `asio-bridge`: a [`WinDevice`] made there (its COM
-/// STA lives on that thread), a [`Runner`] of `driver` with `channels`
+/// The runner's thread `asio-bridge`: the local sound device, made there
+/// by `sound` (an ASIO driver's COM STA lives on that thread), a [`Runner`] of `driver` with `channels`
 /// whose every open builds the driver's side from `bridge` at the gains of
 /// `gain` (dasio#294), looping until `stop`. Returns the thread and the runner's status.
-fn spawn_runner(
+fn spawn_runner<D: Device + 'static>(
+    sound: impl FnOnce() -> D + Send + 'static,
     driver: String,
     channels: Channels,
     bridge: Arc<Mutex<Bridge>>,
@@ -776,7 +789,7 @@ fn spawn_runner(
                 let side = Gained::new(side, Arc::clone(&gain), opened.rate as u32);
                 Ok(Box::new(side) as Box<dyn Process>)
             });
-            let runner = Runner::new(WinDevice::new(), &driver, channels, make);
+            let runner = Runner::new(sound(), &driver, channels, make);
             // The start gave up waiting: no runner (rx is gone).
             if tx.send(runner.status()).is_err() {
                 return;

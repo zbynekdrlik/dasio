@@ -1,4 +1,4 @@
-//! The Windows glue of the bridge's rig service (dasio#392): dstack's
+//! The server of the bridge's rig service (dasio#392): dstack's
 //! shared contract server over [`crate::rig`]. Its thread is one of the
 //! process's helper threads (the placer keeps it off the sound's CPUs).
 

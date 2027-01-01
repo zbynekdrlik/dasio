@@ -1,3 +1,9 @@
+# The whole-instance test has ports of its own in its config: the mutation job
+# tests two mutants at once, and the second one to start would fail on the
+# first one's ports, which counts as a caught mutant. `cargo test` runs it.
+[profile.default]
+default-filter = "not binary(bridge_instance)"
+
 # The bench binary's tests time the pump's work per block and assert on
 # it (bench_bridge.rs, dasio#107): under nextest (the mutation job) each
 # runs alone, as the binary's own mutex makes them under libtest, so no

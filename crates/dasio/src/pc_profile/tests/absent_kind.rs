@@ -772,3 +772,20 @@ fn the_baselines_edge_entry_allows_its_uninstall_first() {
         1
     );
 }
+
+/// Windows begins its VPN service when somebody opens the quick settings at
+/// the clock, and each beginning stops the Dante card for up to 8 ms
+/// (songs-snv, 1.1.2027: 5 of 5, none with the service off, dasio#396). No
+/// dasio PC dials a VPN by it.
+#[test]
+fn the_baseline_keeps_windows_vpn_service_from_starting() {
+    let b = baseline().unwrap();
+    let vpn: Vec<_> = b
+        .registry
+        .iter()
+        .filter(|e| e.key.to_ascii_lowercase().ends_with(r"\services\rasman"))
+        .collect();
+    assert_eq!(vpn.len(), 1);
+    assert_eq!((vpn[0].name.as_str(), vpn[0].dword), ("Start", Some(4)));
+    assert!(vpn[0].absent_ok && !vpn[0].check_only);
+}
