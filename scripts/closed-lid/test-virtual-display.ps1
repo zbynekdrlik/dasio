@@ -3,8 +3,10 @@
 # show it at the rate that was set, once, and nothing of it while it is off.
 # Installs a driver and a certificate on the PC it runs on: for CI's runner.
 $ErrorActionPreference = 'Stop'
-$hz = 165
-& (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz $hz
+# The mode it takes when none is asked for: the LED wall had 59.8 pictures a
+# second at 240 Hz and 57.5 at 165 (songs-snv, 1.1.2027).
+$hz = 240
+& (Join-Path $PSScriptRoot 'virtual-display.ps1')
 . (Join-Path $PSScriptRoot 'closed-lid.ps1') -FunctionsOnly
 Add-Native
 $name = 'Virtual Display Driver'
@@ -33,11 +35,11 @@ foreach ($round in 1, 2) {
     Test-That "round $round`: off, gone" ($why -eq '' -and @(Wait-Ours 0).Count -eq 0) "why '$why', $(& $all)"
 }
 # A second install over the first one keeps one device and its state.
-& (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz 240
+& (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz 165
 Test-That 'installed again: still off' (@(Wait-Ours 0).Count -eq 0) (& $all)
 $why = Set-Plugged $true
 $shown = @(Wait-Ours 1)
-Test-That 'installed again: one display at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 240) -lt 0.5) "why '$why', $(& $all)"
+Test-That 'installed again: one display at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 165) -lt 0.5) "why '$why', $(& $all)"
 $why = Set-Plugged $true
 Test-That 'on twice is no failure' ($why -eq '' -and @(Wait-Ours 1).Count -eq 1) "why '$why', $(& $all)"
 # Installed over one that is on: off, and the next switching on has the new mode.
