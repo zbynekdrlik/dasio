@@ -62,8 +62,7 @@ $key = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty -Path $key -Name VDDPATH -Value $dir
 
-# The device, as Microsoft's devcon makes one, but switched off from the start
-# (CONFIGFLAG_DISABLED): no display appears while the lid is open.
+# The device, as Microsoft's devcon makes one.
 Add-Type -Namespace ClosedLid -Name Install -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)]
 public struct DevInfo { public int Size; public Guid Class; public uint Inst; public IntPtr Reserved; }
@@ -82,8 +81,8 @@ static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr window, string hard
 static void Check(bool good, string what) {
     if (!good) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), what + ": Windows error " + Marshal.GetLastWin32Error());
 }
-public static void CreateDisabled(string hardwareId) {
-    const uint GenerateId = 1, HardwareId = 1, ConfigFlags = 10, Register = 0x19;
+public static void Create(string hardwareId) {
+    const uint GenerateId = 1, HardwareId = 1, Register = 0x19;
     var display = new Guid("4d36e968-e325-11ce-bfc1-08002be10318");
     IntPtr set = SetupDiCreateDeviceInfoList(ref display, IntPtr.Zero);
     Check(set != new IntPtr(-1), "SetupDiCreateDeviceInfoList");
@@ -93,7 +92,6 @@ public static void CreateDisabled(string hardwareId) {
         Check(SetupDiCreateDeviceInfoW(set, "Display", ref display, null, IntPtr.Zero, GenerateId, ref dev), "SetupDiCreateDeviceInfo");
         byte[] id = System.Text.Encoding.Unicode.GetBytes(hardwareId + "\0\0");
         Check(SetupDiSetDeviceRegistryPropertyW(set, ref dev, HardwareId, id, (uint)id.Length), "the hardware id");
-        Check(SetupDiSetDeviceRegistryPropertyW(set, ref dev, ConfigFlags, BitConverter.GetBytes(1u), 4), "switched off");
         Check(SetupDiCallClassInstaller(Register, set, ref dev), "DIF_REGISTERDEVICE");
     } finally { SetupDiDestroyDeviceInfoList(set); }
 }
@@ -112,7 +110,8 @@ function Get-Device {
 $devices = @(Get-Device)
 if ($devices.Count -gt 1) { throw "more than one virtual display device: $($devices -join ', ')" }
 $new = $devices.Count -eq 0
-if ($new) { [ClosedLid.Install]::CreateDisabled($hardwareId) }
+$wasOn = -not $new -and (Get-PnpDevice -InstanceId $devices[0]).Problem -ne 'CM_PROB_DISABLED'
+if ($new) { [ClosedLid.Install]::Create($hardwareId) }
 try { $restart = [ClosedLid.Install]::Update($hardwareId, $inf) } catch {
     # A device without a driver is no display: it goes again.
     if ($new) { foreach ($d in @(Get-Device)) { & $pnputil /remove-device $d | Out-Null } }
@@ -120,10 +119,10 @@ try { $restart = [ClosedLid.Install]::Update($hardwareId, $inf) } catch {
 }
 $device = @(Get-Device)
 if ($device.Count -ne 1) { throw "no virtual display device after the install: $($device -join ', ')" }
-$state = Get-PnpDevice -InstanceId $device[0]
-# One that is on reads the new settings only when it starts again.
-if ($state.Problem -ne 'CM_PROB_DISABLED') {
-    & $pnputil /restart-device $device[0] | Out-Null
-    if ($LASTEXITCODE) { throw "pnputil answered $LASTEXITCODE to a restart of $($device[0])" }
-}
-"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $(if ($state.Problem -eq 'CM_PROB_DISABLED') { 'switched off (closed-lid.ps1 -Install is its watch)' } else { 'on' })$(if ($restart) { '; Windows wants a restart' })"
+# Windows switches a device on when it gives it its driver, also one that was
+# off, so the display shows for a moment. It is left as it was: off, or on
+# with the new settings, which the driver reads only when its device starts.
+$act = if ($wasOn) { '/restart-device' } else { '/disable-device' }
+& $pnputil $act $device[0] | Out-Null
+if ($LASTEXITCODE) { throw "pnputil answered $LASTEXITCODE to $act $($device[0])" }
+"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $(if ($wasOn) { 'on, as it was' } else { 'switched off (closed-lid.ps1 -Install is its watch)' })$(if ($restart) { '; Windows wants a restart' })"
