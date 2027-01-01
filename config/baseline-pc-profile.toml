@@ -683,6 +683,12 @@ dword = 4
 absent_ok = true
 why = "a board/GPU vendor's background service, off where it exists (FOH 5.11.2026, owner: one less thief for the DAWs and dasio, dasio#1, dasio#26)"
 
+[[registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot'
+name = "LimitSecureBootRequiredServiceData"
+dword = 1
+why = "wininit's census of Secure Boot, 5 minutes after each start, reads the firmware's variables: on songs-snv the USB controllers stood 6.8 ms and every flow lost 144 samples (1.1.2027, at two starts; nothing at the next one, with this value). Microsoft's pages do not name the value, it is read in wininit.exe of build 26100. Secure Boot is off on a dasio PC (dasio#396; its task: dasio#388)"
+
 [[process]]
 exe = "dsync.exe"
 affinity = "{system}"

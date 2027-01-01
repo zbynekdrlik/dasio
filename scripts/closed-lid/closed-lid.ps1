@@ -96,8 +96,8 @@ function Test-Shown([string[]]$Attached) {
 
 # Switches the virtual display's device on or off. $Switch asks Windows for it
 # and returns '' or what it answered, $Problem reads the device's problem after
-# that. Only that counts: with the lid closed Windows takes the order to switch
-# off its only display and keeps it for its next start (songs-snv, 1.1.2027).
+# that. Only that counts: Windows may take an order and keep it for its next
+# start (pnputil's, to switch off the only display: songs-snv, 1.1.2027).
 # Returns '' or why the device is not as it was asked for.
 function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch, [scriptblock]$Problem) {
     if (-not $Device) { return 'no virtual display on this PC (virtual-display.ps1 installs it)' }

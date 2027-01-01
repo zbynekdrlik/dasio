@@ -55,4 +55,5 @@ paths:
   PC.** List the tasks with their `LastRunTime` (`Get-ScheduledTask | Get-ScheduledTaskInfo`), take the one of that second, start it by
   hand 20 times and compare the seconds with it and without it in dcontroller's history (`max_us`, `step=1`). So was
   `\Microsoft\Windows\PI\Secure-Boot-Update` found on songs-snv (dasio#388, 30.12.2026: 6.9 ms in 4 of 24 runs; FOH, mbc and
-  soundgrid-pp show nothing at theirs).
+  soundgrid-pp show nothing at theirs). 5 min 9 s after each start and in no task list: `wininit.exe`'s census of Secure Boot
+  (dasio#396, the baseline's `LimitSecureBootRequiredServiceData`).
