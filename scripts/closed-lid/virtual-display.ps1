@@ -4,15 +4,19 @@
 # to half its pictures on a display of 60 Hz; RustDesk's own virtual one
 # (usbmmidd) has 60 Hz compiled in.
 #   virtual-display.ps1 [-Width 2560] [-Height 1440] [-Hz 165]
+# It needs the closed-lid.ps1 of the same version beside it.
 # Run elevated, once per PC and again for another mode or a newer driver. The
-# display is one device. It is always left switched off: the watch switches it
-# on within seconds where no screen is. It stays as it is over a restart of
-# Windows.
+# display is one device. It is left switched off where a screen is (the watch
+# switches it on within seconds where none is), and on where none is. It stays
+# as it is over a restart of Windows.
 # Driver: VirtualDrivers/Virtual-Display-Driver (MIT), from its release on
 # GitHub, signed by the SignPath Foundation. Its settings hold this one mode,
 # so Windows has no other to choose.
 param([ValidateRange(640, 7680)][int]$Width = 2560, [ValidateRange(480, 4320)][int]$Height = 1440, [ValidateRange(24, 500)][int]$Hz = 165)
 $ErrorActionPreference = 'Stop'
+# Asked first: without it a driver would be installed and then left switched on.
+$watch = Join-Path $PSScriptRoot 'closed-lid.ps1'
+if (-not (Select-String -LiteralPath $watch -Pattern '^function Get-Leave\b' -Quiet)) { throw "$watch is another version than this script; nothing changed" }
 $release = '26.12.3'
 $url = "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/$release/VirtualDisplayDriver-x64.Driver.Only.zip"
 $sha256 = '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066'
@@ -127,7 +131,24 @@ if ($device.Count -ne 1) { throw "no virtual display device after the install: $
 # Windows switches a device on when it gives it its driver, also one that was
 # off, so the display shows for a moment. Off and on again is also how the
 # driver comes to read new settings.
-& $pnputil /disable-device $device[0] | Out-Null
-if ($LASTEXITCODE -eq 3010) { throw "$($device[0]) is installed and on: Windows wants a restart to switch it off" }
-if ($LASTEXITCODE) { throw "$($device[0]) is installed and on: pnputil answered $LASTEXITCODE to switching it off" }
-"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, switched off (closed-lid.ps1 -Install is its watch)$(if ($restart) { '; Windows wants a restart' })"
+# Where it is the only display (the lid is closed) it stays on: Windows does
+# not switch that one off, it only keeps the order for its next start.
+$left = & {
+    . $watch -FunctionsOnly
+    Add-Native
+    # Looks for 10 s at most until Windows shows the new display: it may
+    # change what it shows beside it then.
+    $until = (Get-Date).AddSeconds(10)
+    do {
+        Start-Sleep -Milliseconds 500
+        $displays = @(ConvertTo-Display @([ClosedLid.Native]::Attached()))
+    } while (-not @($displays | Where-Object { Test-Ours $_.Name }).Count -and (Get-Date) -lt $until)
+    $problem = [string](Get-PnpDevice -InstanceId $device[0]).Problem
+    $leave = Get-Leave $displays $problem
+    if (-not $leave) { throw "the virtual display is installed, but Windows does not show it$(if ($restart) { ': it wants a restart first' }) ($problem, attached: $(Format-Displays $displays))" }
+    if ($leave -eq 'on') { return 'left on, no screen is there; a mode other than before comes with its next switching on' }
+    $why = Set-Plugged $false
+    if ($why) { throw "the virtual display is installed but not switched off: $why" }
+    'switched off'
+}
+"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $left (closed-lid.ps1 -Install is its watch)$(if ($restart) { '; Windows wants a restart' })"

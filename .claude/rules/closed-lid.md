@@ -10,7 +10,7 @@ paths:
   start-up window, Ableton's windows stay blank over remote control.
 - Two scripts, both elevated as the logged-in user. First
   `virtual-display.ps1 [-Width 2560 -Height 1440 -Hz 165]`: the display as one
-  device (`Root\MttVDD`), left switched off. Then `closed-lid.ps1 -Install`: a
+  device (`Root\MttVDD`), left switched off where a screen is, on where none is. Then `closed-lid.ps1 -Install`: a
   logon task switches that device on while no display is attached, or only a
   panel that Windows forces, and off once a real one is. Log:
   `C:\Program Files\dasio\closed-lid\closed-lid.log`.
@@ -27,19 +27,26 @@ paths:
   starts. The device's state survives a restart of Windows. Its pipe
   (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
   not used: a reload through it crashes the driver (its issue 545).
+- What the first starts with a closed lid showed (songs-snv, 1.1.2027): Windows never switches off its
+  only display, it keeps the order for its next start and calls every later one done (`pnputil`: 3010, then 50).
+  And `pnputil` cannot switch on a device that was off when Windows started (1167, "not connected");
+  `Enable-PnpDevice` can. So the watch uses the PnpDevice cmdlets and believes only the device's state.
+  The CI cannot test either: its Windows always has a screen and is never restarted. After a change here
+  restart a PC whose lid is closed, with the display off before.
+  The lid's sensor can be asked: `PowerSettingRegisterNotification` with the GUID of the lid switch answers at once (0 = closed).
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). With AMD's newer driver
   the panel stays attached with its lid closed although no monitor answers
   (songs-snv since 19.12.2026, mbc since 23.12.2026). On mbc Windows forces
   it: `QueryDisplayConfig` target status 0x11, FORCED_AVAILABILITY_SYSTEM
-  (songs-snv: not read yet). The desktop draws there (on songs-snv Resolume
+  (songs-snv: forced too, 1.1.2027). The desktop draws there (on songs-snv Resolume
   too), but it has no vertical blank, so Ableton's window stays black
   (dasio#360). The watch counts a forced panel as none; when Windows does not
   say, a look decides nothing (the log says so). Do not ask for a monitor
   device instead. Out of the virtual display only after a real one stayed
   30 s. Every plug-in is out-then-in, so a display that is on and shows
-  nothing starts anew; a plug-in that shows nothing is tried again after
+  nothing starts anew (not when Windows keeps the "out" for its next start); a plug-in that shows nothing is tried again after
   10 min (3 at most, until a display shows), and one Windows refuses after
   1 min, then every 10 min.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs

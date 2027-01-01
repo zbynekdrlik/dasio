@@ -33,11 +33,11 @@ foreach ($round in 1, 2) {
     Test-That "round $round`: off, gone" ($why -eq '' -and @(Wait-Ours 0).Count -eq 0) "why '$why', $(& $all)"
 }
 # A second install over the first one keeps one device and its state.
-& (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 1920 -Height 1080 -Hz 120
+& (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz 240
 Test-That 'installed again: still off' (@(Wait-Ours 0).Count -eq 0) (& $all)
 $why = Set-Plugged $true
 $shown = @(Wait-Ours 1)
-Test-That 'installed again: one display at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 120) -lt 0.5) "why '$why', $(& $all)"
+Test-That 'installed again: one display at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 240) -lt 0.5) "why '$why', $(& $all)"
 $why = Set-Plugged $true
 Test-That 'on twice is no failure' ($why -eq '' -and @(Wait-Ours 1).Count -eq 1) "why '$why', $(& $all)"
 # Installed over one that is on: off, and the next switching on has the new mode.

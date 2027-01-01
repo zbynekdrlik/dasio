@@ -65,10 +65,24 @@ function Format-Displays([object[]]$Displays) {
     }) -join ', '
 }
 
-# What the attached displays (their adapters' names) ask for: 'in' with no
-# real one and not ours, 'out' with ours beside a real one, '' otherwise.
+# The real displays among the attached ones (their adapters' names).
+function Get-Real([string[]]$Attached) {
+    return @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
+}
+# How virtual-display.ps1 leaves the display it installed: 'off' beside a real
+# one, 'on' without one, '' where its device has a problem (its driver did not
+# start) or Windows shows neither (this session sees no display). One of which Windows did not say whether it
+# only forces it is no real one here: the watch takes ours out once it does.
+function Get-Leave([object[]]$Displays, [string]$Problem) {
+    if ($Problem -ne 'CM_PROB_NONE') { return '' }
+    if (-not (Test-Unknown $Displays) -and @(Get-Real @(Select-Shown $Displays)).Count) { return 'off' }
+    if (@($Displays | Where-Object { $_ -and (Test-Ours $_.Name) }).Count) { return 'on' }
+    return ''
+}
+# What the attached displays ask for: 'in' with no real one and not ours,
+# 'out' with ours beside a real one, '' otherwise.
 function Get-Step([string[]]$Attached) {
-    $real = @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
+    $real = @(Get-Real $Attached)
     $virtual = @($Attached | Where-Object { $_ -and (Test-Ours $_) })
     if ($real.Count -eq 0 -and $virtual.Count -eq 0) { return 'in' }
     if ($real.Count -gt 0 -and $virtual.Count -gt 0) { return 'out' }
@@ -80,16 +94,17 @@ function Test-Shown([string[]]$Attached) {
     return [bool]@($Attached | Where-Object { $_ -and -not (Test-StandIn $_) }).Count
 }
 
-# Switches the virtual display's device on or off. $Switch does it and returns
-# pnputil's exit code. Returns '' or why it failed.
-function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch) {
+# Switches the virtual display's device on or off. $Switch asks Windows for it
+# and returns '' or what it answered, $Problem reads the device's problem after
+# that. Only that counts: with the lid closed Windows takes the order to switch
+# off its only display and keeps it for its next start (songs-snv, 1.1.2027).
+# Returns '' or why the device is not as it was asked for.
+function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch, [scriptblock]$Problem) {
     if (-not $Device) { return 'no virtual display on this PC (virtual-display.ps1 installs it)' }
-    $e = & $Switch $Device $On
-    # 50: the device is switched so already.
-    if ($e -eq 0 -or $e -eq 50) { return '' }
-    # 3010: written, but it happens only at the next start of Windows.
-    if ($e -eq 3010) { return "Windows wants a restart to switch $Device" }
-    return "pnputil answered $e for $Device"
+    $said = & $Switch $Device $On
+    $is = try { [string](& $Problem $Device) } catch { "unreadable: $($_.Exception.Message)" }
+    if ($is -eq $(if ($On) { 'CM_PROB_NONE' } else { 'CM_PROB_DISABLED' })) { return '' }
+    return "$Device is not $(if ($On) { 'on' } else { 'off' }) ($is): $(if ($said) { $said } else { 'Windows gave no reason, it may keep the order for its next start' })"
 }
 # The device virtual-display.ps1 made, by its hardware id; '' without one or
 # while it has no driver.
@@ -101,8 +116,16 @@ function Get-VirtualDevice {
 function Set-Plugged([bool]$On) {
     return Set-Virtual $On (Get-VirtualDevice) {
         param($device, $on)
-        & (Join-Path ([Environment]::SystemDirectory) 'pnputil.exe') $(if ($on) { '/enable-device' } else { '/disable-device' }) $device | Out-Null
-        $LASTEXITCODE
+        # Never pnputil: a device that was off when Windows started is "not
+        # connected" to it (1167), and it switches nothing.
+        try {
+            if ($on) { Enable-PnpDevice -InstanceId $device -Confirm:$false -ErrorAction Stop | Out-Null }
+            else { Disable-PnpDevice -InstanceId $device -Confirm:$false -ErrorAction Stop | Out-Null }
+            ''
+        } catch { $_.Exception.Message.Trim() }
+    } {
+        param($device)
+        (Get-PnpDevice -InstanceId $device).Problem
     }
 }
 # One pass of the watch. $State holds want, seen (looks in a row),
@@ -153,7 +176,8 @@ function Complete-Plug([hashtable]$State, [string]$Act, [string]$Why, [datetime]
 }
 # Plugs for one action of the watch. An 'in' takes the display out first:
 # one that is on and shows nothing (turned off in Windows' settings, a driver
-# that hangs) comes back only as a new start of its device.
+# that hangs) comes back only as a new start of its device. Where Windows
+# refuses that, switching on is tried all the same.
 # $Set plugs in ($true) or out ($false) and returns '' or why it failed.
 # Returns why the action failed ('' when it went through) and the log text of
 # the take-out.
@@ -316,12 +340,12 @@ if ($Remove) {
     # The virtual display goes only when a real one is there: with the lid
     # closed it stays, or the apps would draw nothing again.
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Unplug
-    if ($LASTEXITCODE) { Write-Warning "the virtual display could not be checked (exit $LASTEXITCODE); see $log" }
+    if ($LASTEXITCODE) { Write-Warning "the virtual display was not taken out (exit $LASTEXITCODE); see $log" }
     if ($registered) { Unregister-ScheduledTask -TaskName $task -Confirm:$false }
     "removed: $task (the script stays in $(Split-Path $PSCommandPath))"
     $device = Get-VirtualDevice
     if ($device -and (Get-PnpDevice -InstanceId $device).Problem -ne 'CM_PROB_DISABLED') {
-        Write-Warning "the virtual display stays on, also after a restart: there is no other. With a screen on: pnputil /disable-device $device"
+        Write-Warning "the virtual display is still on: there is no other, or Windows did not switch it off ($log). With a screen on: Disable-PnpDevice -InstanceId '$device'"
     }
     return
 }
