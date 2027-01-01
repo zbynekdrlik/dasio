@@ -324,6 +324,25 @@ fn the_baseline_keeps_the_secure_boot_task_off_every_pc() {
     assert!(b.absent.iter().any(|e| e.target() == Some(task)));
 }
 
+/// Its brother in `wininit.exe`: a census of Secure Boot five minutes after
+/// each start reads the firmware's variables and held the USB controllers of
+/// songs-snv for 6.8 ms, 144 samples of every flow (dasio#396, 1.1.2027).
+#[test]
+fn the_baseline_switches_windows_secure_boot_census_off() {
+    let b = baseline().unwrap();
+    let census: Vec<_> = b
+        .registry
+        .iter()
+        .filter(|e| e.name == "LimitSecureBootRequiredServiceData")
+        .collect();
+    assert_eq!(census.len(), 1);
+    assert_eq!(
+        census[0].key,
+        r"HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot"
+    );
+    assert_eq!(census[0].dword, Some(1));
+}
+
 #[test]
 fn the_baseline_keeps_edge_and_its_updater_off_every_pc() {
     let b = baseline().unwrap();
