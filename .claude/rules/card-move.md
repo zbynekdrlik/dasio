@@ -1,6 +1,6 @@
 ---
 paths:
-  - "scripts/dante-leg.ps1"
+  - "drivers/ndis-pacer/scripts/install.ps1"
   - "scripts/nic-driver-guard.ps1"
   - "crates/dasio/src/place.rs"
   - "crates/dasio/src/pc_profile/card_threads.rs"
