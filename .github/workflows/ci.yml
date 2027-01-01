@@ -59,6 +59,10 @@ jobs:
       - name: quit-live cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\test-quit-live.ps1
+      # quit-mixer.ps1 against fake mixers: ends with its child, stays (1, not killed), does not answer (1) (dasio#410).
+      - name: quit-mixer cases (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\test-quit-mixer.ps1
       - name: closed-lid cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\closed-lid\test-closed-lid.ps1
