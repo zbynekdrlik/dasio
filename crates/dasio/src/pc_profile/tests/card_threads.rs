@@ -145,6 +145,9 @@ fn a_netadaptercx_driver_names_the_library_in_its_file() {
     let file = [b"MZ\0".to_vec(), wide("NetAdapterCx"), vec![0; 9]].concat();
     assert!(names_netadaptercx(&file));
     assert!(!names_netadaptercx(&wide("NetAdapterC")));
+    assert!(!names_netadaptercx(&wide(
+        "NDIS.SYS, no NetAdapterC library"
+    )));
     assert!(!names_netadaptercx(b"NetAdapterCx"));
     assert!(!names_netadaptercx(&[]));
 }
