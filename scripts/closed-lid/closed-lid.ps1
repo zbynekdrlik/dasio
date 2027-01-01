@@ -65,10 +65,14 @@ function Format-Displays([object[]]$Displays) {
     }) -join ', '
 }
 
-# What the attached displays (their adapters' names) ask for: 'in' with no
-# real one and not ours, 'out' with ours beside a real one, '' otherwise.
+# The real displays among the attached ones (their adapters' names).
+function Get-Real([string[]]$Attached) {
+    return @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
+}
+# What the attached displays ask for: 'in' with no real one and not ours,
+# 'out' with ours beside a real one, '' otherwise.
 function Get-Step([string[]]$Attached) {
-    $real = @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
+    $real = @(Get-Real $Attached)
     $virtual = @($Attached | Where-Object { $_ -and (Test-Ours $_) })
     if ($real.Count -eq 0 -and $virtual.Count -eq 0) { return 'in' }
     if ($real.Count -gt 0 -and $virtual.Count -gt 0) { return 'out' }
@@ -81,14 +85,17 @@ function Test-Shown([string[]]$Attached) {
 }
 
 # Switches the virtual display's device on or off. $Switch does it and returns
-# pnputil's exit code. Returns '' or why it failed.
-function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch) {
+# pnputil's exit code, $IsOn says whether the device is on. Returns '' or why
+# it failed.
+function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch, [scriptblock]$IsOn) {
     if (-not $Device) { return 'no virtual display on this PC (virtual-display.ps1 installs it)' }
     $e = & $Switch $Device $On
-    # 50: the device is switched so already.
-    if ($e -eq 0 -or $e -eq 50) { return '' }
+    if ($e -eq 0) { return '' }
+    # 50: the device is switched so already, or a switch before this one waits
+    # for the next start of Windows and until then none goes through.
+    if ($e -eq 50 -and [bool](& $IsOn $Device) -eq $On) { return '' }
     # 3010: written, but it happens only at the next start of Windows.
-    if ($e -eq 3010) { return "Windows wants a restart to switch $Device" }
+    if ($e -eq 50 -or $e -eq 3010) { return "Windows wants a restart to switch $Device" }
     return "pnputil answered $e for $Device"
 }
 # The device virtual-display.ps1 made, by its hardware id; '' without one or
@@ -103,6 +110,9 @@ function Set-Plugged([bool]$On) {
         param($device, $on)
         & (Join-Path ([Environment]::SystemDirectory) 'pnputil.exe') $(if ($on) { '/enable-device' } else { '/disable-device' }) $device | Out-Null
         $LASTEXITCODE
+    } {
+        param($device)
+        (Get-PnpDevice -InstanceId $device).Problem -ne 'CM_PROB_DISABLED'
     }
 }
 # One pass of the watch. $State holds want, seen (looks in a row),

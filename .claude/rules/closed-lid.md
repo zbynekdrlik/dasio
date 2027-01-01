@@ -10,7 +10,7 @@ paths:
   start-up window, Ableton's windows stay blank over remote control.
 - Two scripts, both elevated as the logged-in user. First
   `virtual-display.ps1 [-Width 2560 -Height 1440 -Hz 165]`: the display as one
-  device (`Root\MttVDD`), left switched off. Then `closed-lid.ps1 -Install`: a
+  device (`Root\MttVDD`), left switched off where a screen is, on where none is. Then `closed-lid.ps1 -Install`: a
   logon task switches that device on while no display is attached, or only a
   panel that Windows forces, and off once a real one is. Log:
   `C:\Program Files\dasio\closed-lid\closed-lid.log`.
@@ -24,7 +24,11 @@ paths:
   a device on when it gives it its driver, also one that was off, so an
   install shows the display for a moment; `pnputil /enable-device` answers 50
   for a device that is on already; it reads its settings only when its device
-  starts. The device's state survives a restart of Windows. Its pipe
+  starts. Windows never switches off its only display: `pnputil` answers 3010, and after
+  that 50 to every switch until the next start of Windows (songs-snv, 1.1.2027, the first install with the
+  lid closed). 50 also means "switched so already", so the watch reads the device's state after it.
+  The lid's sensor can be asked: `PowerSettingRegisterNotification` with the GUID of the lid switch answers at once (0 = closed).
+  The device's state survives a restart of Windows. Its pipe
   (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
   not used: a reload through it crashes the driver (its issue 545).
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
