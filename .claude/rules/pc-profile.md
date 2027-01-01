@@ -206,6 +206,9 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   1.0.2 is installed there: `apply` keeps no old values. Without a login by itself it also needs its own `AutoAdminLogon` entry,
   with `check_only = true` (a site entry does not take that over from the baseline).
   Not held, since none of our five PCs has them (read 24.12.2026): a screen saver with a password, `InactivityTimeoutSecs`.
+- **Windows 11's Explorer waits up to 30 s for an idle PC before EACH program of the user's start list**: on a busy songs-snv a
+  program came 4 min 50 s after the logon. `{user}\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize`, dwords
+  `WaitForIdleState` 0 and `StartupDelayInMSec` 0 (site profile there since 1.1.2027): all there 17 s after the boot.
 - **A program that shows the mask "all CPUs" still runs only on the CPUs that are not reserved** (`ReservedCpuSets` holds 2-31 on
   FOH, so 0-1 are left), unless it has its own mask or asks for CPU sets. dstack's
   trial of dsend on CPUs 0-1 (24.12.2026) therefore changed nothing: it had been there before. Late wakes of such a program come from
