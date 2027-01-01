@@ -93,3 +93,4 @@
 - 30.12.2026: #162 (open again for one run), PR #394 (1.0.32): d555729 [red], 0345776 [green], and the review's case: a pump left asleep beside a long block is the environment's loss.
 - 30.12.2026: #392, PR #395 (1.0.33, merge 4820dd8): 10dca74 [red], 544ba97 [green]: the level difference first in the form; on the PP bridge since 31.12.2026, 06:11 CET. #392 closed.
 - 31.12.2026: #388 closed: no late packet at the songs PC at two marks (12 h apart) of the Secure Boot task that is gone.
+- 1.1.2027: #396, PR #397 (1.0.34, merge 0a379e6) and PR #398 (1.0.35, merge 397c54c): the filter's receive ends by time and rests, the PC check names a USB card that shares its CPU; on songs-snv (new USB card) since 03:04 CET, proven by a restart at 03:08.

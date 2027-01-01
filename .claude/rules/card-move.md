@@ -23,3 +23,5 @@ A PC keeps one network card (owner, 31.12.2026). When that card is exchanged (so
   - A PowerShell function named like an alias never runs (`Ren` ran `Rename-Item`): check the names with `Get-Alias`.
   - After a move that broke off, no card has the address: the way back must not ask which card has it, but which has the link.
   - A dry run that stops before the first change proves neither. 11 minutes without network, and somebody on site had to help.
+- **The old card goes off for the next start, not live**: a live card under a Realtek VLAN adapter is never disabled (it has crashed a PC). As SYSTEM set
+  bit 0 of `ConfigFlags` under `HKLM\SYSTEM\CurrentControlSet\Enum\<PnPDeviceID>` of the card and of its VLAN adapter; Windows starts neither next time.
