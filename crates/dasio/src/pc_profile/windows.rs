@@ -32,6 +32,7 @@ use windows_sys::Win32::System::Threading::{
 use super::absent::{self, AbsentEntry, Fallback, Removal, Step, Target};
 use super::{Action, Devices, ProcEntry, ProcState, Profile, Reader, Value, get_ini, set_ini};
 
+mod card_threads;
 pub mod console_user;
 mod device;
 mod exe;
@@ -365,6 +366,10 @@ impl Reader for Pc {
 
     fn links(&self) -> Result<Vec<super::Link>, String> {
         links::read()
+    }
+
+    fn card_threads(&self) -> Result<Option<super::card_threads::Card>, String> {
+        card_threads::read(self.nic_service.as_deref())
     }
 
     fn networks(

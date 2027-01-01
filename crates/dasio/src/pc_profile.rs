@@ -60,7 +60,9 @@
 //! ([`single_nic`], dasio#26); checked only, never applied.
 //!
 //! On every PC the check also reads the Dante leg's firewall, its VLAN and
-//! the LAN self-heal ([`networks`], dasio#298); warnings, never applied.
+//! the LAN self-heal ([`networks`], dasio#298), and whether the running
+//! filter raises a USB card's own threads ([`card_threads`], dasio#396);
+//! warnings, never applied.
 //!
 //! Besides, the service holds the services Windows turns back on by itself
 //! (UsoSvc, dasio#158; DoSvc, dasio#26) off before each check ([`hold`]).
@@ -78,6 +80,7 @@ use serde::Deserialize;
 pub mod absent;
 pub mod absent_hold;
 mod baseline;
+pub mod card_threads;
 pub mod device;
 pub mod device_keys;
 pub mod gpu_driver;
@@ -463,6 +466,10 @@ pub trait Reader {
     /// for `single_nic` ([`single_nic`], dasio#26); read only for a profile
     /// setting it.
     fn links(&self) -> Result<Vec<Link>, String>;
+    /// The Dante card's driver and what the running filter wants for the
+    /// card's own threads ([`card_threads`], dasio#396); `Ok(None)` without
+    /// the card or the filter. Read only for a profile naming the Dante NIC.
+    fn card_threads(&self) -> Result<Option<card_threads::Card>, String>;
     /// The networks of each Dante adapter dasio's installed instances run
     /// on ([`networks`], dasio#298), or why one is not known; `scan` =
     /// whether dstack's script, a process, is run.
@@ -1061,6 +1068,7 @@ pub fn check(p: &Profile, r: &dyn Reader) -> Vec<Problem> {
     out.extend(nic_restart::check(p, r));
     out.extend(reserved::check(p, r));
     out.extend(standby::check(p, r));
+    out.extend(card_threads::check(p, r));
     out.extend(hub::check(p, r));
     out.extend(single_nic::check(p, r));
     out.extend(networks::check(p, r));

@@ -27,9 +27,10 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use dstack::media::bypass::FrameSender;
 
 use super::{
-    DEVICE_PATH, HEADER, IOCTL_DASIO_KTX_STATUS, IOCTL_DASIO_TX_SEND, IOCTL_DASIO_TX_TAG_STATUS,
-    KtxStatus, MAX_FRAME, MAX_STATUS_FIELDS, MAX_STATUS_RECORDS, Relookup, StatusWatch, TAG_FIELDS,
-    TxRoute, below, inserts_tags, mark, pack, parse_status, parse_tagging, route, vlan_of,
+    DEVICE_PATH, HEADER, IOCTL_DASIO_KTX_STATUS, IOCTL_DASIO_RXD_STATUS, IOCTL_DASIO_TX_SEND,
+    IOCTL_DASIO_TX_TAG_STATUS, KtxStatus, MAX_FRAME, MAX_RXD_FIELDS, MAX_STATUS_FIELDS,
+    MAX_STATUS_RECORDS, Relookup, StatusWatch, TAG_FIELDS, TxRoute, below, inserts_tags, mark,
+    pack, parse_status, parse_tagging, route, vlan_of,
 };
 
 /// Set while the filter is found unbound from the device's adapter after
@@ -411,6 +412,21 @@ fn open_device() -> io::Result<HANDLE> {
         return Err(io::Error::last_os_error());
     }
     Ok(handle)
+}
+
+/// The filter's `DASIO_RXD_STATUS` records as they come; `Ok(None)` when
+/// there is no filter on this PC or it does not run.
+pub fn rxd_status() -> io::Result<Option<Vec<u8>>> {
+    let handle = match open_device() {
+        Ok(h) => h,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let len = MAX_STATUS_RECORDS * MAX_RXD_FIELDS * 8;
+    let reply = ask(handle, IOCTL_DASIO_RXD_STATUS, len);
+    // SAFETY: opened just above, closed once.
+    unsafe { CloseHandle(handle) };
+    reply.map(Some)
 }
 
 /// Where a device on `ip` would send now (`dasio tx-nic`, the installer's

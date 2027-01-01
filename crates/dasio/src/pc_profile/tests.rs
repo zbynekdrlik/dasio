@@ -5,6 +5,7 @@ use super::*;
 mod absent_caller;
 mod absent_hold;
 mod absent_kind;
+mod card_threads;
 mod cpu_share;
 mod device_guard;
 mod device_keys;
@@ -114,6 +115,10 @@ struct Pc {
     /// What `networks()` gives, and the `scan` of each call.
     networks: Vec<Result<super::networks::Networks, String>>,
     networks_reads: std::cell::RefCell<Vec<super::networks::Scan>>,
+    /// The Dante card and what the filter wants for its threads, or why it
+    /// is not known.
+    card: Option<super::card_threads::Card>,
+    card_err: Option<String>,
     /// How often `links()` was called.
     links_reads: std::cell::Cell<u32>,
 }
@@ -251,6 +256,12 @@ impl Reader for Pc {
         match &self.links_err {
             Some(e) => Err(e.clone()),
             None => Ok(self.links.clone()),
+        }
+    }
+    fn card_threads(&self) -> Result<Option<super::card_threads::Card>, String> {
+        match &self.card_err {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.card.clone()),
         }
     }
     fn networks(
