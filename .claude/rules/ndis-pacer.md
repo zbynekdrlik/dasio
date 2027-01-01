@@ -101,13 +101,12 @@ paths:
 
 ## Deferred receive (rxd)
 
-- `rxdDpc` indicates at most 64 NBLs a run (`RXD_SLICE`) and queues itself
-  again while more waits; one run at a time (`RxdRunning` under the Lock),
-  so slices go up in order even with no `RxdCpu` (dasio#27). Since then
-  `rxd.ps1 status` MaxBatch is at most 64 and DpcRuns counts slices.
-- The DPC glue has no unit test (NDIS types, kernel only). Verify a change
-  on dsg with rxd on: MaxBatch, DpcRuns rising, the longest DPC of
-  `dasiopacer.sys` (xperf/WPR), and dcontroller late 0 at its receivers.
+- `rxdDpc` (the core's `pacer_rxd_dpc`, host tests) ends a run by time, 100 us (`PACER_RXD_LIMIT`), and queues itself again behind the
+  CPU's other DPCs; TCP goes up 8 at a time, discovery one by one. A limit by count (64, until 1.0.34) was 12.4 ms on songs-snv: a
+  multicast discovery packet costs Windows about 0.2 ms there (each listener, each with the firewall's check), and the USB Dante card's
+  DPCs on the same CPU waited (kernel trace, 1.1.2027, dasio#396). `rxd.ps1 status` `LongestRun` (100 ns units, since the filter was attached).
+- So `RxdCpu` is never the CPU of the Dante card's interrupts. A PCIe card stays where RSS puts it; a USB card's wander over the
+  system CPUs until the power plan fixes them (`SUB_INTSTEER` mode 5, `pc-profile.md`), and then `RxdCpu` 1 is right.
 
 ## Kernel RX rings (dasio#27 B23)
 

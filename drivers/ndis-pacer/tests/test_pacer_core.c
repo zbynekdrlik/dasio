@@ -811,32 +811,32 @@ static void rx_defer(void)
     CHECK(pacer_rx_defer(f, n) == 0);
     /* TCP: deferred, also tagged and over IPv6. */
     n = ipv4(f, 0, 0, 6, 0, 80);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_BULK);
     n = ipv4(f, 1, 0, 6, 0, 443);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_BULK);
     n = ipv4(f, 2, 0, 6, 0, 443);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_BULK);
     n = ipv6(f, 0, 6, 80);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_BULK);
     /* Discovery chatter: deferred. */
     n = ipv4(f, 0, 0, 17, 0, 5353);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv4(f, 0, 0, 17, 0, 5355);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv4(f, 0, 0, 17, 0, 137);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv4(f, 0, 0, 17, 0, 138);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv4(f, 0, 0, 17, 0, 1900);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv6(f, 0, 17, 5353);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     n = ipv6(f, 0, 17, 14336);
     CHECK(pacer_rx_defer(f, n) == 0);
     /* Ethernet broadcast: deferred, whatever it carries. */
     n = ipv4(f, 0, 0, 17, 0, 14336);
     memset(f, 0xff, 6);
-    CHECK(pacer_rx_defer(f, n) == 1);
+    CHECK(pacer_rx_defer(f, n) == PACER_RX_DISCOVERY);
     /* ARP, a later fragment, a short or empty frame: at once. */
     memset(f, 0, sizeof f);
     f[12] = 0x08;
@@ -848,7 +848,7 @@ static void rx_defer(void)
     CHECK(pacer_rx_defer(f, 20) == 0);
     CHECK(pacer_rx_defer(NULL, 0) == 0);
     /* TCP needs only the IPv4 header; a UDP port needs its 4 bytes. */
-    CHECK(pacer_rx_defer(f, 34) == 1);
+    CHECK(pacer_rx_defer(f, 34) == PACER_RX_BULK);
     n = ipv4(f, 0, 0, 17, 0, 5353);
     CHECK(pacer_rx_defer(f, 34 + 3) == 0);
     /* A broken IPv4 version or header length: at once. */
@@ -885,6 +885,7 @@ struct rxd_model {
     uint64_t cost;
     uint64_t started; /* the clock when this run began */
     uint64_t worst;   /* the longest run */
+    int discovery; /* each packet is a piece of its own */
     int running;
     int locked;
     int lock_errors;
@@ -911,6 +912,7 @@ static void *r_take(void *ctx, uint32_t max, uint32_t *count)
     uint32_t n = m->waiting - m->head;
     void *chain = &m->ids[m->head];
     m->lock_errors += m->locked != 1;
+    max = m->discovery ? 1 : max;
     n = n < max ? n : max;
     *count = n;
     m->head += n;
@@ -997,16 +999,17 @@ static void rxd_dpc(void)
     static struct rxd_model m;
     uint32_t runs;
 
-    /* A burst goes up whole and in order, in several runs. */
+    /* A burst that costs little goes up whole and in order, in one run. */
     rxd_model_init(&m, RXD_ITEMS, 1);
     runs = r_dpcs(&m);
     CHECK(m.up == RXD_ITEMS && m.in_order == RXD_ITEMS);
-    CHECK(runs > 1 && m.r.runs == runs && m.r.most <= PACER_RXD_SLICE && m.r.most > 0);
+    CHECK(m.r.runs == runs && m.r.most == RXD_ITEMS);
     CHECK(m.r.running == 0 && m.locked == 0 && m.lock_errors == 0);
 
     /* Discovery packets of 0.2 ms each: a run ends by time, with the packet
      * it is at, so the CPU's other DPCs wait no longer than that. */
     rxd_model_init(&m, 64, 2000);
+    m.discovery = 1;
     runs = r_dpcs(&m);
     CHECK(m.up == 64 && m.in_order == 64);
     CHECK(m.worst <= PACER_RXD_LIMIT + 2000);
@@ -1034,7 +1037,7 @@ static void rxd_dpc(void)
     rxd_model_init(&m, RXD_ITEMS, 1);
     m.stop_at = 5;
     (void)r_dpcs(&m);
-    CHECK(m.up <= PACER_RXD_SLICE && m.up >= 5 && m.queued == 0 && m.r.running == 0);
+    CHECK(m.up <= PACER_RXD_BULK && m.up >= 5 && m.queued == 0 && m.r.running == 0);
     CHECK(m.lock_errors == 0 && m.locked == 0);
 }
 

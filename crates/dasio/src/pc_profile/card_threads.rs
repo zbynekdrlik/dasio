@@ -36,7 +36,7 @@ pub enum Filter {
 
 /// The u64 fields of a `DASIO_RXD_STATUS` by its Version
 /// (`scripts/test_pacer_status.py` ties them to `filteruser.h`).
-const RXD_FIELDS: [(u64, usize); 4] = [(2, 11), (3, 12), (4, 17), (5, 18)];
+const RXD_FIELDS: [(u64, usize); 5] = [(2, 11), (3, 12), (4, 17), (5, 18), (6, 19)];
 const IF_INDEX: usize = 1;
 /// `NicThreadWanted`, from version 4 on.
 const WANTED: usize = 12;

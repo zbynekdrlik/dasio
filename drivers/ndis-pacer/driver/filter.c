@@ -1426,8 +1426,8 @@ pacerNblClass(
     return pacer_classify(Header, Length);
 }
 
-// Whether a received NBL waits for the deferred-receive DPC (its first
-// packet's headers, pacer_rx_defer). Unreadable: not deferred.
+// Whether a received NBL waits for the deferred-receive DPC, and as what
+// (its first packet's headers, pacer_rx_defer). Unreadable: not deferred.
 static int
 pacerNblRxDefer(
     _In_ PNET_BUFFER_LIST Nbl
@@ -1440,7 +1440,7 @@ pacerNblRxDefer(
 
     if (Nb == NULL)
     {
-        return 0;
+        return PACER_RX_NOW;
     }
     Length = NET_BUFFER_DATA_LENGTH(Nb);
     if (Length > PACER_HEADER_BYTES)
@@ -1449,12 +1449,12 @@ pacerNblRxDefer(
     }
     if (Length == 0)
     {
-        return 0;
+        return PACER_RX_NOW;
     }
     Header = (PUCHAR)NdisGetDataBuffer(Nb, Length, Storage, 1, 0);
     if (Header == NULL)
     {
-        return 0;
+        return PACER_RX_NOW;
     }
     return pacer_rx_defer(Header, Length);
 }
@@ -2594,7 +2594,7 @@ N.B.: It is important to check the ReceiveFlags in NDIS_TEST_RECEIVE_CANNOT_PEND
             {
                 PNET_BUFFER_LIST Next = NET_BUFFER_LIST_NEXT_NBL(Nbl);
                 NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
-                if (!pacerNblRxDefer(Nbl))
+                if (pacerNblRxDefer(Nbl) == PACER_RX_NOW)
                 {
                     *PrioTail = Nbl;
                     PrioTail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
@@ -3503,8 +3503,17 @@ rxdTake(
     )
 {
     PMS_FILTER Filter = (PMS_FILTER)Ctx;
+    PNET_BUFFER_LIST Nbl = Filter->RxdHead;
+    PNET_BUFFER_LIST Chain;
+    ULONG Bulk = 0;
     ULONG Cut;
-    PNET_BUFFER_LIST Chain = nblCut(&Filter->RxdHead, &Filter->RxdTail, Max, &Cut);
+
+    while (Nbl != NULL && Bulk < Max && pacerNblRxDefer(Nbl) == PACER_RX_BULK)
+    {
+        Bulk++;
+        Nbl = NET_BUFFER_LIST_NEXT_NBL(Nbl);
+    }
+    Chain = nblCut(&Filter->RxdHead, &Filter->RxdTail, Bulk != 0 ? Bulk : 1, &Cut);
     Filter->RxdQueued -= Cut;
     *Count = Cut;
     return Chain;

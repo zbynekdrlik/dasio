@@ -6,7 +6,7 @@
  * exactly its size, so AddressSanitizer stops at the first byte read past
  * it. Next to memory safety the target checks what each parser promises:
  *
- * - pacer_classify and pacer_rx_defer answer 0 or 1 and read only the
+ * - pacer_classify and pacer_rx_defer answer one of their classes and read only the
  *   first `len` bytes (the answer on a shorter prefix never needs bytes
  *   past it, checked by giving the prefix its own exact buffer);
  * - pacer_tx_next walks the packed input forward, every frame inside the
@@ -49,7 +49,7 @@ static void parsers(const uint8_t *data, size_t size)
     enum pacer_class c = pacer_classify(data, len);
     int d = pacer_rx_defer(data, len);
     require(c == PACER_OTHER || c == PACER_PRIORITY);
-    require(d == 0 || d == 1);
+    require(d == PACER_RX_NOW || d == PACER_RX_BULK || d == PACER_RX_DISCOVERY);
 
     /* Every prefix's answer comes from its own bytes only. */
     if (size > 0) {
@@ -58,7 +58,7 @@ static void parsers(const uint8_t *data, size_t size)
         enum pacer_class pc = pacer_classify(p, (uint32_t)cut);
         int pd = pacer_rx_defer(p, (uint32_t)cut);
         require(pc == PACER_OTHER || pc == PACER_PRIORITY);
-        require(pd == 0 || pd == 1);
+        require(pd == PACER_RX_NOW || pd == PACER_RX_BULK || pd == PACER_RX_DISCOVERY);
         free(p);
     }
 

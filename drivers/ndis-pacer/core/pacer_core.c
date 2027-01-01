@@ -402,7 +402,7 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len)
     int broadcast = 1;
 
     if (frame == NULL || len < ETH_HEADER) {
-        return 0;
+        return PACER_RX_NOW;
     }
     for (i = 0; i < 6; i++) {
         if (frame[i] != 0xFFu) {
@@ -410,13 +410,13 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len)
         }
     }
     if (broadcast) {
-        return 1;
+        return PACER_RX_DISCOVERY;
     }
     type = be16(frame + at);
     for (tags = 0; tags < 2 && (type == ETHERTYPE_VLAN || type == ETHERTYPE_QINQ); tags++) {
         at += 4;
         if (len < at + 2) {
-            return 0;
+            return PACER_RX_NOW;
         }
         type = be16(frame + at);
     }
@@ -426,43 +426,46 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len)
         uint32_t ihl;
         uint8_t proto;
         if (len < at + 20 || (frame[at] >> 4) != 4) {
-            return 0;
+            return PACER_RX_NOW;
         }
         ihl = (uint32_t)(frame[at] & 0x0F) * 4u;
         if (ihl < 20) {
-            return 0;
+            return PACER_RX_NOW;
         }
         proto = frame[at + 9];
         if (proto == IPPROTO_TCP_) {
-            return 1;
+            return PACER_RX_BULK;
         }
         /* A later fragment carries no UDP header. */
         if (proto != IPPROTO_UDP_ || (be16(frame + at + 6) & 0x1FFFu) != 0 || len < at + ihl + 4) {
-            return 0;
+            return PACER_RX_NOW;
         }
-        return is_chatter_port(be16(frame + at + ihl + 2));
+        return is_chatter_port(be16(frame + at + ihl + 2)) ? PACER_RX_DISCOVERY : PACER_RX_NOW;
     }
     if (type == ETHERTYPE_IPV6) {
         uint8_t next;
         if (len < at + 40 || (frame[at] >> 4) != 6) {
-            return 0;
+            return PACER_RX_NOW;
         }
         next = frame[at + 6];
         if (next == IPPROTO_TCP_) {
-            return 1;
+            return PACER_RX_BULK;
         }
         if (next != IPPROTO_UDP_ || len < at + 40 + 4) {
-            return 0;
+            return PACER_RX_NOW;
         }
-        return is_chatter_port(be16(frame + at + 40 + 2));
+        return is_chatter_port(be16(frame + at + 40 + 2)) ? PACER_RX_DISCOVERY : PACER_RX_NOW;
     }
-    return 0;
+    return PACER_RX_NOW;
 }
 
 void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx)
 {
     void *chain;
     uint32_t count = 0;
+    uint64_t packets = 0;
+    uint64_t start;
+    uint64_t lasted;
 
     ops->lock(ctx);
     if (r->running) {
@@ -470,20 +473,29 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
         ops->unlock(ctx);
         return;
     }
-    chain = ops->take(ctx, PACER_RXD_SLICE, &count);
+    chain = ops->take(ctx, PACER_RXD_BULK, &count);
     if (chain == 0) {
         ops->unlock(ctx);
         return;
     }
     r->running = 1;
-    r->runs++;
-    if (count > r->most) {
-        r->most = count;
-    }
-    ops->unlock(ctx);
-    ops->up(ctx, chain, count);
-    ops->lock(ctx);
+    start = ops->now(ctx);
+    do {
+        ops->unlock(ctx);
+        ops->up(ctx, chain, count);
+        packets += count;
+        lasted = ops->now(ctx) - start;
+        ops->lock(ctx);
+        chain = lasted < PACER_RXD_LIMIT ? ops->take(ctx, PACER_RXD_BULK, &count) : 0;
+    } while (chain != 0);
     r->running = 0;
+    r->runs++;
+    if (packets > r->most) {
+        r->most = packets;
+    }
+    if (lasted > r->longest) {
+        r->longest = lasted;
+    }
     if (ops->more(ctx)) {
         ops->wake(ctx);
     }

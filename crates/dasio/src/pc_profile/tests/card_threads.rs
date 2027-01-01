@@ -45,7 +45,7 @@ fn record(version: u64, fields: usize, if_index: u64, wanted: u64) -> Vec<u8> {
 
 #[test]
 fn the_wanted_priority_is_read_from_the_cards_own_record() {
-    for (version, fields) in [(4, 17), (5, 18)] {
+    for (version, fields) in [(4, 17), (5, 18), (6, 19)] {
         let reply = [
             record(version, fields, 14, 1),
             record(version, fields, 4, 16),
@@ -70,8 +70,8 @@ fn an_older_filter_has_no_wanted_priority() {
 #[test]
 fn a_status_that_cannot_be_read_is_an_error_and_none_is_no_card() {
     assert_eq!(filter_on(&[], 4), Ok(Filter::NotOnIt));
-    let newer = filter_on(&record(6, 21, 4, 16), 4).unwrap_err();
-    assert!(newer.contains("version 6"), "{newer}");
+    let newer = filter_on(&record(7, 21, 4, 16), 4).unwrap_err();
+    assert!(newer.contains("version 7"), "{newer}");
     let short = filter_on(&record(5, 17, 4, 16), 4).unwrap_err();
     assert!(short.contains("cut short"), "{short}");
 }
