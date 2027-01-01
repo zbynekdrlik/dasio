@@ -143,8 +143,9 @@ $left = & {
         Start-Sleep -Milliseconds 500
         $displays = @(ConvertTo-Display @([ClosedLid.Native]::Attached()))
     } while (-not @($displays | Where-Object { Test-Ours $_.Name }).Count -and (Get-Date) -lt $until)
-    $leave = Get-Leave $displays
-    if (-not $leave) { throw "the virtual display is installed, but Windows does not show it$(if ($restart) { ': it wants a restart first' }) (attached: $(Format-Displays $displays))" }
+    $problem = [string](Get-PnpDevice -InstanceId $device[0]).Problem
+    $leave = Get-Leave $displays $problem
+    if (-not $leave) { throw "the virtual display is installed, but Windows does not show it$(if ($restart) { ': it wants a restart first' }) ($problem, attached: $(Format-Displays $displays))" }
     if ($leave -eq 'on') { return 'left on, no screen is there; a mode other than before comes with its next switching on' }
     $why = Set-Plugged $false
     if ($why) { throw "the virtual display is installed but not switched off: $why" }

@@ -70,10 +70,11 @@ function Get-Real([string[]]$Attached) {
     return @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
 }
 # How virtual-display.ps1 leaves the display it installed: 'off' beside a real
-# one, 'on' without one, '' where Windows shows neither (it did not start, or
-# this session sees no display). One of which Windows did not say whether it
+# one, 'on' without one, '' where its device has a problem (its driver did not
+# start) or Windows shows neither (this session sees no display). One of which Windows did not say whether it
 # only forces it is no real one here: the watch takes ours out once it does.
-function Get-Leave([object[]]$Displays) {
+function Get-Leave([object[]]$Displays, [string]$Problem) {
+    if ($Problem -ne 'CM_PROB_NONE') { return '' }
     if (-not (Test-Unknown $Displays) -and @(Get-Real @(Select-Shown $Displays)).Count) { return 'off' }
     if (@($Displays | Where-Object { $_ -and (Test-Ours $_.Name) }).Count) { return 'on' }
     return ''

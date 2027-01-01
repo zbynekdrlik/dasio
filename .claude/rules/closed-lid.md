@@ -40,7 +40,7 @@ paths:
   the panel stays attached with its lid closed although no monitor answers
   (songs-snv since 19.12.2026, mbc since 23.12.2026). On mbc Windows forces
   it: `QueryDisplayConfig` target status 0x11, FORCED_AVAILABILITY_SYSTEM
-  (songs-snv the same, 1.1.2027). The desktop draws there (on songs-snv Resolume
+  (songs-snv: forced too, 1.1.2027). The desktop draws there (on songs-snv Resolume
   too), but it has no vertical blank, so Ableton's window stays black
   (dasio#360). The watch counts a forced panel as none; when Windows does not
   say, a look decides nothing (the log says so). Do not ask for a monitor
