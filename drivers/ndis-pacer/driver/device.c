@@ -548,8 +548,8 @@ FilterDeviceIoControl(
                 Out->Cpu = pFilter->RxdCpu;
                 Out->Deferred = pFilter->RxdDeferred;
                 Out->Inline = pFilter->RxdInline;
-                Out->DpcRuns = pFilter->RxdDpcRuns;
-                Out->MaxBatch = pFilter->RxdMaxBatch;
+                Out->DpcRuns = pFilter->Rxd.runs;
+                Out->MaxBatch = pFilter->Rxd.most;
                 Out->Queued = pFilter->RxdQueued;
                 Out->Dropped = pFilter->RxdDropped;
                 Out->Priority = pFilter->RxdPriority;

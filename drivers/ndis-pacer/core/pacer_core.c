@@ -459,6 +459,37 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len)
     return 0;
 }
 
+void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx)
+{
+    void *chain;
+    uint32_t count = 0;
+
+    ops->lock(ctx);
+    if (r->running) {
+        /* A run on another CPU: it looks for what waits at its end. */
+        ops->unlock(ctx);
+        return;
+    }
+    chain = ops->take(ctx, PACER_RXD_SLICE, &count);
+    if (chain == 0) {
+        ops->unlock(ctx);
+        return;
+    }
+    r->running = 1;
+    r->runs++;
+    if (count > r->most) {
+        r->most = count;
+    }
+    ops->unlock(ctx);
+    ops->up(ctx, chain, count);
+    ops->lock(ctx);
+    r->running = 0;
+    if (ops->more(ctx)) {
+        ops->wake(ctx);
+    }
+    ops->unlock(ctx);
+}
+
 int pacer_tx_next(const uint8_t *buf, uint32_t len, uint32_t *at, uint32_t *frame_off, uint32_t *frame_len)
 {
     uint32_t pos = *at;

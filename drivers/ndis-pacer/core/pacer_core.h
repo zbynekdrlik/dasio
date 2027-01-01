@@ -196,6 +196,36 @@ int pacer_split_done(struct pacer_split *s, int32_t status);
  * defer, 0 to indicate at once; anything unreadable goes up at once. */
 int pacer_rx_defer(const uint8_t *frame, uint32_t len);
 
+/* What one run of the deferred receive's DPC hands up at most. */
+#define PACER_RXD_SLICE 64u
+
+/* The deferred receive's state; read and written under the caller's lock. */
+struct pacer_rxd {
+    int running;      /* a run hands packets up */
+    uint64_t runs;    /* runs that had something to do */
+    uint64_t most;    /* the most packets one run handed up */
+};
+
+/* The driver around it; `lock` is the caller's one lock. */
+struct pacer_rxd_ops {
+    void (*lock)(void *ctx);
+    void (*unlock)(void *ctx);
+    /* Under the lock: takes the next packets off the queue, in order, at
+     * most `max`, as a chain, and their number; 0 when none waits. */
+    void *(*take)(void *ctx, uint32_t max, uint32_t *count);
+    /* Outside the lock: the chain goes up to Windows. */
+    void (*up)(void *ctx, void *chain, uint32_t count);
+    /* Under the lock: 1 when more waits and the filter runs. */
+    int (*more)(void *ctx);
+    /* Under the lock: queues the DPC that calls pacer_rxd_dpc. */
+    void (*wake)(void *ctx);
+};
+
+/* The DPC's body: one slice up, then the DPC queued again while more waits,
+ * behind the other DPCs of its CPU. One run at a time, so the packets go up
+ * in order also when the DPC runs on two CPUs. */
+void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
+
 /* The kernel test stream (ktx): the filter sends timed UDP frames of its
  * own straight to the miniport, below tcpip and WFP, to measure whether a
  * frame sent from the kernel goes out on time while the socket path

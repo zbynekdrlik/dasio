@@ -461,17 +461,14 @@ typedef struct _MS_FILTER
     BOOLEAN                         RxdEnabled;
     LONG                            RxdCpu;
     KDPC                            RxdDpc;
-    // A run of RxdDpc is indicating (under Lock): a second run on another
-    // CPU returns at once, so slices go up in order.
-    BOOLEAN                         RxdRunning;
+    // RxdDpc's runs (under Lock, pacer_rxd_dpc).
+    struct pacer_rxd                Rxd;
     PNET_BUFFER_LIST                RxdHead;
     PNET_BUFFER_LIST               *RxdTail;
     ULONG                           RxdQueued;
     ULONG64                         RxdDeferred;
     ULONG64                         RxdPriority;
     ULONG64                         RxdInline;
-    ULONG64                         RxdDpcRuns;
-    ULONG64                         RxdMaxBatch;
     ULONG64                         RxdDropped;
     // The card's own threads (dasio#24, nicThreadSeen): the counts of the
     // candidates, the ones raised to NicThreadPriority (Thread NULL = free),

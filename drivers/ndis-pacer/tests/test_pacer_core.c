@@ -868,6 +868,150 @@ static void rx_defer(void)
     CHECK(pacer_rx_defer(f, n) == 0);
 }
 
+/* The deferred receive around the core: packets 0..n-1 in one queue; each
+ * costs `cost` clock units going up, `dear` ones from `dear_from` on. */
+#define RXD_ITEMS 200u
+
+struct rxd_model {
+    struct pacer_rxd r;
+    uint32_t ids[RXD_ITEMS];
+    uint32_t waiting; /* the queue's end */
+    uint32_t head;    /* the next packet of the queue */
+    uint32_t up;      /* packets handed up */
+    uint32_t in_order;
+    uint32_t second_at; /* a run on another CPU inside this one's `up` */
+    uint32_t stop_at;   /* the filter pauses: the queue is dropped */
+    uint64_t clock;
+    uint64_t cost;
+    int running;
+    int locked;
+    int lock_errors;
+    int queued;
+};
+
+static void r_lock(void *ctx)
+{
+    struct rxd_model *m = ctx;
+    m->lock_errors += m->locked != 0;
+    m->locked = 1;
+}
+
+static void r_unlock(void *ctx)
+{
+    struct rxd_model *m = ctx;
+    m->lock_errors += m->locked != 1;
+    m->locked = 0;
+}
+
+static void *r_take(void *ctx, uint32_t max, uint32_t *count)
+{
+    struct rxd_model *m = ctx;
+    uint32_t n = m->waiting - m->head;
+    void *chain = &m->ids[m->head];
+    m->lock_errors += m->locked != 1;
+    n = n < max ? n : max;
+    *count = n;
+    m->head += n;
+    return n != 0 ? chain : NULL;
+}
+
+static int r_more(void *ctx)
+{
+    struct rxd_model *m = ctx;
+    m->lock_errors += m->locked != 1;
+    return m->running && m->head < m->waiting;
+}
+
+static void r_wake(void *ctx)
+{
+    struct rxd_model *m = ctx;
+    m->lock_errors += m->locked != 1;
+    m->queued = 1;
+}
+
+static void r_up(void *ctx, void *chain, uint32_t count);
+
+static const struct pacer_rxd_ops rxd_ops = {r_lock, r_unlock, r_take, r_up, r_more, r_wake};
+
+static void r_up(void *ctx, void *chain, uint32_t count)
+{
+    struct rxd_model *m = ctx;
+    const uint32_t *id = chain;
+    m->lock_errors += m->locked != 0;
+    while (count-- > 0) {
+        m->in_order += *id++ == m->up;
+        m->up++;
+        m->clock += m->cost;
+    }
+    if (m->second_at != 0 && m->up >= m->second_at) {
+        /* Another CPU runs the DPC too: it hands nothing up. */
+        uint32_t up = m->up;
+        m->second_at = 0;
+        pacer_rxd_dpc(&m->r, &rxd_ops, m);
+        CHECK(m->up == up && m->r.running == 1);
+    }
+    if (m->stop_at != 0 && m->up >= m->stop_at) {
+        m->running = 0;
+        m->head = m->waiting;
+    }
+}
+
+static void rxd_model_init(struct rxd_model *m, uint32_t count, uint64_t cost)
+{
+    uint32_t i;
+    memset(m, 0, sizeof *m);
+    for (i = 0; i < RXD_ITEMS; i++) {
+        m->ids[i] = i;
+    }
+    m->waiting = count;
+    m->running = 1;
+    m->cost = cost;
+}
+
+/* Runs the queued DPC until it is not queued again. */
+static uint32_t r_dpcs(struct rxd_model *m)
+{
+    uint32_t runs = 0;
+    m->queued = 1;
+    while (m->queued && runs < 1000) {
+        m->queued = 0;
+        pacer_rxd_dpc(&m->r, &rxd_ops, m);
+        runs++;
+    }
+    return runs;
+}
+
+static void rxd_dpc(void)
+{
+    static struct rxd_model m;
+    uint32_t runs;
+
+    /* A burst goes up whole and in order, in several runs. */
+    rxd_model_init(&m, RXD_ITEMS, 1);
+    runs = r_dpcs(&m);
+    CHECK(m.up == RXD_ITEMS && m.in_order == RXD_ITEMS);
+    CHECK(runs > 1 && m.r.runs == runs && m.r.most <= PACER_RXD_SLICE && m.r.most > 0);
+    CHECK(m.r.running == 0 && m.locked == 0 && m.lock_errors == 0);
+
+    /* Nothing waits: no run is counted, nothing is queued. */
+    rxd_model_init(&m, 0, 1);
+    CHECK(r_dpcs(&m) == 1 && m.up == 0 && m.r.runs == 0 && m.r.most == 0 && m.lock_errors == 0);
+
+    /* A second run on another CPU inside this one: the order holds. */
+    rxd_model_init(&m, 100, 1);
+    m.second_at = 3;
+    (void)r_dpcs(&m);
+    CHECK(m.up == 100 && m.in_order == 100 && m.second_at == 0 && m.lock_errors == 0);
+
+    /* The filter pauses inside a run: nothing more goes up and no DPC is
+     * queued behind the pause's flush. */
+    rxd_model_init(&m, RXD_ITEMS, 1);
+    m.stop_at = 5;
+    (void)r_dpcs(&m);
+    CHECK(m.up <= PACER_RXD_SLICE && m.up >= 5 && m.queued == 0 && m.r.running == 0);
+    CHECK(m.lock_errors == 0 && m.locked == 0);
+}
+
 /* Appends one packed frame of `n` bytes (IPv4 over Ethernet II, the
  * first payload byte `tag`) at `at`; returns the new end. */
 static uint32_t tx_put(uint8_t *buf, uint32_t at, uint32_t n, uint8_t tag)
@@ -1247,6 +1391,7 @@ int main(void)
     offer_behind_sending();
     ktx();
     rx_defer();
+    rxd_dpc();
     tx_next();
     tx_tag();
     printf("%d checks, %d failed\n", checks, failed);
