@@ -213,7 +213,8 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   FOH, so 0-1 are left), unless it has its own mask or asks for CPU sets. dstack's
   trial of dsend on CPUs 0-1 (24.12.2026) therefore changed nothing: it had been there before. Late wakes of such a program come from
   the crowd on those two CPUs, not from a DAW's threads. The cure on FOH was the class: `dsend.exe` and `dlisten.exe` above normal =
-  their media threads at base 12, no engine restart; at base 10 about 10 a minute (dasio#401, 1.1.2027). The normal class of #345 and
+  their media threads at base 12, a few engine restarts an hour; at base 10 about 10 a minute (dasio#401, 1.1.2027). `/api/losses` does not
+  count dlisten's `output_gaps` (only its own log does): its output thread `cpal_wasapi_out` has no raise (dstack issue 737). The normal class of #345 and
   #350 was to keep them behind master Live's workers (base 11); held on 0-1 they cannot reach those.
 - **Level 15 does not protect a sound thread on processors 0-1** (mbc, 26.12.2026, dasio#24, dstack issue 696): Windows lends level 15 to any
   program that got no processor for about 5 s, for a time slice, and equal levels do not interrupt each other. In a trace a PowerShell of base
