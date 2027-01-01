@@ -94,3 +94,6 @@
 - 30.12.2026: #392, PR #395 (1.0.33, merge 4820dd8): 10dca74 [red], 544ba97 [green]: the level difference first in the form; on the PP bridge since 31.12.2026, 06:11 CET. #392 closed.
 - 31.12.2026: #388 closed: no late packet at the songs PC at two marks (12 h apart) of the Secure Boot task that is gone.
 - 1.1.2027: #396, PR #397 (1.0.34, merge 0a379e6) and PR #398 (1.0.35, merge 397c54c): the filter's receive ends by time and rests, the PC check names a USB card that shares its CPU; on songs-snv (new USB card) since 03:04 CET, proven by a restart at 03:08.
+- 1.1.2027: #399, PR #400 (1.0.36): the closed lid's own virtual display at a set rate instead of RustDesk's 60 Hz; PR #402 (1.0.37, merge ed160cd): d67cdaf [red], c111012 [green], a80bc70 [red], 0172d85 [green]: a display that was off when Windows started is switched on, and only the device's state counts. On songs-snv since 08:30 CET, proven by a start with the lid closed and the display off.
+- 1.1.2027: #401 closed with PR #402.
+- 1.1.2027: #396, version 1.0.38: 9d6eca7 [red], 155d023 [green]: Windows' Secure Boot census off on every dasio PC (songs-snv lost 144 samples of every flow 5 min 9 s after each start).

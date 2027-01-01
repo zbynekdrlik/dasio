@@ -37,8 +37,8 @@ foreach ($c in $shown) {
 }
 # What Windows answers when the watch switches the device, the device's state after it (its
 # problem), and what the watch makes of both: only the state counts. With the lid closed Windows
-# takes the order to switch off its only display and keeps it for its next start, and from then on
-# it calls every order done (songs-snv, 1.1.2027, dasio#399).
+# took pnputil's order to switch off its only display and kept it for its next start, and from then
+# on it called every order done (songs-snv, 1.1.2027, dasio#399).
 $id = 'ROOT\DISPLAY\0001'; $on = 'CM_PROB_NONE'; $off = 'CM_PROB_DISABLED'
 $later = 'Windows gave no reason, it may keep the order for its next start'
 $plugs = @(

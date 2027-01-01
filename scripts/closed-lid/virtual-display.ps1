@@ -1,9 +1,10 @@
 # Installs the virtual display that closed-lid.ps1 switches on while a PC has
 # no screen (dasio#399), at the size and rate given here. A program that
 # draws in step with the screen (Resolume Arena: the LED wall's picture) falls
-# to half its pictures on a display of 60 Hz; RustDesk's own virtual one
-# (usbmmidd) has 60 Hz compiled in.
-#   virtual-display.ps1 [-Width 2560] [-Height 1440] [-Hz 165]
+# to half its pictures on a display of 60 Hz and loses 2 of 60 on ours at 165;
+# at 240 it has them all. RustDesk's own virtual one (usbmmidd) has 60 Hz
+# compiled in.
+#   virtual-display.ps1 [-Width 2560] [-Height 1440] [-Hz 240]
 # It needs the closed-lid.ps1 of the same version beside it.
 # Run elevated, once per PC and again for another mode or a newer driver. The
 # display is one device. It is left switched off where a screen is (the watch
@@ -12,7 +13,7 @@
 # Driver: VirtualDrivers/Virtual-Display-Driver (MIT), from its release on
 # GitHub, signed by the SignPath Foundation. Its settings hold this one mode,
 # so Windows has no other to choose.
-param([ValidateRange(640, 7680)][int]$Width = 2560, [ValidateRange(480, 4320)][int]$Height = 1440, [ValidateRange(24, 500)][int]$Hz = 165)
+param([ValidateRange(640, 7680)][int]$Width = 2560, [ValidateRange(480, 4320)][int]$Height = 1440, [ValidateRange(24, 500)][int]$Hz = 240)
 $ErrorActionPreference = 'Stop'
 # Asked first: without it a driver would be installed and then left switched on.
 $watch = Join-Path $PSScriptRoot 'closed-lid.ps1'
@@ -131,8 +132,8 @@ if ($device.Count -ne 1) { throw "no virtual display device after the install: $
 # Windows switches a device on when it gives it its driver, also one that was
 # off, so the display shows for a moment. Off and on again is also how the
 # driver comes to read new settings.
-# Where it is the only display (the lid is closed) it stays on: Windows does
-# not switch that one off, it only keeps the order for its next start.
+# Where it is the only display (the lid is closed) it stays on: without one
+# nothing of the PC can be seen from afar.
 $left = & {
     . $watch -FunctionsOnly
     Add-Native

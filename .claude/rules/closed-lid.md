@@ -9,14 +9,14 @@ paths:
 - With no display Windows draws nothing: Resolume Arena stops at its
   start-up window, Ableton's windows stay blank over remote control.
 - Two scripts, both elevated as the logged-in user. First
-  `virtual-display.ps1 [-Width 2560 -Height 1440 -Hz 165]`: the display as one
+  `virtual-display.ps1 [-Width 2560 -Height 1440 -Hz 240]`: the display as one
   device (`Root\MttVDD`), left switched off where a screen is, on where none is. Then `closed-lid.ps1 -Install`: a
   logon task switches that device on while no display is attached, or only a
   panel that Windows forces, and off once a real one is. Log:
   `C:\Program Files\dasio\closed-lid\closed-lid.log`.
 - **The rate matters** (dasio#399, 1.1.2027): Arena draws in step with the
-  screen. At 165 Hz the LED wall gets 60 pictures a second, at 60 Hz 24 to 30
-  (resolume, twice). RustDesk's display (usbmmidd) has 60 Hz compiled in,
+  screen. Pictures a second at the LED wall: 59.8 on ours at 240 Hz, 57.5 on ours at 165, 24 to 30 at
+  60, 59.9 with no display at all (but then nothing can be seen from afar: a screenshot is black). RustDesk's display (usbmmidd) has 60 Hz compiled in,
   that is why it is not used any more. RustDesk may still show it by itself;
   the watch counts it as no display and leaves it to RustDesk. The settings of ours hold one mode, so
   Windows cannot choose another.
@@ -27,8 +27,9 @@ paths:
   starts. The device's state survives a restart of Windows. Its pipe
   (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
   not used: a reload through it crashes the driver (its issue 545).
-- What the first starts with a closed lid showed (songs-snv, 1.1.2027): Windows never switches off its
-  only display, it keeps the order for its next start and calls every later one done (`pnputil`: 3010, then 50).
+- What the first starts with a closed lid showed (songs-snv, 1.1.2027): `pnputil` does not switch
+  off the only display: Windows keeps the order for its next start and calls every later one done (3010, then
+  50). `Disable-PnpDevice` does it at once.
   And `pnputil` cannot switch on a device that was off when Windows started (1167, "not connected");
   `Enable-PnpDevice` can. So the watch uses the PnpDevice cmdlets and believes only the device's state.
   The CI cannot test either: its Windows always has a screen and is never restarted. After a change here
@@ -46,11 +47,12 @@ paths:
   say, a look decides nothing (the log says so). Do not ask for a monitor
   device instead. Out of the virtual display only after a real one stayed
   30 s. Every plug-in is out-then-in, so a display that is on and shows
-  nothing starts anew (not when Windows keeps the "out" for its next start); a plug-in that shows nothing is tried again after
+  nothing starts anew; a plug-in that shows nothing is tried again after
   10 min (3 at most, until a display shows), and one Windows refuses after
   1 min, then every 10 min.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
-  on with its old code. `-Install`/`-Remove` end it by its command line;
+  on with its old code (and logs its switching as failed, "no process is on the other end of the pipe",
+  though it worked: the cmdlets' progress has no console). `-Install`/`-Remove` end it by its command line;
   `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
   the process is read again before "stopped" is said. The task's instance
   is stopped only once no watch is left: a watch that survives keeps it,
