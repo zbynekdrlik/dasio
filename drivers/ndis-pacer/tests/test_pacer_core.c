@@ -890,6 +890,9 @@ struct rxd_model {
     uint32_t mixed;     /* pieces with a discovery packet beside another */
     uint32_t largest;   /* the largest piece */
     int armed;          /* the timer queues the DPC */
+    int arrivals;       /* something arrives inside each `up` */
+    uint32_t since;     /* packets handed up since the last rest */
+    uint32_t stretch;   /* the most of them */
     uint32_t rests;     /* the timer's turns */
     int running;
     int locked;
@@ -966,6 +969,8 @@ static void r_up(void *ctx, void *chain, uint32_t count);
 static const struct pacer_rxd_ops rxd_ops = {r_lock, r_unlock, r_kind, r_take, r_up,
                                               r_now,  r_more,   r_wake, r_rest};
 
+static void r_arrive(struct rxd_model *m);
+
 static void r_up(void *ctx, void *chain, uint32_t count)
 {
     struct rxd_model *m = ctx;
@@ -979,6 +984,11 @@ static void r_up(void *ctx, void *chain, uint32_t count)
         m->in_order += id[i] == m->up;
         m->up++;
         m->clock += dear ? 2000 : m->cost;
+    }
+    m->since += count;
+    m->stretch = m->since > m->stretch ? m->since : m->stretch;
+    if (m->arrivals) {
+        r_arrive(m);
     }
     if (m->second_at != 0 && m->up >= m->second_at) {
         /* Another CPU runs the DPC too: it hands nothing up. */
@@ -1006,30 +1016,40 @@ static void rxd_model_init(struct rxd_model *m, uint32_t count, uint64_t cost)
 
 static void r_arrive(struct rxd_model *m)
 {
-    m->locked = 1;
+    r_lock(m);
     pacer_rxd_arrived(&m->r, &rxd_ops, m);
-    m->locked = 0;
+    r_unlock(m);
 }
 
-/* Runs the queued DPC until neither it nor the timer waits. */
+static void r_timer(struct rxd_model *m)
+{
+    m->armed = 0;
+    m->rests++;
+    m->since = 0;
+    pacer_rxd_rested(&m->r, &rxd_ops, m);
+}
+
+/* Runs the queued DPC, and the timer when only it waits, until neither
+ * does. */
 static uint32_t r_dpcs(struct rxd_model *m)
 {
     uint32_t runs = 0;
     m->queued = 1;
-    while (m->queued && runs < 1000) {
+    while ((m->queued || m->armed) && runs < 1000) {
+        uint32_t up = m->up;
+        int resting = m->armed;
+        if (!m->queued) {
+            r_timer(m);
+            continue;
+        }
         m->queued = 0;
         m->started = m->clock;
         pacer_rxd_dpc(&m->r, &rxd_ops, m);
+        CHECK(!resting || m->up == up);
         if (m->clock - m->started > m->worst) {
             m->worst = m->clock - m->started;
         }
         runs++;
-        if (m->armed) {
-            CHECK(m->queued == 0 && m->r.resting);
-            m->armed = 0;
-            m->rests++;
-            pacer_rxd_rested(&m->r, &rxd_ops, m);
-        }
     }
     return runs;
 }
@@ -1086,6 +1106,15 @@ static void rxd_dpc(void)
     m.discovery = 1;
     CHECK(r_dpcs(&m) == RXD_ITEMS);
     CHECK(m.rests == (RXD_ITEMS - 1) / PACER_CHAIN_RUNS && m.up == RXD_ITEMS);
+    CHECK(m.stretch == PACER_CHAIN_RUNS);
+    /* Also when packets arrive all the time: the DPC that one of them queued
+     * inside the last run finds the rest and does nothing. */
+    rxd_model_init(&m, RXD_ITEMS, 0);
+    m.discovery = 1;
+    m.arrivals = 1;
+    (void)r_dpcs(&m);
+    CHECK(m.stretch == PACER_CHAIN_RUNS && m.up == RXD_ITEMS && m.in_order == RXD_ITEMS);
+    CHECK(m.rests == (RXD_ITEMS - 1) / PACER_CHAIN_RUNS);
     /* What arrives meanwhile does not end the rest, and after it does wake
      * the DPC again. */
     rxd_model_init(&m, RXD_ITEMS, 0);
@@ -1098,8 +1127,7 @@ static void rxd_dpc(void)
     CHECK(m.armed && m.up == PACER_CHAIN_RUNS);
     r_arrive(&m);
     CHECK(m.queued == 0);
-    m.armed = 0;
-    pacer_rxd_rested(&m.r, &rxd_ops, &m);
+    r_timer(&m);
     CHECK(m.queued == 1 && m.r.resting == 0);
     (void)r_dpcs(&m);
     CHECK(m.up == RXD_ITEMS && m.queued == 0);
@@ -1120,6 +1148,9 @@ static void rxd_dpc(void)
     m.stop_at = 5;
     (void)r_dpcs(&m);
     CHECK(m.up == 5 && m.queued == 0 && m.armed == 0 && m.r.running == 0);
+    /* Nor by a timer that comes late. */
+    r_timer(&m);
+    CHECK(m.queued == 0);
     CHECK(m.lock_errors == 0 && m.locked == 0);
 }
 
