@@ -61,6 +61,12 @@ pub fn by_index() -> Result<Vec<Iface>, String> {
     })
 }
 
+/// The index of the interface whose GUID `is` the wanted one (dasio#396).
+pub fn index_of(is: impl Fn(&str) -> bool) -> Result<Option<u32>, String> {
+    let all = rows(|row| (guid_text(&row.InterfaceGuid), row.InterfaceIndex))?;
+    Ok(all.into_iter().find(|(g, _)| is(g)).map(|(_, i)| i))
+}
+
 /// `read` of every interface row but a filter driver's.
 fn rows<T>(read: impl Fn(&MIB_IF_ROW2) -> T) -> Result<Vec<T>, String> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();

@@ -68,6 +68,17 @@ class StatusScripts(unittest.TestCase):
     def test_rxd(self):
         self.check("DASIO_RXD_STATUS", "rxd.ps1")
 
+    def test_rust_reads_rxd(self):
+        """dasio's own PC check walks the same records (dasio#396)."""
+        fields, want, _ = struct_layouts(self.header, "DASIO_RXD_STATUS")
+        rust = (ROOT / "crates/dasio/src/pc_profile/card_threads.rs").read_text(encoding="utf-8")
+        table = re.search(r"const RXD_FIELDS[^=]*= \[(.+?)\];", rust, re.S).group(1)
+        have = {int(v): int(n) for v, n in re.findall(r"\((\d+), (\d+)\)", table)}
+        self.assertEqual(have, want)
+        for name, field in (("IF_INDEX", "IfIndex"), ("WANTED", "NicThreadWanted")):
+            at = int(re.search(r"const %s: usize = (\d+);" % name, rust).group(1))
+            self.assertEqual(fields[at], field)
+
     def test_rx_ring(self):
         self.check("DASIO_RX_STATUS", "rxring.ps1")
         self.check("DASIO_RX_STATUS", "rxprobe.ps1")

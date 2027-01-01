@@ -125,6 +125,8 @@ pub fn cpu_count() -> Result<usize, String> {
 
 /// The PC, with the Dante NIC's keys found from the profile's GUID.
 pub struct Pc {
+    /// The profile's `nic_guid`.
+    nic_guid: Option<String>,
     nic_class: Option<String>,
     nic_device: Option<String>,
     /// The Dante NIC's driver service (its Enum key's `Service`).
@@ -173,6 +175,7 @@ impl Pc {
             })
             .unwrap_or_default();
         Pc {
+            nic_guid: p.nic_guid.clone(),
             nic_class,
             nic_device,
             nic_service,
@@ -369,7 +372,7 @@ impl Reader for Pc {
     }
 
     fn card_threads(&self) -> Result<Option<super::card_threads::Card>, String> {
-        card_threads::read(self.nic_service.as_deref())
+        card_threads::read(self.nic_guid.as_deref(), self.nic_service.as_deref())
     }
 
     fn networks(

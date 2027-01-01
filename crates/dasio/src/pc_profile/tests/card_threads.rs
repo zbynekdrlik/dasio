@@ -1,6 +1,6 @@
 //! The Dante card's own threads under the running filter (dasio#396).
 
-use super::super::card_threads::{Card, image_path, names_netadaptercx, parse_wanted};
+use super::super::card_threads::{Card, Filter, filter_on, image_path, names_netadaptercx};
 use super::*;
 
 const NIC: &str = "{65CC9138-1111-2222-3333-444455556666}";
@@ -9,12 +9,12 @@ fn with_nic() -> Profile {
     parse(&format!("name = \"pc\"\nnic_guid = \"{NIC}\"\n")).unwrap()
 }
 
-fn card(driver: &str, cx: bool, wanted: Option<u64>) -> Pc {
+fn card(driver: &str, cx: bool, filter: Filter) -> Pc {
     Pc {
         card: Some(Card {
             driver: driver.into(),
             cx,
-            wanted,
+            filter,
         }),
         ..Pc::default()
     }
@@ -31,12 +31,12 @@ fn lines(p: &Profile, pc: &Pc) -> Vec<String> {
         .collect()
 }
 
-/// `DASIO_RXD_STATUS` records: Version, IfIndex, then the fields counted up
-/// from 100, `wanted` at its place where the version has it.
-fn record(version: u64, fields: usize, wanted: u64) -> Vec<u8> {
+/// One `DASIO_RXD_STATUS`: Version, IfIndex, then fields counted up from
+/// 100, `wanted` at its place where the version has it.
+fn record(version: u64, fields: usize, if_index: u64, wanted: u64) -> Vec<u8> {
     let mut words: Vec<u64> = (0..fields as u64).map(|i| 100 + i).collect();
     words[0] = version;
-    words[1] = 4;
+    words[1] = if_index;
     if fields > 12 {
         words[12] = wanted;
     }
@@ -44,37 +44,52 @@ fn record(version: u64, fields: usize, wanted: u64) -> Vec<u8> {
 }
 
 #[test]
-fn the_wanted_priority_is_read_from_every_version_that_has_it() {
-    assert_eq!(parse_wanted(&record(4, 17, 16)), Some(16));
-    assert_eq!(parse_wanted(&record(5, 18, 0)), Some(0));
-    // Fields are only ever added at the end: a newer record reads too.
-    assert_eq!(parse_wanted(&record(6, 21, 18)), Some(18));
+fn the_wanted_priority_is_read_from_the_cards_own_record() {
+    for (version, fields) in [(4, 17), (5, 18)] {
+        let reply = [
+            record(version, fields, 14, 1),
+            record(version, fields, 4, 16),
+            record(version, fields, 6, 2),
+        ]
+        .concat();
+        assert_eq!(filter_on(&reply, 4), Ok(Filter::Wants(16)), "{version}");
+        assert_eq!(filter_on(&reply, 6), Ok(Filter::Wants(2)), "{version}");
+        assert_eq!(filter_on(&reply, 5), Ok(Filter::NotOnIt), "{version}");
+    }
 }
 
 #[test]
-fn an_older_filter_or_none_has_no_wanted_priority() {
-    assert_eq!(parse_wanted(&record(3, 12, 0)), None);
-    // Several adapters: the next record's words are not this one's.
-    let two = [record(3, 12, 0), record(3, 12, 0)].concat();
-    assert_eq!(parse_wanted(&two), None);
-    assert_eq!(parse_wanted(&[]), None);
-    assert_eq!(parse_wanted(&record(4, 12, 0)), None, "cut short");
+fn an_older_filter_has_no_wanted_priority() {
+    for (version, fields) in [(2, 11), (3, 12)] {
+        let reply = [record(version, fields, 7, 0), record(version, fields, 4, 0)].concat();
+        assert_eq!(filter_on(&reply, 4), Ok(Filter::Old), "{version}");
+        assert_eq!(filter_on(&reply, 9), Ok(Filter::NotOnIt), "{version}");
+    }
+}
+
+#[test]
+fn a_status_that_cannot_be_read_is_an_error_and_none_is_no_card() {
+    assert_eq!(filter_on(&[], 4), Ok(Filter::NotOnIt));
+    let newer = filter_on(&record(6, 21, 4, 16), 4).unwrap_err();
+    assert!(newer.contains("version 6"), "{newer}");
+    let short = filter_on(&record(5, 17, 4, 16), 4).unwrap_err();
+    assert!(short.contains("cut short"), "{short}");
 }
 
 #[test]
 fn a_usb_card_under_an_old_filter_is_named() {
     // songs-snv, 1.1.2027: 46 gaps in six minutes, "as it should be".
-    let l = lines(&with_nic(), &card("rtucx22x64", true, None));
+    let l = lines(&with_nic(), &card("rtucx22x64", true, Filter::Old));
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].contains("rtucx22x64"), "{}", l[0]);
-    assert!(l[0].contains("older"), "{}", l[0]);
+    assert!(l[0].contains("too old"), "{}", l[0]);
     assert!(l[0].contains("-NicThreadPriority 16"), "{}", l[0]);
 }
 
 #[test]
 fn a_usb_card_whose_threads_are_left_alone_is_named() {
     for low in [0, 15] {
-        let l = lines(&with_nic(), &card("rtux64w10", true, Some(low)));
+        let l = lines(&with_nic(), &card("rtux64w10", true, Filter::Wants(low)));
         assert_eq!(l.len(), 1, "{l:?}");
         assert!(l[0].contains(&format!("priority {low}")), "{}", l[0]);
         assert!(l[0].contains("-NicThreadPriority 16"), "{}", l[0]);
@@ -84,10 +99,10 @@ fn a_usb_card_whose_threads_are_left_alone_is_named() {
 #[test]
 fn a_raised_usb_card_and_a_pcie_card_left_alone_are_fine() {
     for fine in [
-        card("rtucx22x64", true, Some(16)),
-        card("rtucx22x64", true, Some(23)),
-        card("rt640x64", false, Some(0)),
-        card("rt640x64", false, None),
+        card("rtucx22x64", true, Filter::Wants(16)),
+        card("rtucx22x64", true, Filter::Wants(23)),
+        card("rt640x64", false, Filter::Wants(0)),
+        card("rt640x64", false, Filter::Old),
         // No filter and no card to read: other checks name those.
         Pc::default(),
     ] {
@@ -97,10 +112,21 @@ fn a_raised_usb_card_and_a_pcie_card_left_alone_are_fine() {
 
 #[test]
 fn a_pcie_card_with_a_wanted_priority_is_named() {
-    let l = lines(&with_nic(), &card("rt640x64", false, Some(16)));
+    let l = lines(&with_nic(), &card("rt640x64", false, Filter::Wants(16)));
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].contains("rt640x64"), "{}", l[0]);
     assert!(l[0].contains("-NicThreadPriority 0"), "{}", l[0]);
+    assert!(!l[0].contains("USB"), "its own reason: {}", l[0]);
+}
+
+#[test]
+fn a_filter_that_is_not_on_the_dante_card_is_named() {
+    // After a card was exchanged the filter may still sit on the old one.
+    for cx in [true, false] {
+        let l = lines(&with_nic(), &card("nic64", cx, Filter::NotOnIt));
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert!(l[0].contains("not on the Dante card (nic64)"), "{}", l[0]);
+    }
 }
 
 #[test]

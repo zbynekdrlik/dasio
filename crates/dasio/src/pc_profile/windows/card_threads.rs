@@ -2,18 +2,24 @@
 //! [`card_threads`](super::super::card_threads) (dasio#396).
 
 use super::super::Value;
-use super::super::card_threads::{Card, image_path, names_netadaptercx, parse_wanted};
+use super::super::card_threads::{Card, filter_on, image_path, names_netadaptercx};
+use super::super::single_nic::same_guid;
+use super::links;
 use crate::kernel_tx::windows::rxd_status;
 
-/// The Dante card on the driver `service`; `Ok(None)` without one, or
-/// without a running filter.
-pub fn read(service: Option<&str>) -> Result<Option<Card>, String> {
-    let Some(driver) = service else {
+/// The Dante card `guid` on the driver `service`; `Ok(None)` without one,
+/// or without a running filter.
+pub fn read(guid: Option<&str>, service: Option<&str>) -> Result<Option<Card>, String> {
+    let (Some(guid), Some(driver)) = (guid, service) else {
         return Ok(None);
     };
     let Some(reply) = rxd_status().map_err(|e| format!("the filter: {e}"))? else {
         return Ok(None);
     };
+    let Some(if_index) = links::index_of(|g| same_guid(g, guid))? else {
+        return Ok(None);
+    };
+    let filter = filter_on(&reply, if_index).map_err(|e| format!("the filter: {e}"))?;
     let key = format!(r"SYSTEM\CurrentControlSet\Services\{driver}");
     let image = match super::read(&key, "ImagePath")? {
         Some(Value::String(path)) => path,
@@ -24,6 +30,6 @@ pub fn read(service: Option<&str>) -> Result<Option<Card>, String> {
     Ok(Some(Card {
         driver: driver.to_string(),
         cx: names_netadaptercx(&file),
-        wanted: parse_wanted(&reply),
+        filter,
     }))
 }
