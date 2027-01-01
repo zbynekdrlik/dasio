@@ -21,8 +21,7 @@ pub struct Card {
     /// Its driver is a NetAdapterCx one ([`names_netadaptercx`]).
     pub cx: bool,
     pub filter: Filter,
-    /// The CPU of the filter's receive of other traffic; `None` = not on.
-    pub rxd_cpu: Option<u32>,
+    pub rxd: Rxd,
     /// The one CPU Windows sends every interrupt to ([`steered_cpu`]).
     pub irq_cpu: Option<u32>,
 }
@@ -36,6 +35,15 @@ pub enum Filter {
     Old,
     /// The priority it wants for the card's threads, 0 = left alone.
     Wants(u64),
+}
+
+/// The CPU of the filter's receive of other traffic (`RxdCpu`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rxd {
+    Off,
+    /// None of its own: the one each packet came in on.
+    Anywhere,
+    On(u32),
 }
 
 /// The u64 fields of a `DASIO_RXD_STATUS` by its Version
@@ -74,16 +82,20 @@ fn record_of(reply: &[u8], if_index: u32) -> Result<Option<Vec<u64>>, String> {
 
 /// What the running filter's status says of the card `if_index`: how it
 /// treats the card's threads, and the CPU of its receive.
-pub fn filter_on(reply: &[u8], if_index: u32) -> Result<(Filter, Option<u32>), String> {
+pub fn filter_on(reply: &[u8], if_index: u32) -> Result<(Filter, Rxd), String> {
     let Some(record) = record_of(reply, if_index)? else {
-        return Ok((Filter::NotOnIt, None));
+        return Ok((Filter::NotOnIt, Rxd::Off));
     };
     let filter = record
         .get(WANTED)
         .map_or(Filter::Old, |w| Filter::Wants(*w));
-    // -1, no CPU of its own, is no u32.
-    let cpu = u32::try_from(record[CPU]).ok();
-    Ok((filter, cpu.filter(|_| record[ENABLED] != 0)))
+    let rxd = match u32::try_from(record[CPU]) {
+        _ if record[ENABLED] == 0 => Rxd::Off,
+        Ok(cpu) => Rxd::On(cpu),
+        // -1
+        Err(_) => Rxd::Anywhere,
+    };
+    Ok((filter, rxd))
 }
 
 /// The CPU the power plan's interrupt steering fixes (`SUB_INTSTEER`, on
@@ -188,12 +200,18 @@ fn threads(card: &Card) -> Option<Problem> {
 
 /// A USB card whose interrupts may run on the CPU of the filter's receive:
 /// Windows moves them over the system CPUs until the power plan fixes them.
+/// Both on CPU 0 is the layout of a PC with one system CPU.
 fn shared(card: &Card) -> Option<Problem> {
-    let rxd = card.rxd_cpu.filter(|_| card.cx)?;
-    let found = match card.irq_cpu {
-        Some(cpu) if cpu != rxd => return None,
-        Some(_) => format!("on CPU {rxd}, where the filter works on other traffic"),
-        None => format!(
+    if !card.cx {
+        return None;
+    }
+    let found = match (card.rxd, card.irq_cpu) {
+        (Rxd::Off | Rxd::Anywhere, _) => return None,
+        (Rxd::On(rxd), Some(cpu)) if cpu != rxd => return None,
+        (Rxd::On(rxd), Some(_)) => {
+            format!("on CPU {rxd}, where the filter works on other traffic")
+        }
+        (Rxd::On(rxd), None) => format!(
             "Windows moves them, also to CPU {rxd}, where the filter works on other traffic"
         ),
     };

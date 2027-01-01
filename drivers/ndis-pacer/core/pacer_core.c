@@ -459,10 +459,22 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len)
     return PACER_RX_NOW;
 }
 
+/* Under the lock: the next piece of the queue, 0 when nothing waits. */
+static void *rxd_piece(const struct pacer_rxd_ops *ops, void *ctx, uint32_t *count)
+{
+    uint32_t n = 0;
+
+    while (n < PACER_RXD_BULK && ops->kind(ctx, n) == PACER_RX_BULK) {
+        n++;
+    }
+    *count = n != 0 ? n : 1;
+    return ops->take(ctx, *count);
+}
+
 void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx)
 {
     void *chain;
-    uint32_t count = 0;
+    uint32_t count;
     uint64_t packets = 0;
     uint64_t start;
     uint64_t lasted;
@@ -473,7 +485,7 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
         ops->unlock(ctx);
         return;
     }
-    chain = ops->take(ctx, PACER_RXD_BULK, &count);
+    chain = rxd_piece(ops, ctx, &count);
     if (chain == 0) {
         ops->unlock(ctx);
         return;
@@ -486,7 +498,7 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
         packets += count;
         lasted = ops->now(ctx) - start;
         ops->lock(ctx);
-        chain = lasted < PACER_RXD_LIMIT ? ops->take(ctx, PACER_RXD_BULK, &count) : 0;
+        chain = lasted < PACER_RXD_LIMIT ? rxd_piece(ops, ctx, &count) : 0;
     } while (chain != 0);
     r->running = 0;
     r->runs++;
@@ -496,6 +508,29 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
     if (lasted > r->longest) {
         r->longest = lasted;
     }
+    if (!ops->more(ctx)) {
+        r->chained = 0;
+    } else if (++r->chained != 0) {
+        ops->wake(ctx);
+    } else {
+        r->chained = 0;
+        r->resting = 1;
+        ops->rest(ctx);
+    }
+    ops->unlock(ctx);
+}
+
+void pacer_rxd_arrived(const struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx)
+{
+    if (!r->resting) {
+        ops->wake(ctx);
+    }
+}
+
+void pacer_rxd_rested(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx)
+{
+    ops->lock(ctx);
+    r->resting = 0;
     if (ops->more(ctx)) {
         ops->wake(ctx);
     }

@@ -211,6 +211,8 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len);
 /* The deferred receive's state; read and written under the caller's lock. */
 struct pacer_rxd {
     int running;      /* a run hands packets up */
+    int resting;      /* the timer starts the next run, nothing else does */
+    uint32_t chained; /* runs in a row that left packets waiting */
     uint64_t runs;    /* runs that had something to do */
     uint64_t most;    /* the most packets one run handed up */
     uint64_t longest; /* the longest run, 100 ns units */
@@ -220,10 +222,12 @@ struct pacer_rxd {
 struct pacer_rxd_ops {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
-    /* Under the lock: takes the next piece off the queue, in order, as a
-     * chain, and its number of packets: TCP ones in a row, at most `max`,
-     * or one discovery packet; 0 when none waits. */
-    void *(*take)(void *ctx, uint32_t max, uint32_t *count);
+    /* Under the lock: the kind (PACER_RX_...) of the packet `at` places
+     * behind the queue's first, PACER_RX_NOW when none is there. */
+    int (*kind)(void *ctx, uint32_t at);
+    /* Under the lock: takes the queue's first `count` packets as a chain;
+     * 0 when none waits. */
+    void *(*take)(void *ctx, uint32_t count);
     /* Outside the lock: the chain goes up to Windows. */
     void (*up)(void *ctx, void *chain, uint32_t count);
     /* The clock, 100 ns units. */
@@ -232,12 +236,23 @@ struct pacer_rxd_ops {
     int (*more)(void *ctx);
     /* Under the lock: queues the DPC that calls pacer_rxd_dpc. */
     void (*wake)(void *ctx);
+    /* Under the lock: arms the timer that calls pacer_rxd_rested. */
+    void (*rest)(void *ctx);
 };
 
-/* The DPC's body: piece after piece up until the time is over, then the DPC queued again while more waits,
- * behind the other DPCs of its CPU. One run at a time, so the packets go up
- * in order also when the DPC runs on two CPUs. */
+/* The DPC's body: piece after piece up until the time is over (a piece:
+ * TCP packets in a row, at most PACER_RXD_BULK, or one discovery packet),
+ * then the DPC queued again while more waits, behind the other DPCs of its
+ * CPU. After PACER_CHAIN_RUNS such runs in a row the CPU rests: only the
+ * timer starts the next one. One run at a time, so the packets go up in order
+ * also when the DPC runs on two CPUs. */
 void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
+
+/* Under the lock: packets joined the queue. */
+void pacer_rxd_arrived(const struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
+
+/* The timer's body: the rest is over. */
+void pacer_rxd_rested(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
 
 /* The kernel test stream (ktx): the filter sends timed UDP frames of its
  * own straight to the miniport, below tcpip and WFP, to measure whether a

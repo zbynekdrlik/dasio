@@ -461,6 +461,8 @@ typedef struct _MS_FILTER
     BOOLEAN                         RxdEnabled;
     LONG                            RxdCpu;
     KDPC                            RxdDpc;
+    // Starts RxdDpc after a rest (rxdRest); NULL: none could be made.
+    PEX_TIMER                       RxdTimer;
     // RxdDpc's runs (under Lock, pacer_rxd_dpc).
     struct pacer_rxd                Rxd;
     PNET_BUFFER_LIST                RxdHead;

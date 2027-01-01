@@ -20,7 +20,7 @@ pub fn read(guid: Option<&str>, service: Option<&str>) -> Result<Option<Card>, S
     let Some(if_index) = links::index_of(|g| same_guid(g, guid))? else {
         return Ok(None);
     };
-    let (filter, rxd_cpu) = filter_on(&reply, if_index).map_err(|e| format!("the filter: {e}"))?;
+    let (filter, rxd) = filter_on(&reply, if_index).map_err(|e| format!("the filter: {e}"))?;
     let key = format!(r"SYSTEM\CurrentControlSet\Services\{driver}");
     let image = match super::read(&key, "ImagePath")? {
         Some(Value::String(path)) => path,
@@ -32,7 +32,7 @@ pub fn read(guid: Option<&str>, service: Option<&str>) -> Result<Option<Card>, S
         driver: driver.to_string(),
         cx: names_netadaptercx(&file),
         filter,
-        rxd_cpu,
+        rxd,
         irq_cpu: irq_cpu()?,
     }))
 }

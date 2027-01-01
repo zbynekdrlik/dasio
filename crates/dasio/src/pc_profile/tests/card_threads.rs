@@ -1,7 +1,7 @@
 //! The Dante card's own threads under the running filter (dasio#396).
 
 use super::super::card_threads::{
-    Card, Filter, filter_on, image_path, names_netadaptercx, steered_cpu,
+    Card, Filter, Rxd, filter_on, image_path, names_netadaptercx, steered_cpu,
 };
 use super::*;
 
@@ -17,7 +17,7 @@ fn card(driver: &str, cx: bool, filter: Filter) -> Pc {
             driver: driver.into(),
             cx,
             filter,
-            rxd_cpu: Some(1),
+            rxd: Rxd::On(1),
             irq_cpu: Some(0),
         }),
         ..Pc::default()
@@ -60,17 +60,17 @@ fn the_wanted_priority_is_read_from_the_cards_own_record() {
         .concat();
         assert_eq!(
             filter_on(&reply, 4),
-            Ok((Filter::Wants(16), Some(1))),
+            Ok((Filter::Wants(16), Rxd::On(1))),
             "{version}"
         );
         assert_eq!(
             filter_on(&reply, 6),
-            Ok((Filter::Wants(2), Some(1))),
+            Ok((Filter::Wants(2), Rxd::On(1))),
             "{version}"
         );
         assert_eq!(
             filter_on(&reply, 5),
-            Ok((Filter::NotOnIt, None)),
+            Ok((Filter::NotOnIt, Rxd::Off)),
             "{version}"
         );
     }
@@ -82,12 +82,12 @@ fn an_older_filter_has_no_wanted_priority() {
         let reply = [record(version, fields, 7, 0), record(version, fields, 4, 0)].concat();
         assert_eq!(
             filter_on(&reply, 4),
-            Ok((Filter::Old, Some(1))),
+            Ok((Filter::Old, Rxd::On(1))),
             "{version}"
         );
         assert_eq!(
             filter_on(&reply, 9),
-            Ok((Filter::NotOnIt, None)),
+            Ok((Filter::NotOnIt, Rxd::Off)),
             "{version}"
         );
     }
@@ -95,7 +95,7 @@ fn an_older_filter_has_no_wanted_priority() {
 
 #[test]
 fn a_status_that_cannot_be_read_is_an_error_and_none_is_no_card() {
-    assert_eq!(filter_on(&[], 4), Ok((Filter::NotOnIt, None)));
+    assert_eq!(filter_on(&[], 4), Ok((Filter::NotOnIt, Rxd::Off)));
     let newer = filter_on(&record(7, 21, 4, 16), 4).unwrap_err();
     assert!(newer.contains("version 7"), "{newer}");
     let short = filter_on(&record(5, 17, 4, 16), 4).unwrap_err();
@@ -211,9 +211,9 @@ fn the_filters_receive_cpu_counts_only_while_it_is_on() {
         r[at * 8..at * 8 + 8].copy_from_slice(&v.to_le_bytes());
         filter_on(&r, 4).unwrap().1
     };
-    assert_eq!(word(3, 11), Some(11));
-    assert_eq!(word(3, u64::MAX), None, "-1: where it was queued");
-    assert_eq!(word(2, 0), None, "switched off");
+    assert_eq!(word(3, 11), Rxd::On(11));
+    assert_eq!(word(3, u64::MAX), Rxd::Anywhere, "-1: where it was queued");
+    assert_eq!(word(2, 0), Rxd::Off);
 }
 
 #[test]
@@ -234,10 +234,10 @@ fn only_modes_5_and_6_on_mains_and_battery_fix_the_interrupts_cpu() {
 }
 
 /// The lines on the card's interrupts.
-fn shared(cx: bool, rxd_cpu: Option<u32>, irq_cpu: Option<u32>) -> Vec<String> {
+fn shared(cx: bool, rxd: Rxd, irq_cpu: Option<u32>) -> Vec<String> {
     let mut pc = card("rtucx22x64", cx, Filter::Wants(if cx { 16 } else { 0 }));
     let c = pc.card.as_mut().unwrap();
-    c.rxd_cpu = rxd_cpu;
+    c.rxd = rxd;
     c.irq_cpu = irq_cpu;
     check(&with_nic(), &pc)
         .iter()
@@ -252,15 +252,35 @@ fn shared(cx: bool, rxd_cpu: Option<u32>, irq_cpu: Option<u32>) -> Vec<String> {
 #[test]
 fn a_usb_card_that_may_share_the_filters_cpu_is_named() {
     // songs-snv, 1.1.2027: Windows moved them to CPU 1, the filter's.
-    let l = shared(true, Some(1), None);
+    let l = shared(true, Rxd::On(1), None);
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].contains("moves them, also to CPU 1"), "{}", l[0]);
     assert!(l[0].contains("SUB_INTSTEER MODE 5"), "{}", l[0]);
-    let l = shared(true, Some(1), Some(1));
+    let l = shared(true, Rxd::On(1), Some(1));
     assert_eq!(l.len(), 1, "{l:?}");
     assert!(l[0].contains("on CPU 1, where the filter"), "{}", l[0]);
+    // No CPU of its own: where the packets come in, whatever the card has.
+    for irq in [None, Some(0), Some(1)] {
+        let l = shared(true, Rxd::Anywhere, irq);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert!(l[0].contains("on any CPU"), "{}", l[0]);
+    }
     // Apart, no receive of the filter's own, or a PCIe card: nothing.
-    assert!(shared(true, Some(1), Some(0)).is_empty());
-    assert!(shared(true, None, None).is_empty());
-    assert!(shared(false, Some(1), None).is_empty());
+    assert!(shared(true, Rxd::On(1), Some(0)).is_empty());
+    assert!(shared(true, Rxd::On(0), Some(1)).is_empty());
+    assert!(shared(true, Rxd::Off, None).is_empty());
+    assert!(shared(false, Rxd::On(1), None).is_empty());
+    assert!(shared(false, Rxd::Anywhere, None).is_empty());
+}
+
+#[test]
+fn one_system_cpu_has_both_and_other_layouts_keep_their_own_cpu() {
+    // Up to 8 CPUs the layout puts both on CPU 0: a line that no setting
+    // clears would stay for ever. The interrupts still have to be fixed.
+    assert!(shared(true, Rxd::On(0), Some(0)).is_empty());
+    assert_eq!(shared(true, Rxd::On(0), None).len(), 1);
+    // The advice names no CPU for the filter: the layout gives 0, 1 or 3.
+    let l = shared(true, Rxd::On(3), None);
+    assert!(l[0].contains("RxdCpu of the profile"), "{}", l[0]);
+    assert!(!l[0].contains("RxdCpu 1"), "{}", l[0]);
 }

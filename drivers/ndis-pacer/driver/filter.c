@@ -28,6 +28,8 @@ static VOID pacerArmLocked(_In_ PMS_FILTER Filter, _In_ ULONG64 Now);
 static EXT_CALLBACK pacerTimer;
 static EXT_CALLBACK ktxTimer;
 static KDEFERRED_ROUTINE rxdDpc;
+static EXT_CALLBACK rxdTimer;
+static VOID rxdArrived(_In_ PMS_FILTER Filter);
 static VOID rxdDrop(_In_ PMS_FILTER Filter);
 static VOID rxdReadRegistry(_In_ PUNICODE_STRING RegistryPath);
 static VOID reservedReadRegistry(VOID);
@@ -425,6 +427,7 @@ N.B.:  FILTER can use NdisRegisterDeviceEx to create a device, so the upper
         // Deferred receive: its DPC and empty queue, applied from the
         // settings (off by default).
         KeInitializeDpc(&pFilter->RxdDpc, rxdDpc, pFilter);
+        pFilter->RxdTimer = ExAllocateTimer(rxdTimer, pFilter, EX_TIMER_HIGH_RESOLUTION);
         pFilter->RxdHead = NULL;
         pFilter->RxdTail = &pFilter->RxdHead;
         pFilter->RxdCpu = -1;
@@ -563,6 +566,10 @@ N.B.: When the filter is in Pausing state, it can still process OID requests,
         if (pFilter->PaceTimer != NULL)
         {
             ExCancelTimer(pFilter->PaceTimer, NULL);
+        }
+        if (pFilter->RxdTimer != NULL)
+        {
+            ExCancelTimer(pFilter->RxdTimer, NULL);
         }
         pacerComplete(pFilter, Queued, TRUE, NDIS_STATUS_PAUSED, FALSE, 0);
         // The finished sends kept for the DPC go up with their own status;
@@ -842,6 +849,11 @@ NOTE: Called at PASSIVE_LEVEL and the filter is in paused state
     {
         ExDeleteTimer(pFilter->PaceTimer, TRUE, TRUE, NULL);
         pFilter->PaceTimer = NULL;
+    }
+    if (pFilter->RxdTimer != NULL)
+    {
+        ExDeleteTimer(pFilter->RxdTimer, TRUE, TRUE, NULL);
+        pFilter->RxdTimer = NULL;
     }
     // The test stream's timer, frames (all completed: pause waited) and
     // slots.
@@ -2623,13 +2635,10 @@ N.B.: It is important to check the ReceiveFlags in NDIS_TEST_RECEIVE_CANNOT_PEND
                 pFilter->RxdTail = OtherTail;
                 pFilter->RxdQueued += OtherCount;
                 pFilter->RxdDeferred += OtherCount;
+                rxdArrived(pFilter);
             }
             pFilter->RxdPriority += PrioCount;
             FILTER_RELEASE_LOCK(&pFilter->Lock, DispatchLevel);
-            if (Other != NULL)
-            {
-                KeInsertQueueDpc(&pFilter->RxdDpc, NULL, NULL);
-            }
             if (Prio != NULL)
             {
                 NdisFIndicateReceiveNetBufferLists(pFilter->FilterHandle, Prio, PortNumber, PrioCount, ReceiveFlags);
@@ -3472,9 +3481,13 @@ rxdApply(
         Filter->RxdCpu = Cpu;
     }
     FILTER_ACQUIRE_LOCK(&Filter->Lock, bFalse);
-    Filter->RxdEnabled = RxdEnable != 0;
+    // No timer (no memory at attach), no deferred receive: it could not rest.
+    Filter->RxdEnabled = RxdEnable != 0 && Filter->RxdTimer != NULL;
     FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
 }
+
+// The rest after PACER_CHAIN_RUNS runs of rxdDpc in a row: 50 us.
+#define RXD_REST 500
 
 // The deferred receive's queue as the core's DPC body sees it (pacer_rxd_dpc).
 static VOID
@@ -3495,27 +3508,30 @@ rxdUnlock(
     FILTER_RELEASE_LOCK(&((PMS_FILTER)Ctx)->Lock, bTrue);
 }
 
+static int
+rxdKind(
+    _In_ PVOID Ctx,
+    _In_ uint32_t At
+    )
+{
+    PNET_BUFFER_LIST Nbl = ((PMS_FILTER)Ctx)->RxdHead;
+    while (Nbl != NULL && At-- > 0)
+    {
+        Nbl = NET_BUFFER_LIST_NEXT_NBL(Nbl);
+    }
+    return Nbl != NULL ? pacerNblRxDefer(Nbl) : PACER_RX_NOW;
+}
+
 static PVOID
 rxdTake(
     _In_ PVOID Ctx,
-    _In_ uint32_t Max,
-    _Out_ uint32_t *Count
+    _In_ uint32_t Count
     )
 {
     PMS_FILTER Filter = (PMS_FILTER)Ctx;
-    PNET_BUFFER_LIST Nbl = Filter->RxdHead;
-    PNET_BUFFER_LIST Chain;
-    ULONG Bulk = 0;
     ULONG Cut;
-
-    while (Nbl != NULL && Bulk < Max && pacerNblRxDefer(Nbl) == PACER_RX_BULK)
-    {
-        Bulk++;
-        Nbl = NET_BUFFER_LIST_NEXT_NBL(Nbl);
-    }
-    Chain = nblCut(&Filter->RxdHead, &Filter->RxdTail, Bulk != 0 ? Bulk : 1, &Cut);
+    PNET_BUFFER_LIST Chain = nblCut(&Filter->RxdHead, &Filter->RxdTail, Count, &Cut);
     Filter->RxdQueued -= Cut;
-    *Count = Cut;
     return Chain;
 }
 
@@ -3561,10 +3577,44 @@ rxdWake(
     KeInsertQueueDpc(&((PMS_FILTER)Ctx)->RxdDpc, NULL, NULL);
 }
 
+// The CPU has no rest from DISPATCH_LEVEL while the DPC queues itself: the
+// timer starts the next run, RXD_REST later.
+static VOID
+rxdRest(
+    _In_ PVOID Ctx
+    )
+{
+    ExSetTimer(((PMS_FILTER)Ctx)->RxdTimer, -(LONG64)RXD_REST, 0, NULL);
+}
+
 static const struct pacer_rxd_ops RxdOps =
 {
-    rxdLock, rxdUnlock, rxdTake, rxdUp, rxdNow, rxdMore, rxdWake
+    rxdLock, rxdUnlock, rxdKind, rxdTake, rxdUp, rxdNow, rxdMore, rxdWake, rxdRest
 };
+
+// Under the Lock: packets joined RxdHead.
+static VOID
+rxdArrived(
+    _In_ PMS_FILTER Filter
+    )
+{
+    pacer_rxd_arrived(&Filter->Rxd, &RxdOps, Filter);
+}
+
+// A callback that runs while the filter pauses either queued the DPC before
+// pause's flush or finds the state no longer running (rxdMore).
+_Use_decl_annotations_
+static VOID
+rxdTimer(
+    PEX_TIMER Timer,
+    PVOID Context
+    )
+{
+    PMS_FILTER Filter = (PMS_FILTER)Context;
+
+    UNREFERENCED_PARAMETER(Timer);
+    pacer_rxd_rested(&Filter->Rxd, &RxdOps, Filter);
+}
 
 _Use_decl_annotations_
 static VOID
@@ -3600,6 +3650,7 @@ rxdDrop(
     Filter->RxdTail = &Filter->RxdHead;
     Filter->RxdQueued = 0;
     Filter->RxdDropped += Count;
+    Filter->Rxd.resting = 0;
     if (Filter->TrackReceives)
     {
         Filter->OutstandingRcvs -= Count;
