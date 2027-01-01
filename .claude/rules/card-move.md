@@ -15,6 +15,8 @@ A PC keeps one network card (owner, 31.12.2026). When that card is exchanged (so
 - **Making a second Realtek VLAN adapter takes IPv4 off the one in use** (Tcpip 4207 "failed to bind to its provider") and
   silences the LAN for 9 s. Turning its `ms_tcpip` binding off and on does not bring it back, a restart of Windows does. So:
   make the adapter, restart, then move the cable.
+- **The card's driver is looked at before the move.** Windows gave songs-snv's new USB card the general driver that had lost packets
+  on mbc weeks before; nothing said so for nine hours (`pc-profile.md`, "two Realtek drivers"; must-have since 1.0.40).
 - What goes along: the LAN address, routes and DNS; the Dante address (no gateway, category Public); the adapters' NAMES (`iface`
   in `device.toml` is a name); `nic_guid` in the PC profile; then `dsync`, the hub, `dasio-<n>`, `dsend`. The leg's firewall rules
   stay on the old adapter until dstack moves them: tell dstack.

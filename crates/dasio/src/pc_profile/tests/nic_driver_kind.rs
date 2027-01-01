@@ -83,8 +83,7 @@ pub(super) fn args(a: &[&str]) -> Vec<String> {
 #[test]
 fn the_shipped_baseline_pins_the_fleet_s_realtek_10_79_50_package() {
     let b = baseline().unwrap();
-    assert_eq!(b.nic_driver.len(), 1);
-    let e = &b.nic_driver[0];
+    let e = pick(&b.nic_driver, &[FOH_ID.to_string()]).unwrap();
     assert_eq!(validate(e), Ok(()));
     assert_eq!(e.hardware_ids, entry().hardware_ids);
     // FOH, dsg and songs-snv run 10.79.50.1003 (18.12.2026, dasio#298).
@@ -104,6 +103,63 @@ fn the_shipped_baseline_pins_the_fleet_s_realtek_10_79_50_package() {
     // FOH's package, read on FOH and songs-snv 18.12.2026, is the pinned
     // one.
     assert_eq!(verify(e, &package()), Vec::<String>::new());
+}
+
+/// mbc's USB card (RTL8156B), and the one songs-snv got on 1.1.2027.
+const USB_ID: &str = r"USB\VID_0BDA&PID_8156&REV_31F4";
+
+/// dasio#396: Windows bound Realtek's general driver `rtucx22x64` 11.19 to
+/// songs-snv's new USB card, the one that lost packets of every flow on mbc
+/// (dasio#24, 13.11.2026), and the check said "as it should be".
+#[test]
+fn the_shipped_baseline_pins_realtek_s_own_driver_for_the_usb_card() {
+    let b = baseline().unwrap();
+    let e = pick(&b.nic_driver, &[USB_ID.to_string()]).expect("a family takes the USB card");
+    assert_eq!(validate(e), Ok(()));
+    assert_eq!(e.hardware_ids, [r"USB\VID_0BDA&PID_8156"]);
+    assert_eq!(e.service.as_deref(), Some("rtu56cx22x64"));
+    assert_eq!(e.version, "1156.22.113.2026");
+    assert_eq!(e.inf, "rtu56cx22x64.inf");
+    // mbc's package, exported from its driver store on 1.1.2027.
+    let mbc = Package {
+        files: [
+            (
+                "rtu56cx22x64.cat",
+                "CF852602634E08E03DBECE989B5F57C3BB41ED0B63962E5B5820BBA6F0E54499",
+            ),
+            (
+                "rtu56cx22x64.inf",
+                "4BD456FEBF8A510FC7F8AC6375B4C023A262A9DC494207FDEC0B94BAF4260C22",
+            ),
+            (
+                "rtu56cx22x64.sys",
+                "97F30D3F1FAE49723E132C0C649B924B2936B3E3ED513112E3D26E20374B60FD",
+            ),
+        ]
+        .map(|(n, h)| (n.to_string(), h.to_string()))
+        .to_vec(),
+        signature: "Valid".into(),
+        signer: SIGNER.into(),
+    };
+    assert_eq!(verify(e, &mbc), Vec::<String>::new());
+    // The pinned driver is no problem, the general one is must-have.
+    let mut card = pc(&[USB_ID], Some("1156.22.113.2026"), Some("Realtek"));
+    card.nic_service = Some("rtu56cx22x64".into());
+    assert_eq!(check(&b.nic_driver, &[], &card), vec![]);
+    let mut general = pc(&[USB_ID], Some("11.19.602.2025"), Some("Realtek"));
+    general.nic_service = Some("rtucx22x64".into());
+    let got = check(&b.nic_driver, &[], &general);
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert!(got[0].must);
+    assert_eq!(got[0].found, "rtucx22x64 (11.19.602.2025 from Realtek)");
+    // alex-nb's USB card (RTL8153) is another chip: no family.
+    assert!(
+        pick(
+            &b.nic_driver,
+            &[r"USB\VID_0BDA&PID_8153&REV_3100".to_string()]
+        )
+        .is_none()
+    );
 }
 
 #[test]
