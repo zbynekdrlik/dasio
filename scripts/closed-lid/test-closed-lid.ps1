@@ -35,19 +35,24 @@ foreach ($c in $shown) {
     $got = Test-Shown $c.attached
     if ($got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
-# What pnputil answers when it switches the device (its exit code) and what the watch makes of it.
+# What pnputil answers when it switches the device (its exit code), whether the device is on after
+# it, and what the watch makes of both. 50 has two meanings: switched so already, or nothing
+# happens before the next start of Windows (songs-snv, 1.1.2027, dasio#399).
 $id = 'ROOT\DISPLAY\0001'
 $plugs = @(
-    @{ name = 'plug: switched'; id = $id; answer = 0; want = ''; asked = "$id True" },
-    @{ name = 'plug: switched so already'; id = $id; answer = 50; want = ''; asked = "$id True" },
+    @{ name = 'plug: switched'; id = $id; answer = 0; on = $true; want = ''; asked = "$id True" },
+    @{ name = 'plug: switched so already'; id = $id; answer = 50; on = $true; want = ''; asked = "$id True" },
+    @{ name = 'plug: a switch before it waits for a restart'; id = $id; answer = 50; on = $false; want = "Windows wants a restart to switch $id"; asked = "$id True" },
+    @{ name = 'plug out: switched so already'; id = $id; out = $true; answer = 50; on = $false; want = ''; asked = "$id False" },
+    @{ name = 'plug out: a switch before it waits for a restart'; id = $id; out = $true; answer = 50; on = $true; want = "Windows wants a restart to switch $id"; asked = "$id False" },
     @{ name = 'plug: Windows wants a restart first'; id = $id; answer = 3010; want = "Windows wants a restart to switch $id"; asked = "$id True" },
     @{ name = 'plug: refused'; id = $id; answer = 5; want = "pnputil answered 5 for $id"; asked = "$id True" },
     @{ name = 'plug: no device'; id = ''; answer = 0; want = 'no virtual display on this PC (virtual-display.ps1 installs it)'; asked = '' }
 )
 foreach ($c in $plugs) {
     $script:asked = ''
-    $answer = $c.answer
-    $got = Set-Virtual $true $c.id { param($device, $on) $script:asked = "$device $on"; $answer }
+    $answer = $c.answer; $isOn = $c.on
+    $got = Set-Virtual (-not $c.out) $c.id { param($device, $on) $script:asked = "$device $on"; $answer } { param($device) $isOn }
     $type = if ($null -eq $got) { 'null' } else { $got.GetType().Name }
     if ($type -ne 'String' -or $got -cne $c.want -or $script:asked -cne $c.asked) {
         "FAIL $($c.name): [$type] '$got' after '$($script:asked)' (want '$($c.want)' after '$($c.asked)')"; $failed++

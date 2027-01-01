@@ -47,5 +47,29 @@ $why = Set-Plugged $true
 $shown = @(Wait-Ours 1)
 Test-That 'then on at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - $hz) -lt 0.5) "why '$why', $(& $all)"
 [void](Set-Plugged $false)
+# Installed while no other display is there, as with a closed lid (songs-snv, 1.1.2027): Windows
+# refuses to switch off its only display and then switches the device no more before a restart.
+# So it stays on, and when a screen is back the watch's call still takes it out.
+Add-Type -Namespace LidTest -Name Topology -MemberDefinition '[DllImport("user32.dll")] public static extern int SetDisplayConfig(uint n, IntPtr p, uint m, IntPtr q, uint flags);'
+function Set-Topology([uint32]$Kind) { return [LidTest.Topology]::SetDisplayConfig(0, [IntPtr]::Zero, 0, [IntPtr]::Zero, 0x80 -bor $Kind) }
+function Get-Others { return @(@([ClosedLid.Native]::Attached()) | Where-Object { $_.Name -ne $name }) }
+function Wait-Others([bool]$There) {
+    $until = (Get-Date).AddSeconds(30)
+    while ([bool]@(Get-Others).Count -ne $There -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+    return [bool]@(Get-Others).Count
+}
+$why = Set-Plugged $true
+[void](Wait-Ours 1)
+$external = 8; $extend = 4
+$e = Set-Topology $external
+Test-That 'only the virtual one is shown' (-not (Wait-Others $false)) "SetDisplayConfig answered $e, $(& $all)"
+$threw = ''
+try { & (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz $hz } catch { $threw = $_.Exception.Message }
+Test-That 'installed with no other display: goes through' ($threw -eq '') $threw
+Test-That 'installed with no other display: stays on' (@(Wait-Ours 1).Count -eq 1) (& $all)
+$e = Set-Topology $extend
+Test-That 'the other display is back' (Wait-Others $true) "SetDisplayConfig answered $e, $(& $all)"
+$why = Set-Plugged $false
+Test-That 'then off, gone' ($why -eq '' -and @(Wait-Ours 0).Count -eq 0) "why '$why', $(& $all)"
 if ($failed) { throw "$failed checks failed" }
 'the virtual display works as set'
