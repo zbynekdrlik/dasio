@@ -226,3 +226,4 @@ registry|{user}\Software\Microsoft\Windows\CurrentVersion\Policies\System|Disabl
 registry|HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist|384
 registry|HKLM\SOFTWARE\Policies\Microsoft\WindowsStore|AutoDownload
 registry|HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot|LimitSecureBootRequiredServiceData
+registry|HKLM\SYSTEM\CurrentControlSet\Services\RasMan|Start

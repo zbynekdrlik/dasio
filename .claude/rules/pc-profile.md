@@ -233,6 +233,10 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   mbc since 28.12.2026, 08:11 CET (Live closed, zbynekdrlik/smixer#9): the card alone on 0 (both `SettingIndex` 5 in the site
   profile), `others_affinity = "0xC02"` (1, 10, 11), dasio 2-3, smixer's mixer 4-9; what has no sound starts with `/affinity C02`.
   The keeper moves only programs that still run on every CPU: after a change move those on the old mask by hand (or restart).
+- **A click on Windows' quick settings (network, sound, at the clock) stopped a Dante card** (songs-snv, 1.1.2027, dasio#396): it
+  starts the VPN service `RasMan`, and each start costs packets 50-170 ms later (0.2-8 ms). Off in the baseline since 1.0.41. The
+  same click opens the camera and the device panel, so Windows' camera log names the moment but not the cause: start a suspect on
+  purpose, alone, before it is switched off (`Get-Process` with its `StartTime` shows which service began in that second).
 - **A CPU at 100 % in the power plan still drops its clock** (FOH's 7950X, 23.12.2026, dasio#22). Beside a song it took band Live's
   chip (CPUs 16-31) from 5.0 down to 3.2-4 GHz for 50-140 ms, 33 to 48 times in five minutes, deepest in the first 45 minutes after a
   boot. No event log line, no temperature limit (77 °C), no other program: every thread there just needs 1.6 times its CPU time.
