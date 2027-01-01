@@ -48,6 +48,22 @@ Test-That 'installed while on: off' (@(Wait-Ours 0).Count -eq 0) (& $all)
 $why = Set-Plugged $true
 $shown = @(Wait-Ours 1)
 Test-That 'then on at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - $hz) -lt 0.5) "why '$why', $(& $all)"
+# The way back when the lid opens, by the watch itself: ours is on beside the
+# runner's own screen, as when the panel comes back, and goes out after that
+# one stayed 30 s. Not earlier: a projector drops its link for a moment.
+$began = Get-Date
+$watch = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot 'closed-lid.ps1')`"" -WindowStyle Hidden -PassThru
+try {
+    while (@(Get-Ours).Count -and ((Get-Date) - $began).TotalSeconds -lt 120) { Start-Sleep -Milliseconds 500 }
+    $took = ((Get-Date) - $began).TotalSeconds
+    Start-Sleep -Seconds 5
+    $left = @(@([ClosedLid.Native]::Attached()) | Where-Object { $_.Name -ne $name }).Count
+    Test-That 'the watch takes it out beside a real screen, after 30 s' ($took -ge 28 -and $took -lt 120 -and @(Get-Ours).Count -eq 0 -and $left -ge 1) "after $([int]$took) s: $(& $all)"
+    "     after $([int]$took) s: $(& $all)"
+} finally {
+    Get-Content $log -Tail 5 -ErrorAction SilentlyContinue
+    Stop-Process -Id $watch.Id -Force -ErrorAction SilentlyContinue
+}
 [void](Set-Plugged $false)
 if ($failed) { throw "$failed checks failed" }
 'the virtual display works as set'
