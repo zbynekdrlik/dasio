@@ -40,13 +40,13 @@ paths:
   the panel stays attached with its lid closed although no monitor answers
   (songs-snv since 19.12.2026, mbc since 23.12.2026). On mbc Windows forces
   it: `QueryDisplayConfig` target status 0x11, FORCED_AVAILABILITY_SYSTEM
-  (songs-snv: not read yet). The desktop draws there (on songs-snv Resolume
+  (songs-snv the same, 1.1.2027). The desktop draws there (on songs-snv Resolume
   too), but it has no vertical blank, so Ableton's window stays black
   (dasio#360). The watch counts a forced panel as none; when Windows does not
   say, a look decides nothing (the log says so). Do not ask for a monitor
   device instead. Out of the virtual display only after a real one stayed
   30 s. Every plug-in is out-then-in, so a display that is on and shows
-  nothing starts anew; a plug-in that shows nothing is tried again after
+  nothing starts anew (not when Windows keeps the "out" for its next start); a plug-in that shows nothing is tried again after
   10 min (3 at most, until a display shows), and one Windows refuses after
   1 min, then every 10 min.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs

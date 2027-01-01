@@ -4,6 +4,7 @@
 # to half its pictures on a display of 60 Hz; RustDesk's own virtual one
 # (usbmmidd) has 60 Hz compiled in.
 #   virtual-display.ps1 [-Width 2560] [-Height 1440] [-Hz 165]
+# It needs the closed-lid.ps1 of the same version beside it.
 # Run elevated, once per PC and again for another mode or a newer driver. The
 # display is one device. It is left switched off where a screen is (the watch
 # switches it on within seconds where none is), and on where none is. It stays
@@ -13,6 +14,9 @@
 # so Windows has no other to choose.
 param([ValidateRange(640, 7680)][int]$Width = 2560, [ValidateRange(480, 4320)][int]$Height = 1440, [ValidateRange(24, 500)][int]$Hz = 165)
 $ErrorActionPreference = 'Stop'
+# Asked first: without it a driver would be installed and then left switched on.
+$watch = Join-Path $PSScriptRoot 'closed-lid.ps1'
+if (-not (Select-String -LiteralPath $watch -Pattern '^function Get-Leave\b' -Quiet)) { throw "$watch is another version than this script; nothing changed" }
 $release = '26.12.3'
 $url = "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/$release/VirtualDisplayDriver-x64.Driver.Only.zip"
 $sha256 = '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066'
@@ -130,7 +134,7 @@ if ($device.Count -ne 1) { throw "no virtual display device after the install: $
 # Where it is the only display (the lid is closed) it stays on: Windows does
 # not switch that one off, it only keeps the order for its next start.
 $left = & {
-    . (Join-Path $PSScriptRoot 'closed-lid.ps1') -FunctionsOnly
+    . $watch -FunctionsOnly
     Add-Native
     # Looks for 10 s at most until Windows shows the new display: it may
     # change what it shows beside it then.
@@ -139,7 +143,9 @@ $left = & {
         Start-Sleep -Milliseconds 500
         $displays = @(ConvertTo-Display @([ClosedLid.Native]::Attached()))
     } while (-not @($displays | Where-Object { Test-Ours $_.Name }).Count -and (Get-Date) -lt $until)
-    if (-not (Test-Screen $displays)) { return 'left on, no screen is there; a mode other than before comes with its next switching on' }
+    $leave = Get-Leave $displays
+    if (-not $leave) { throw "the virtual display is installed, but Windows does not show it$(if ($restart) { ': it wants a restart first' }) (attached: $(Format-Displays $displays))" }
+    if ($leave -eq 'on') { return 'left on, no screen is there; a mode other than before comes with its next switching on' }
     $why = Set-Plugged $false
     if ($why) { throw "the virtual display is installed but not switched off: $why" }
     'switched off'
