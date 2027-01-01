@@ -101,3 +101,4 @@
 - 1.1.2027: #396, PR #405 (1.0.40, merge 8231fb0): Realtek's own driver on the USB card RTL8156B in the baseline; on songs-snv since 11:33 CET.
 - 1.1.2027: #396, #117, PR #407 (1.0.41, merge 1a219b8): 4333b53 [red], cb64922 [green]: Windows' VPN service off on every dasio PC (songs-snv lost 16-32 samples 0.1 s after each start of it); one bridge loop for Windows and Linux.
 - 1.1.2027: #408, PR #409 (1.0.42, merge 30afee3): dstack v1.7.1 -> v1.8.1, the Dante filter lets a sound out to whatever port its receiver names.
+- 1.1.2027: #408, songs-snv: 1.0.42 and the filter of dstack 1.8.1 (22:01 CET), nothing lost; alex-nb is left. #410, PR #411 (1.0.43, merge 1fcfaa9): 29acb68 [red], ad9d627 [green]: the restart of a sound computer ends the hall's mixer first; its entry in FOH's profile.
