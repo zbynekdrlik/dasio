@@ -35,28 +35,49 @@ foreach ($c in $shown) {
     $got = Test-Shown $c.attached
     if ($got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
-# What pnputil answers when it switches the device (its exit code), whether the device is on after
-# it, and what the watch makes of both. 50 has two meanings: switched so already, or nothing
-# happens before the next start of Windows (songs-snv, 1.1.2027, dasio#399).
+# What Windows answers when the watch switches the device, whether the device is on after it, and
+# what the watch makes of both: only the device's state counts. With the lid closed Windows takes
+# the order to switch off its only display and keeps it for its next start, and from then on it
+# calls every order done (songs-snv, 1.1.2027, dasio#399).
 $id = 'ROOT\DISPLAY\0001'
 $plugs = @(
-    @{ name = 'plug: switched'; id = $id; answer = 0; on = $true; want = ''; asked = "$id True" },
-    @{ name = 'plug: switched so already'; id = $id; answer = 50; on = $true; want = ''; asked = "$id True" },
-    @{ name = 'plug: a switch before it waits for a restart'; id = $id; answer = 50; on = $false; want = "Windows wants a restart to switch $id"; asked = "$id True" },
-    @{ name = 'plug out: switched so already'; id = $id; out = $true; answer = 50; on = $false; want = ''; asked = "$id False" },
-    @{ name = 'plug out: a switch before it waits for a restart'; id = $id; out = $true; answer = 50; on = $true; want = "Windows wants a restart to switch $id"; asked = "$id False" },
-    @{ name = 'plug: Windows wants a restart first'; id = $id; answer = 3010; want = "Windows wants a restart to switch $id"; asked = "$id True" },
-    @{ name = 'plug: refused'; id = $id; answer = 5; want = "pnputil answered 5 for $id"; asked = "$id True" },
-    @{ name = 'plug: no device'; id = ''; answer = 0; want = 'no virtual display on this PC (virtual-display.ps1 installs it)'; asked = '' }
+    @{ name = 'plug in: on'; on = $true; said = ''; after = $true; want = ''; asked = "$id True" },
+    @{ name = 'plug in: on although Windows complained'; on = $true; said = 'on already'; after = $true; want = ''; asked = "$id True" },
+    @{ name = 'plug in: kept for the next start'; on = $true; said = ''; after = $false; want = "$id is still off: Windows keeps the order for its next start"; asked = "$id True" },
+    @{ name = 'plug in: refused'; on = $true; said = 'The device is not connected.'; after = $false; want = "$id is still off: The device is not connected."; asked = "$id True" },
+    @{ name = 'plug out: off'; on = $false; said = ''; after = $false; want = ''; asked = "$id False" },
+    @{ name = 'plug out: kept for the next start'; on = $false; said = ''; after = $true; want = "$id is still on: Windows keeps the order for its next start"; asked = "$id False" }
 )
 foreach ($c in $plugs) {
     $script:asked = ''
-    $answer = $c.answer; $after = $c.on
-    $got = Set-Virtual (-not $c.out) $c.id { param($device, $on) $script:asked = "$device $on"; $answer } { param($device) $after }
+    $said = $c.said; $after = $c.after
+    $got = Set-Virtual $c.on $id { param($device, $on) $script:asked = "$device $on"; $said } { param($device) $after }
     $type = if ($null -eq $got) { 'null' } else { $got.GetType().Name }
     if ($type -ne 'String' -or $got -cne $c.want -or $script:asked -cne $c.asked) {
         "FAIL $($c.name): [$type] '$got' after '$($script:asked)' (want '$($c.want)' after '$($c.asked)')"; $failed++
     } else { "ok   $($c.name)" }
+}
+$script:asked = ''
+$got = Set-Virtual $true '' { $script:asked = 'asked' } { $true }
+if ($got -cne 'no virtual display on this PC (virtual-display.ps1 installs it)' -or $script:asked) { "FAIL plug: no device: '$got' '$($script:asked)'"; $failed++ } else { 'ok   plug: no device' }
+# pnputil answers 1167 (not connected) for a device that was off when Windows started and switches
+# nothing: after a start with the lid closed the PC had no display (songs-snv, 1.1.2027). CI cannot
+# restart its Windows, so this looks at what the watch calls.
+$calls = @([Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'closed-lid.ps1'), [ref]$null, [ref]$null).FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like '*pnputil*' }, $true))
+if ($calls.Count) { "FAIL the watch switches with pnputil (line $($calls[0].Extent.StartLineNumber))"; $failed++ } else { 'ok   the watch does not switch with pnputil' }
+# Whether a screen is there, which decides how an install leaves the virtual display.
+$ours = @{ Name = 'Virtual Display Driver'; Forced = $false }; $amd = 'AMD Radeon 760M Graphics'
+$screens = @(
+    @{ name = 'screen: the lid is open'; shown = @($ours, @{ Name = $amd; Forced = $false }); want = $true },
+    @{ name = 'screen: the lid is closed, the panel is gone'; shown = @($ours); want = $false },
+    @{ name = 'screen: the lid is closed, Windows forces the panel'; shown = @($ours, @{ Name = $amd; Forced = $true }); want = $false },
+    @{ name = 'screen: Windows did not say whether it forces the panel'; shown = @($ours, @{ Name = $amd; Forced = $null }); want = $false },
+    @{ name = 'screen: only RustDesk''s beside ours'; shown = @($ours, @{ Name = 'USB Mobile Monitor Virtual Display'; Forced = $false }); want = $false },
+    @{ name = 'screen: nothing'; shown = @(); want = $false }
+)
+foreach ($c in $screens) {
+    $got = Test-Screen @($c.shown | ForEach-Object { [pscustomobject]$_ })
+    if ($got -isnot [bool] -or $got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
 # The watch over time: one look every 2 s, each sequence from a fresh state.
 # A step is the attached displays of one look, then the action wanted ('-' = none).
