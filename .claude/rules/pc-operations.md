@@ -187,6 +187,7 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   - Another set in the running Live: Ctrl+O, type the path, Open, "No" at the save question; about 1.5 min.
     AbleSet's window stays on top of Live's file dialog, so read the name field (`WM_GETTEXT`) before Open.
   - `remoteos-call get` takes text of 10 MB but binary files only up to about 6.5 MB: split a trace or a set.
+  - alex-nb refuses `put` (31.12.2026), `get` works: `airuleset.py share --private <file>` here, `Invoke-WebRequest` of its LAN address there.
 - **An uninstalled instance leaves the PC's profile first** (dasio#290, 22.12.2026). FOH's `pc-profile.toml` still
   held `Services\dasio-2` (`ImagePath`, `Start`), so the next profile check wrote the removed service's key back.
   Take its `[[registry]]` and `[[process]]` entries out, uninstall, then read `Test-Path` on the key.
