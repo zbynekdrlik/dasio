@@ -170,6 +170,11 @@
   would write the string and ask for the next NIC restart. Very likely the
   driver's start writes its own type (seen from the order of reads, not
   traced). On every other key, `{nic_device}` too, the type counts.
+- **The USB card RTL8156B has two Realtek drivers, and Windows takes the
+  wrong one by itself** (dasio#24, #396): `rtucx22x64` 11.19 loses single
+  packets of every flow under other traffic and counts none, `rtu56cx22x64`
+  1156.22 is the pinned one since 1.0.40. So an exchanged or added USB card
+  gets its driver before it carries Dante: `install.ps1 -NicDriver`.
 - **The Dante NIC's driver is a `[[nic_driver]]` entry** (dasio#128,
   17.11.2026), by the NIC's hardware (`hardware_ids` prefixes of its PnP
   hardware IDs, matched up to `&`/`\`), never by the driver bound now.

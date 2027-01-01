@@ -1708,6 +1708,33 @@ sha256 = "24F8E3153B9ADD8EA5CFE6B952E63EFD1D614338DAF9B047B704ABAD5FF7FA15"
 name = "rt640x64.sys"
 sha256 = "058A4AF21BD04C27C07E6AA4E0B2285C9573C3052BE487271A7A60C67CCDD4BE"
 
+# The USB card RTL8156B (mbc, songs-snv). Realtek has two NetAdapterCx
+# drivers for it, and Windows binds the general one by itself when a card is
+# plugged in. The package comes from the Microsoft Update Catalog
+# ("Realtek Net 1156.22.113.2026").
+[[nic_driver]]
+family = "Realtek USB 2.5G (rtu56cx22x64)"
+hardware_ids = ['USB\VID_0BDA&PID_8156']
+service = "rtu56cx22x64"
+version = "1156.22.113.2026"
+provider = "Realtek"
+inf = "rtu56cx22x64.inf"
+signer = "Microsoft Windows Hardware Compatibility Publisher"
+source = "mbc's driver store: pnputil /export-driver <its rtu56cx22x64.inf oem name> <folder>"
+why = "Realtek's general driver rtucx22x64 11.19.602.2025, which Windows takes by itself, loses single packets of every flow under other traffic and counts none of them: on mbc a 10 s download did it each time, whatever the receive buffers, and the switch had dropped none (13.11.2026, dasio#24). Realtek's driver for this chip ended that. songs-snv's USB card ran the general one again from 1.1.2027 and lost packets while songs played (dasio#396)"
+
+[[nic_driver.files]]
+name = "rtu56cx22x64.inf"
+sha256 = "4BD456FEBF8A510FC7F8AC6375B4C023A262A9DC494207FDEC0B94BAF4260C22"
+
+[[nic_driver.files]]
+name = "rtu56cx22x64.cat"
+sha256 = "CF852602634E08E03DBECE989B5F57C3BB41ED0B63962E5B5820BBA6F0E54499"
+
+[[nic_driver.files]]
+name = "rtu56cx22x64.sys"
+sha256 = "97F30D3F1FAE49723E132C0C649B924B2936B3E3ED513112E3D26E20374B60FD"
+
 # The oldest graphics driver of a maker on a PC with two or more graphics
 # cards (dasio#296); with one card nothing is checked. A WARN and the tray's
 # count, never must-have; `apply` installs no driver. The steps:
