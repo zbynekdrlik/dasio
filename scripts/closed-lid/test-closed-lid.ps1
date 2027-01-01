@@ -51,8 +51,8 @@ $plugs = @(
 )
 foreach ($c in $plugs) {
     $script:asked = ''
-    $answer = $c.answer; $isOn = $c.on
-    $got = Set-Virtual (-not $c.out) $c.id { param($device, $on) $script:asked = "$device $on"; $answer } { param($device) $isOn }
+    $answer = $c.answer; $after = $c.on
+    $got = Set-Virtual (-not $c.out) $c.id { param($device, $on) $script:asked = "$device $on"; $answer } { param($device) $after }
     $type = if ($null -eq $got) { 'null' } else { $got.GetType().Name }
     if ($type -ne 'String' -or $got -cne $c.want -or $script:asked -cne $c.asked) {
         "FAIL $($c.name): [$type] '$got' after '$($script:asked)' (want '$($c.want)' after '$($c.asked)')"; $failed++
