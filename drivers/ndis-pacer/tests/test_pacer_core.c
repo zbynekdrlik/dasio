@@ -883,6 +883,8 @@ struct rxd_model {
     uint32_t stop_at;   /* the filter pauses: the queue is dropped */
     uint64_t clock;
     uint64_t cost;
+    uint64_t started; /* the clock when this run began */
+    uint64_t worst;   /* the longest run */
     int running;
     int locked;
     int lock_errors;
@@ -929,9 +931,14 @@ static void r_wake(void *ctx)
     m->queued = 1;
 }
 
+static uint64_t r_now(void *ctx)
+{
+    return ((struct rxd_model *)ctx)->clock;
+}
+
 static void r_up(void *ctx, void *chain, uint32_t count);
 
-static const struct pacer_rxd_ops rxd_ops = {r_lock, r_unlock, r_take, r_up, r_more, r_wake};
+static const struct pacer_rxd_ops rxd_ops = {r_lock, r_unlock, r_take, r_up, r_now, r_more, r_wake};
 
 static void r_up(void *ctx, void *chain, uint32_t count)
 {
@@ -975,7 +982,11 @@ static uint32_t r_dpcs(struct rxd_model *m)
     m->queued = 1;
     while (m->queued && runs < 1000) {
         m->queued = 0;
+        m->started = m->clock;
         pacer_rxd_dpc(&m->r, &rxd_ops, m);
+        if (m->clock - m->started > m->worst) {
+            m->worst = m->clock - m->started;
+        }
         runs++;
     }
     return runs;
@@ -992,6 +1003,21 @@ static void rxd_dpc(void)
     CHECK(m.up == RXD_ITEMS && m.in_order == RXD_ITEMS);
     CHECK(runs > 1 && m.r.runs == runs && m.r.most <= PACER_RXD_SLICE && m.r.most > 0);
     CHECK(m.r.running == 0 && m.locked == 0 && m.lock_errors == 0);
+
+    /* Discovery packets of 0.2 ms each: a run ends by time, with the packet
+     * it is at, so the CPU's other DPCs wait no longer than that. */
+    rxd_model_init(&m, 64, 2000);
+    runs = r_dpcs(&m);
+    CHECK(m.up == 64 && m.in_order == 64);
+    CHECK(m.worst <= PACER_RXD_LIMIT + 2000);
+    CHECK(m.r.longest == m.worst);
+
+    /* Cheap ones: as many as the time allows, not one a run. */
+    rxd_model_init(&m, RXD_ITEMS, 30);
+    runs = r_dpcs(&m);
+    CHECK(m.up == RXD_ITEMS && m.in_order == RXD_ITEMS);
+    CHECK(m.worst <= PACER_RXD_LIMIT + PACER_RXD_BULK * 30 && m.r.longest == m.worst);
+    CHECK(runs <= 7 && m.r.most >= PACER_RXD_LIMIT / 30);
 
     /* Nothing waits: no run is counted, nothing is queued. */
     rxd_model_init(&m, 0, 1);

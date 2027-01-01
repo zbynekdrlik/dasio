@@ -3521,6 +3521,15 @@ rxdUp(
                                        NDIS_DEFAULT_PORT_NUMBER, Count, NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL);
 }
 
+static uint64_t
+rxdNow(
+    _In_ PVOID Ctx
+    )
+{
+    UNREFERENCED_PARAMETER(Ctx);
+    return pacerNow();
+}
+
 // Pause sets Pausing under the Lock before rxdDrop and KeFlushQueuedDpcs, so
 // a run queued here is either queued before that flush (which waits for it;
 // it finds the queue dropped) or not queued at all: none runs after the
@@ -3545,7 +3554,7 @@ rxdWake(
 
 static const struct pacer_rxd_ops RxdOps =
 {
-    rxdLock, rxdUnlock, rxdTake, rxdUp, rxdMore, rxdWake
+    rxdLock, rxdUnlock, rxdTake, rxdUp, rxdNow, rxdMore, rxdWake
 };
 
 _Use_decl_annotations_

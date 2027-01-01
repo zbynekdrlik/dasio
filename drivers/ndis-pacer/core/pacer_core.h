@@ -198,12 +198,21 @@ int pacer_rx_defer(const uint8_t *frame, uint32_t len);
 
 /* What one run of the deferred receive's DPC hands up at most. */
 #define PACER_RXD_SLICE 64u
+/* ... and how long it lasts, 100 ns units (100 us): then it ends with the
+ * piece it is at. What a packet costs Windows is not ours: about 10 us for
+ * TCP, 0.2 ms for a multicast discovery packet with many listeners, each
+ * with the firewall's check. Limited by a count alone, one run took 12.4 ms,
+ * and the Dante card's DPCs on that CPU waited (dasio#396). */
+#define PACER_RXD_LIMIT 1000u
+/* TCP packets that go up together at most; discovery goes up one by one. */
+#define PACER_RXD_BULK 8u
 
 /* The deferred receive's state; read and written under the caller's lock. */
 struct pacer_rxd {
     int running;      /* a run hands packets up */
     uint64_t runs;    /* runs that had something to do */
     uint64_t most;    /* the most packets one run handed up */
+    uint64_t longest; /* the longest run, 100 ns units */
 };
 
 /* The driver around it; `lock` is the caller's one lock. */
@@ -215,6 +224,8 @@ struct pacer_rxd_ops {
     void *(*take)(void *ctx, uint32_t max, uint32_t *count);
     /* Outside the lock: the chain goes up to Windows. */
     void (*up)(void *ctx, void *chain, uint32_t count);
+    /* The clock, 100 ns units. */
+    uint64_t (*now)(void *ctx);
     /* Under the lock: 1 when more waits and the filter runs. */
     int (*more)(void *ctx);
     /* Under the lock: queues the DPC that calls pacer_rxd_dpc. */
