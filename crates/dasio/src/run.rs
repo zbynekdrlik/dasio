@@ -9,9 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dstack::daemon::Place;
 use dstack::host::{self, Signals, Stopped};
-use dstack::media::source::Source;
 use dstack::stream::PumpStats;
 use shm::{Shape, Shared};
 use tracing::{error, info, warn};
@@ -42,7 +40,7 @@ pub fn run(
     stop_asked: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let spare = tuning.spare;
-    let (cfg, kind) = device_config(&config, ip)?;
+    let (cfg, kind) = crate::start::device_config(&config, ip)?;
     if kind == crate::kind::Kind::PcOnly {
         return crate::run_pc::run(instance, &stop_asked);
     }
@@ -73,8 +71,12 @@ pub fn run(
         let at = crate::run_bridge::Instance {
             number: instance,
             dir: &minutes_dir,
+            ip,
+            clock,
+            tuning,
         };
-        return crate::run_bridge::run(at, bridge, cfg, ip, clock, tuning, stop_asked);
+        let asio = dstack_asio::win::WinDevice::new;
+        return crate::run_bridge::run(at, bridge, asio, cfg, stop_asked);
     }
     let own = crate::own_cpus(&cfg);
     let shape = Shape::new(cfg.rx.len() as u32, cfg.tx.len() as u32, cfg.block as u32)
@@ -433,14 +435,7 @@ pub(crate) fn start_device(
     ip: std::net::Ipv4Addr,
     clock: host::ClockSource,
     tuning: crate::Tuning,
-) -> Result<
-    (
-        host::Prepared,
-        Arc<dstack::daemon::media::Media>,
-        Vec<usize>,
-    ),
-    String,
-> {
+) -> Result<crate::start::Ready, String> {
     // The process on its own cores first: it starts with its parent's set
     // (on the FOH PC Process Lasso moves it later), and a thread cannot be
     // pinned outside its process's set (error 87 there).
@@ -462,77 +457,13 @@ pub(crate) fn start_device(
         // media threads run at 31 (dstack's ask_realtime on Windows).
         realtime_class()?;
     }
-    let engine_tx: Vec<usize> = (0..cfg.tx.len()).collect();
-    if clock == host::ClockSource::System {
-        warn!(
-            ?clock,
-            "test clock: PTP time is this machine's clock, not the network's"
-        );
-    }
-    // The config as read above, its slot included (Windows has no control
-    // socket: none).
-    let prepared = host::prepare_config(cfg, &Place::Ip(ip), None, &engine_tx, clock)
-        .map_err(|e| e.to_string())?;
-    let media = prepared.media();
+    let (prepared, media, engine_tx) = crate::start::prepare(cfg, ip, clock)?;
     if tuning.kernel_tx {
         kernel_tx(&media, ip)?;
     } else {
         warn!("test clock: audio TX on the UDP sockets, without dasio's NDIS filter");
     }
-    for &tx in &engine_tx {
-        media.tx.set_source(tx, Source::Engine);
-    }
     Ok((prepared, media, engine_tx))
-}
-
-/// The device config at `path`, its control ports and process id from the
-/// slot it had last time or the first free one on `ip` when it names none ([`crate::place::device_config`]
-/// with dstack's `slots::pick`, the rule dsend and dlisten use, dasio#89),
-/// and the instance's kind ([`crate::kind`], dasio#106).
-fn device_config(
-    path: &std::path::Path,
-    ip: std::net::Ipv4Addr,
-) -> Result<(dstack::device::DeviceConfig, crate::kind::Kind), String> {
-    use crate::place::{Slot, SlotFrom};
-    let shown = path.display();
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
-    let kind = crate::kind::kind(&text).map_err(|e| format!("{shown}: {e}"))?;
-    let (cfg, from) =
-        crate::place::device_config(&text, |state| {
-            match dstack_endpoint::slots::pick(&Place::Ip(ip), state, None, None) {
-                (Some(p), Some(k)) => Some(Slot {
-                    arc: p.arc,
-                    cmc: p.cmc,
-                    flows: p.flows,
-                    process_id: k,
-                }),
-                _ => None,
-            }
-        })
-        .map_err(|e| format!("{shown}: {e}"))?;
-    let (arc, cmc, flows, process_id) =
-        (cfg.arc_port, cfg.cmc_port, cfg.flows_port, cfg.process_id);
-    match from {
-        SlotFrom::Config => info!(
-            arc,
-            cmc, flows, process_id, "the device's control ports: from its config"
-        ),
-        SlotFrom::Picked => info!(
-            arc,
-            cmc,
-            flows,
-            process_id,
-            "the device's control ports: the set it had last time, else the first free on its address"
-        ),
-        SlotFrom::Defaults => warn!(
-            arc,
-            cmc,
-            flows,
-            process_id,
-            "the device's control ports: no slot free on its address, the stack's defaults"
-        ),
-    }
-    Ok((cfg, kind))
 }
 
 /// Seconds since the Unix epoch (0 before it).

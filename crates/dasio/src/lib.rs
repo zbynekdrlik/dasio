@@ -35,6 +35,7 @@ pub mod logfile;
 pub mod losses;
 pub mod minutes;
 pub mod miss_watch;
+mod pc;
 pub mod pc_profile;
 pub mod place;
 #[cfg(windows)]
@@ -44,13 +45,13 @@ pub mod register;
 pub mod rig;
 #[cfg(windows)]
 pub mod run;
-#[cfg(windows)]
 pub mod run_bridge;
 #[cfg(windows)]
 mod run_pc;
 pub mod rx_arrival;
 pub mod service;
 pub mod shape_publish;
+pub mod start;
 pub mod startup;
 pub mod to_asio_pull;
 pub mod turnaround;

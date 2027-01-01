@@ -161,7 +161,7 @@ fn the_bridge_instance_reads_and_keeps_the_seed() {
         assert_eq!(found.len(), 1, "{needle}: once in run_bridge.rs");
         found[0]
     };
-    let path = once("asrc_seed::path(at.dir, &bridge.driver)");
+    let path = once("asrc_seed::path(dir, &bridge.driver)");
     let helper_start = once("\nfn seed_bridge(");
     let read = once("asrc_seed::at_start(&Seed::read(path))");
     let given = once("b.seed_from(s);");

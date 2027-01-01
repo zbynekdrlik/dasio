@@ -1,7 +1,7 @@
 //! A bridge instance as a rig service (dasio#392): its gains shown and set
 //! by dcontroller over the rig-service contract, version 2 (dcontroller's
 //! `docs/rig-service-contract.md`), with dstack's shared server
-//! (`dstack_endpoint::contract`; the Windows glue is `windows`).
+//! (`dstack_endpoint::contract`; its server is [`serve`]).
 //!
 //! On only with [`FILE`] in the instance's folder:
 //!
@@ -39,8 +39,7 @@ use crate::gains::{
 };
 use crate::levels::{self, View};
 
-#[cfg(windows)]
-pub mod windows;
+pub mod serve;
 
 /// The file in the instance's folder that switches the API on.
 pub const FILE: &str = "rig.toml";

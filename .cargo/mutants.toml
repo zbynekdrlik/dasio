@@ -2,6 +2,8 @@
 # decision code only. Windows-only code is compiled out on the Linux runner,
 # so its mutants would pass unseen: excluded here, and kept thin glue over
 # the portable modules (guard, liveness, reset, service, shm's layout).
+# run_bridge.rs and rig/serve.rs are built on Linux too (dasio#117), but only
+# the whole-instance test (tests/bridge_instance.rs) sees them: thin glue as well.
 profile = "mutants"
 test_tool = "nextest"
 exclude_globs = [
@@ -32,7 +34,7 @@ exclude_globs = [
   "crates/dasio/src/pc_profile/hold/windows.rs",
   "crates/dasio/src/main.rs",
   "crates/dasio/src/probe.rs",
-  "crates/dasio/src/rig/windows.rs",
+  "crates/dasio/src/rig/serve.rs",
   "crates/dasio/src/run.rs",
   "crates/dasio/src/run/app_ended.rs",
   "crates/dasio/src/run/counts.rs",
