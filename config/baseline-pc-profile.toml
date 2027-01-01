@@ -68,6 +68,12 @@ dword = 1
 why = "owner: Windows updates are dasio's job, never automatic (dasio#109, #120)"
 
 [[registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsStore'
+name = "AutoDownload"
+dword = 2
+why = "the Microsoft Store updates no app by itself either (2 = off; songs-snv, 1.1.2027, dasio#396)"
+
+[[registry]]
 key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 name = "ExcludeWUDriversInQualityUpdate"
 dword = 1
