@@ -170,7 +170,7 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
   checks that the band Ableton is attached to its dasio instance
   (`attached=1` in the instance log) and that Lasso's affinities hold.
 - **A mixer on the Yamaha card that is no Live** (`mm-mixer.exe`, master-mixer, on FOH's CPUs 8-15 since 1.1.2027, dasio#410):
-  `quit-live.ps1` and `reboot-daw-pc.ps1` close only Abletons, so end it its own way before a restart. An entry goes by the
+  `reboot-daw-pc.ps1` ends it by its own order (`quit-mixer.ps1`), its task starts it again within a minute. An entry goes by the
   name alone: every process of that name gets its CPUs and class about 0.1 s after its start, a helper run at low priority too.
 - **Windows 10 swaps out a DAW's idle memory** (FOH 23.12.2026, 19044, dasio#22). Every page a program has not touched for about
   100 s goes to the swap file, however much RAM is free: 20.3 GB of band Live became 7.7 GB in 5 minutes with 46 GB free, and

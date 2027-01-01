@@ -135,6 +135,7 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
 - **Reboot or shut down a DAW PC only through `scripts/reboot-daw-pc.ps1 -Mode Restart|Shutdown`** (dasio#28,
   in every bundle). It runs `quit-live.ps1` first, which closes each Live window like the X button and never kills.
   Exit 2 = Live shows its save dialog: answer it by the save rule (Don't Save after tests), then run again.
+  Then `quit-mixer.ps1` ends the hall's mixer (`mm-mixer.exe`, dasio#410); one that does not end stops the restart (1).
   Never a bare `Restart-Computer` / `shutdown` while a Live runs (owner 6.12.2026: a repeated fail).
 - **Work in the band's or the master's Ableton only under dcontroller's lock for it** (owner 28.12.2026, dasio#382):
   close, start, drive, a load test with songs, and any install or restart of the PC they run on (that one takes both).
