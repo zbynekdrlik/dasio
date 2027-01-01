@@ -97,3 +97,6 @@
 - 1.1.2027: #399, PR #400 (1.0.36): the closed lid's own virtual display at a set rate instead of RustDesk's 60 Hz; PR #402 (1.0.37, merge ed160cd): d67cdaf [red], c111012 [green], a80bc70 [red], 0172d85 [green]: a display that was off when Windows started is switched on, and only the device's state counts. On songs-snv since 08:30 CET, proven by a start with the lid closed and the display off.
 - 1.1.2027: #401 closed with PR #402.
 - 1.1.2027: #396, version 1.0.38: 9d6eca7 [red], 155d023 [green]: Windows' Secure Boot census off on every dasio PC (songs-snv lost 144 samples of every flow 5 min 9 s after each start).
+- 1.1.2027: #396, #399, PR #403 (1.0.38) and PR #404 (1.0.39): the second review's tests and rule lines.
+- 1.1.2027: #396, PR #405 (1.0.40, merge 8231fb0): Realtek's own driver on the USB card RTL8156B in the baseline; on songs-snv since 11:33 CET.
+- 1.1.2027: #396, #117, PR #407 (1.0.41, merge 1a219b8): 4333b53 [red], cb64922 [green]: Windows' VPN service off on every dasio PC (songs-snv lost 16-32 samples 0.1 s after each start of it); one bridge loop for Windows and Linux.
