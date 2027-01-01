@@ -510,7 +510,7 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
     }
     if (!ops->more(ctx)) {
         r->chained = 0;
-    } else if (++r->chained != 0) {
+    } else if (++r->chained < PACER_CHAIN_RUNS) {
         ops->wake(ctx);
     } else {
         r->chained = 0;

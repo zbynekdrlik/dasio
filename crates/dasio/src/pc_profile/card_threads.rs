@@ -206,8 +206,9 @@ fn shared(card: &Card) -> Option<Problem> {
         return None;
     }
     let found = match (card.rxd, card.irq_cpu) {
-        (Rxd::Off | Rxd::Anywhere, _) => return None,
+        (Rxd::Off, _) | (Rxd::On(0), Some(0)) => return None,
         (Rxd::On(rxd), Some(cpu)) if cpu != rxd => return None,
+        (Rxd::Anywhere, _) => "the filter works on other traffic on any CPU, also on theirs".into(),
         (Rxd::On(rxd), Some(_)) => {
             format!("on CPU {rxd}, where the filter works on other traffic")
         }
@@ -218,7 +219,7 @@ fn shared(card: &Card) -> Option<Problem> {
     Some(Problem {
         what: "the USB Dante card's interrupts".into(),
         found,
-        want: "powercfg SUB_INTSTEER MODE 5 on mains and battery (all on CPU 0), and the filter's RxdCpu 1".into(),
+        want: "powercfg SUB_INTSTEER MODE 5 on mains and battery (all on CPU 0), and the filter's RxdCpu of the profile (rxd.ps1 on -Cpu)".into(),
         why: "the card stands still while the filter hands a burst to Windows: 12.4 ms and 720 lost frames a flow (dasio#396)".into(),
         must: false,
     })
