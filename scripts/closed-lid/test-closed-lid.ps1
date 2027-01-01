@@ -9,8 +9,10 @@ $cases = @(
     @{ name = 'lid closed, nothing attached'; attached = @(); want = 'in' },
     @{ name = 'only the stand-in'; attached = @('WinDisc'); want = 'in' },
     @{ name = 'only the virtual one'; attached = @($v); want = '' },
-    @{ name = 'only RustDesk''s virtual one'; attached = @($rustdesk); want = '' },
+    @{ name = 'only RustDesk''s virtual one counts as none'; attached = @($rustdesk); want = 'in' },
     @{ name = 'RustDesk''s beside ours'; attached = @($rustdesk, $v); want = '' },
+    @{ name = 'RustDesk''s beside a real one is not ours to take out'; attached = @($rustdesk, 'AMD Radeon 760M Graphics'); want = '' },
+    @{ name = 'RustDesk''s and ours beside a real one'; attached = @($rustdesk, $v, 'AMD Radeon 760M Graphics'); want = 'out' },
     @{ name = 'only a real one'; attached = @('AMD Radeon 760M Graphics'); want = '' },
     @{ name = 'the lid opened'; attached = @($v, 'AMD Radeon 760M Graphics'); want = 'out' },
     @{ name = 'the stand-in beside the virtual one'; attached = @('WinDisc', $v); want = '' },
@@ -26,6 +28,7 @@ $shown = @(
     @{ name = 'shown: nothing'; attached = @(); want = $false },
     @{ name = 'shown: only the stand-in'; attached = @('WinDisc'); want = $false },
     @{ name = 'shown: the virtual one'; attached = @($v); want = $true },
+    @{ name = 'shown: only RustDesk''s'; attached = @($rustdesk); want = $false },
     @{ name = 'shown: a real one'; attached = @('AMD Radeon 760M Graphics'); want = $true }
 )
 foreach ($c in $shown) {
@@ -36,6 +39,7 @@ foreach ($c in $shown) {
 $id = 'ROOT\DISPLAY\0001'
 $plugs = @(
     @{ name = 'plug: switched'; id = $id; answer = 0; want = ''; asked = "$id True" },
+    @{ name = 'plug: switched so already'; id = $id; answer = 50; want = ''; asked = "$id True" },
     @{ name = 'plug: Windows wants a restart first'; id = $id; answer = 3010; want = "Windows wants a restart to switch $id"; asked = "$id True" },
     @{ name = 'plug: refused'; id = $id; answer = 5; want = "pnputil answered 5 for $id"; asked = "$id True" },
     @{ name = 'plug: no device'; id = ''; answer = 0; want = 'no virtual display on this PC (virtual-display.ps1 installs it)'; asked = '' }
@@ -62,6 +66,7 @@ $runs = @(
     @{ name = 'watch: a display shown after the 3 tries counts them from 0 again'; looks = (@(1..701 | ForEach-Object { , @() }) + , @($v) + @(1..340 | ForEach-Object { , @() })); want = 'in@1,stuck@31,in@301,stuck@331,in@601,stuck@631,in@703,stuck@733,in@1003,stuck@1033' },
     @{ name = 'watch: a refused plug-in is tried again after 1 min, then every 10 min'; refused = $true; looks = @(1..700 | ForEach-Object { , @() }); want = 'in@1,in@31,in@331,in@631' },
     @{ name = 'watch: a shown display ends the wait after a refused plug-in'; refused = $true; looks = @(@(), @(), @(), @($v), @(), @()); want = '-,in,-,-,-,in' },
+    @{ name = 'watch: ours comes in beside RustDesk''s, once'; looks = @(@($rustdesk), @($rustdesk), @($rustdesk, $v), @($rustdesk, $v)); want = '-,in,-,-' },
     @{ name = 'watch: out only after 15 looks with a real display'; looks = @(1..15 | ForEach-Object { , @($v, $r) }); want = ((@('-') * 14) + 'out' -join ',') },
     @{ name = 'watch: one look without the real display restarts the 30 s'; looks = (@(1..10 | ForEach-Object { , @($v, $r) }) + , @($v) + @(1..14 | ForEach-Object { , @($v, $r) })); want = ((@('-') * 25) -join ',') }
 )
@@ -163,6 +168,7 @@ $select = @(
     @{ name = 'select: the virtual one beside a forced panel stays'; attached = @((New-Attached $panel @(0x11)), (New-Attached $v @(1))); want = $v; step = ''; log = "$panel$no, $v" },
     @{ name = 'select: the virtual one counts whatever its mark'; attached = @((New-Attached $v @(0x11))); want = $v; step = ''; log = "$v$no" },
     @{ name = 'select: the lid opened again'; attached = @((New-Attached $panel @(1)), (New-Attached $v @(1))); want = "$panel,$v"; step = 'out'; log = "$panel, $v" },
+    @{ name = 'select: Windows did not say, only RustDesk''s'; attached = @((New-Attached $rustdesk @())); want = $rustdesk; step = 'in'; log = $rustdesk },
     @{ name = 'select: nothing attached'; attached = @(); want = ''; step = 'in'; log = '' },
     @{ name = 'select: the log says the rate'; attached = @((New-Attached $v @(1) 165), (New-Attached $panel @(0x11) 59.94)); want = $v; step = ''; log = "$v at 165 Hz, $panel at 59.9 Hz$no" },
     @{ name = 'select: Windows did not say, a panel beside the virtual one'; attached = @((New-Attached $panel @()), (New-Attached $v @())); unknown = $true; log = "$panel$silent, $v" },

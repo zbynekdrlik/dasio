@@ -17,16 +17,16 @@ paths:
 - **The rate matters** (dasio#399, 1.1.2027): Arena draws in step with the
   screen. At 165 Hz the LED wall gets 60 pictures a second, at 60 Hz 24 to 30
   (resolume, twice). RustDesk's display (usbmmidd) has 60 Hz compiled in,
-  that is why it is not used any more; RustDesk may still show it by itself,
-  and it counts as a virtual one. The settings of ours hold one mode, so
+  that is why it is not used any more. RustDesk may still show it by itself;
+  the watch counts it as no display and leaves it to RustDesk. The settings of ours hold one mode, so
   Windows cannot choose another.
 - The display's driver (found on the CI's Windows, 1.1.2027): Windows switches
   a device on when it gives it its driver, also one that was off, so an
   install shows the display for a moment; `pnputil /enable-device` answers 50
   for a device that is on already; it reads its settings only when its device
   starts. The device's state survives a restart of Windows. Its pipe
-  (`MTTVirtualDisplayPipe`) is not used: a reload through it crashes the
-  driver (its issue 545).
+  (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
+  not used: a reload through it crashes the driver (its issue 545).
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). With AMD's newer driver

@@ -21,6 +21,9 @@ function Test-That([string]$What, [bool]$Good, [string]$Saw) {
 }
 $all = { Format-Displays @(ConvertTo-Display @([ClosedLid.Native]::Attached())) }
 Test-That 'installed switched off' (@(Wait-Ours 0).Count -eq 0) (& $all)
+# The watch takes the display out before every plug-in, mostly one that is out.
+$why = Set-Plugged $false
+Test-That 'off twice is no failure' ($why -eq '') "why '$why'"
 foreach ($round in 1, 2) {
     $why = Set-Plugged $true
     $shown = @(Wait-Ours 1)
@@ -34,12 +37,15 @@ foreach ($round in 1, 2) {
 Test-That 'installed again: still off' (@(Wait-Ours 0).Count -eq 0) (& $all)
 $why = Set-Plugged $true
 $shown = @(Wait-Ours 1)
-Test-That 'installed again: one display at the new rate' ($shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 120) -lt 0.5) "why '$why', $(& $all)"
-# Installed over one that is on: it stays on, with the new mode.
+Test-That 'installed again: one display at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - 120) -lt 0.5) "why '$why', $(& $all)"
+$why = Set-Plugged $true
+Test-That 'on twice is no failure' ($why -eq '' -and @(Wait-Ours 1).Count -eq 1) "why '$why', $(& $all)"
+# Installed over one that is on: off, and the next switching on has the new mode.
 & (Join-Path $PSScriptRoot 'virtual-display.ps1') -Width 2560 -Height 1440 -Hz $hz
-$until = (Get-Date).AddSeconds(30)
-do { Start-Sleep -Milliseconds 500; $shown = @(Get-Ours) } while (($shown.Count -ne 1 -or [math]::Abs($shown[0].Hz - $hz) -ge 0.5) -and (Get-Date) -lt $until)
-Test-That 'installed while on: on at the new rate' ($shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - $hz) -lt 0.5) (& $all)
+Test-That 'installed while on: off' (@(Wait-Ours 0).Count -eq 0) (& $all)
+$why = Set-Plugged $true
+$shown = @(Wait-Ours 1)
+Test-That 'then on at the new rate' ($why -eq '' -and $shown.Count -eq 1 -and [math]::Abs($shown[0].Hz - $hz) -lt 0.5) "why '$why', $(& $all)"
 [void](Set-Plugged $false)
 if ($failed) { throw "$failed checks failed" }
 'the virtual display works as set'

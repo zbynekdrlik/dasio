@@ -5,8 +5,9 @@
 # (usbmmidd) has 60 Hz compiled in.
 #   virtual-display.ps1 [-Width 2560] [-Height 1440] [-Hz 165]
 # Run elevated, once per PC and again for another mode or a newer driver. The
-# display is one device, installed switched off: the watch switches it, and it
-# stays as it was over a restart of Windows.
+# display is one device. It is always left switched off: the watch switches it
+# on within seconds where no screen is. It stays as it is over a restart of
+# Windows.
 # Driver: VirtualDrivers/Virtual-Display-Driver (MIT), from its release on
 # GitHub, signed by the SignPath Foundation. Its settings hold this one mode,
 # so Windows has no other to choose.
@@ -23,18 +24,23 @@ $programFiles = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersi
 $dir = Join-Path $programFiles 'dasio\closed-lid\display'
 $files = Join-Path $dir $release
 $tmp = Join-Path $dir 'tmp'
-New-Item -ItemType Directory -Force $files, $tmp | Out-Null
+New-Item -ItemType Directory -Force $tmp | Out-Null
 $env:TEMP = $tmp; $env:TMP = $tmp
 
 $inf = Join-Path $files 'MttVDD.inf'
 if (-not (Test-Path -LiteralPath $inf)) {
+    # Unpacked beside its place first: an unpacking that stops halfway must
+    # not pass for a whole one the next time.
+    $unpacked = Join-Path $tmp 'driver'
+    if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
     $zip = Join-Path $tmp 'driver.zip'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
     $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     if ($got -ne $sha256) { Remove-Item -LiteralPath $zip -Force; throw "the driver from $url is not the pinned one: SHA-256 $got" }
-    Expand-Archive -LiteralPath $zip -DestinationPath $files -Force
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force
+    Move-Item -LiteralPath $unpacked -Destination $files
     Remove-Item -LiteralPath $zip -Force
 }
 # Windows installs a driver without asking only when its publisher is trusted.
@@ -110,7 +116,6 @@ function Get-Device {
 $devices = @(Get-Device)
 if ($devices.Count -gt 1) { throw "more than one virtual display device: $($devices -join ', ')" }
 $new = $devices.Count -eq 0
-$wasOn = -not $new -and (Get-PnpDevice -InstanceId $devices[0]).Problem -ne 'CM_PROB_DISABLED'
 if ($new) { [ClosedLid.Install]::Create($hardwareId) }
 try { $restart = [ClosedLid.Install]::Update($hardwareId, $inf) } catch {
     # A device without a driver is no display: it goes again.
@@ -120,9 +125,9 @@ try { $restart = [ClosedLid.Install]::Update($hardwareId, $inf) } catch {
 $device = @(Get-Device)
 if ($device.Count -ne 1) { throw "no virtual display device after the install: $($device -join ', ')" }
 # Windows switches a device on when it gives it its driver, also one that was
-# off, so the display shows for a moment. It is left as it was: off, or on
-# with the new settings, which the driver reads only when its device starts.
-$act = if ($wasOn) { '/restart-device' } else { '/disable-device' }
-& $pnputil $act $device[0] | Out-Null
-if ($LASTEXITCODE) { throw "pnputil answered $LASTEXITCODE to $act $($device[0])" }
-"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $(if ($wasOn) { 'on, as it was' } else { 'switched off (closed-lid.ps1 -Install is its watch)' })$(if ($restart) { '; Windows wants a restart' })"
+# off, so the display shows for a moment. Off and on again is also how the
+# driver comes to read new settings.
+& $pnputil /disable-device $device[0] | Out-Null
+if ($LASTEXITCODE -eq 3010) { throw "$($device[0]) is installed and on: Windows wants a restart to switch it off" }
+if ($LASTEXITCODE) { throw "$($device[0]) is installed and on: pnputil answered $LASTEXITCODE to switching it off" }
+"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, switched off (closed-lid.ps1 -Install is its watch)$(if ($restart) { '; Windows wants a restart' })"

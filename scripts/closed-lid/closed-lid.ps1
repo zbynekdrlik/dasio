@@ -7,7 +7,8 @@
 # device that virtual-display.ps1 installs, at a rate that suits what draws on
 # it (dasio#399); plugged in and out means this device switched on and off.
 #   closed-lid.ps1 -Install   the logon task of the user who runs it, started now
-#   closed-lid.ps1 -Remove    the task away, the virtual display out
+#   closed-lid.ps1 -Remove    the task away, the virtual display out (it stays
+#                             on, and says so, where no other display is)
 #   closed-lid.ps1            the watch itself (the task's action)
 # Log: C:\Program Files\dasio\closed-lid\closed-lid.log.
 # -FunctionsOnly: only the functions, for test-closed-lid.ps1.
@@ -25,9 +26,12 @@ $programFiles = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersi
 $dir = Join-Path $programFiles 'dasio\closed-lid'
 $log = Join-Path $dir 'closed-lid.log'
 
-# The display this watch switches, and RustDesk's own, which RustDesk may show.
-$virtualNames = 'Virtual Display Driver', 'USB Mobile Monitor Virtual Display'
-function Test-Virtual([string]$Name) { return [bool]@($virtualNames | Where-Object { $Name -like "*$_*" }).Count }
+# The display this watch switches.
+function Test-Ours([string]$Name) { return $Name -like '*Virtual Display Driver*' }
+# What counts as no display: the stand-in Windows shows with none (WinDisc) and
+# RustDesk's own virtual one, which RustDesk plugs in when somebody connects
+# while nothing is shown. It runs at 60 Hz and only RustDesk takes it out.
+function Test-StandIn([string]$Name) { return $Name -eq 'WinDisc' -or $Name -like '*USB Mobile Monitor Virtual Display*' }
 
 # Whether Windows only forces a display, from the status of its active targets
 # (QueryDisplayConfig): every one has a DISPLAYCONFIG_TARGET_FORCED_AVAILABILITY
@@ -44,14 +48,14 @@ function ConvertTo-Display([object[]]$Attached) {
 # forced (never asked for the virtual one and the stand-in, whose names say
 # enough). Taking it for a real one would take the virtual display out.
 function Test-Unknown([object[]]$Displays) {
-    return [bool]@($Displays | Where-Object { $_ -and $null -eq $_.Forced -and -not (Test-Virtual $_.Name) -and $_.Name -ne 'WinDisc' }).Count
+    return [bool]@($Displays | Where-Object { $_ -and $null -eq $_.Forced -and -not (Test-Ours $_.Name) -and -not (Test-StandIn $_.Name) }).Count
 }
 # The names of the displays Windows really shows on. With the lid closed AMD's
 # newer driver keeps the panel attached although no monitor answers: Windows
 # forces it, there is no vertical blank, and Ableton's window stays black on
 # it (mbc, dasio#360). The virtual display counts by its name, whatever its mark.
 function Select-Shown([object[]]$Displays) {
-    return @($Displays | Where-Object { $_ -and (-not $_.Forced -or (Test-Virtual $_.Name)) } | ForEach-Object { $_.Name })
+    return @($Displays | Where-Object { $_ -and (-not $_.Forced -or (Test-Ours $_.Name)) } | ForEach-Object { $_.Name })
 }
 # The displays as the log names them, with their rate where Windows said it.
 function Format-Displays([object[]]$Displays) {
@@ -61,20 +65,19 @@ function Format-Displays([object[]]$Displays) {
     }) -join ', '
 }
 
-# What the attached displays (their adapters' names) ask for: 'in' with none
-# at all, 'out' with the virtual one beside a real one, '' otherwise. Windows
-# names the stand-in it shows with no display WinDisc.
+# What the attached displays (their adapters' names) ask for: 'in' with no
+# real one and not ours, 'out' with ours beside a real one, '' otherwise.
 function Get-Step([string[]]$Attached) {
-    $real = @($Attached | Where-Object { $_ -and -not (Test-Virtual $_) -and $_ -ne 'WinDisc' })
-    $virtual = @($Attached | Where-Object { $_ -and (Test-Virtual $_) })
+    $real = @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
+    $virtual = @($Attached | Where-Object { $_ -and (Test-Ours $_) })
     if ($real.Count -eq 0 -and $virtual.Count -eq 0) { return 'in' }
     if ($real.Count -gt 0 -and $virtual.Count -gt 0) { return 'out' }
     return ''
 }
-# Whether Windows shows anything (a real display or the virtual one): after a
+# Whether Windows shows anything (a real display or ours): after a
 # plug-in the watch waits for this before it ever plugs in again.
 function Test-Shown([string[]]$Attached) {
-    return [bool]@($Attached | Where-Object { $_ -and $_ -ne 'WinDisc' }).Count
+    return [bool]@($Attached | Where-Object { $_ -and -not (Test-StandIn $_) }).Count
 }
 
 # Switches the virtual display's device on or off. $Switch does it and returns
@@ -82,14 +85,16 @@ function Test-Shown([string[]]$Attached) {
 function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch) {
     if (-not $Device) { return 'no virtual display on this PC (virtual-display.ps1 installs it)' }
     $e = & $Switch $Device $On
-    if ($e -eq 0) { return '' }
+    # 50: the device is switched so already.
+    if ($e -eq 0 -or $e -eq 50) { return '' }
     # 3010: written, but it happens only at the next start of Windows.
     if ($e -eq 3010) { return "Windows wants a restart to switch $Device" }
     return "pnputil answered $e for $Device"
 }
-# The device virtual-display.ps1 made, by its hardware id; '' without one.
+# The device virtual-display.ps1 made, by its hardware id; '' without one or
+# while it has no driver.
 function Get-VirtualDevice {
-    $found = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\ROOT\DISPLAY' -ErrorAction SilentlyContinue | Where-Object { @($_.GetValue('HardwareID')) -contains 'Root\MttVDD' })
+    $found = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\ROOT\DISPLAY' -ErrorAction SilentlyContinue | Where-Object { @($_.GetValue('HardwareID')) -contains 'Root\MttVDD' -and $_.GetValue('Driver') })
     if ($found.Count) { return "ROOT\DISPLAY\$($found[0].PSChildName)" }
     return ''
 }
@@ -314,6 +319,10 @@ if ($Remove) {
     if ($LASTEXITCODE) { Write-Warning "the virtual display could not be checked (exit $LASTEXITCODE); see $log" }
     if ($registered) { Unregister-ScheduledTask -TaskName $task -Confirm:$false }
     "removed: $task (the script stays in $(Split-Path $PSCommandPath))"
+    $device = Get-VirtualDevice
+    if ($device -and (Get-PnpDevice -InstanceId $device).Problem -ne 'CM_PROB_DISABLED') {
+        Write-Warning "the virtual display stays on, also after a restart: there is no other. With a screen on: pnputil /disable-device $device"
+    }
     return
 }
 if ($Install) {
