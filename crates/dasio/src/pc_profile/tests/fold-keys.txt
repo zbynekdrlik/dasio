@@ -224,3 +224,5 @@ registry|HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|AutoAdminLog
 registry|{user}\Control Panel\Desktop|DelayLockInterval
 registry|{user}\Software\Microsoft\Windows\CurrentVersion\Policies\System|DisableLockWorkstation
 registry|HKLM\SOFTWARE\Policies\Google\Chrome\ExtensionInstallBlocklist|384
+registry|HKLM\SOFTWARE\Policies\Microsoft\WindowsStore|AutoDownload
+registry|HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot|LimitSecureBootRequiredServiceData

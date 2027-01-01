@@ -16,7 +16,7 @@ paths:
   `C:\Program Files\dasio\closed-lid\closed-lid.log`.
 - **The rate matters** (dasio#399, 1.1.2027): Arena draws in step with the
   screen. Pictures a second at the LED wall: 59.8 on ours at 240 Hz, 57.5 on ours at 165, 24 to 30 at
-  60, 59.9 with no display at all (but then nothing can be seen from afar: a screenshot is black). RustDesk's display (usbmmidd) has 60 Hz compiled in,
+  60, 59.9 with none while it ran already (at its start it needs one, and without one a screenshot is black). RustDesk's display (usbmmidd) has 60 Hz compiled in,
   that is why it is not used any more. RustDesk may still show it by itself;
   the watch counts it as no display and leaves it to RustDesk. The settings of ours hold one mode, so
   Windows cannot choose another.

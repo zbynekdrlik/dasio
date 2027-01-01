@@ -341,6 +341,8 @@ fn the_baseline_switches_windows_secure_boot_census_off() {
         r"HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot"
     );
     assert_eq!(census[0].dword, Some(1));
+    // Windows never sets it itself, so its absence is no good state.
+    assert!(!census[0].check_only && !census[0].absent_ok);
 }
 
 #[test]

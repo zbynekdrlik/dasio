@@ -44,6 +44,9 @@ Found why master Ableton clicked (25.11.2026). Tools: `dasio-csw.wprp`, `dasio-c
 - All flows late or lost at once, `socket_drops=0`, and the card's interrupts stop on every CPU while the other CPUs run on
   (mbc, 26.12.2026, dasio#24): one CPU freed a big block of non-paged pool (`MiDeleteNonPagedPoolPte`, `MiCoalesceFreeSmallPages`
   in the thread that happened to run there). Look for a reply of several MB of the fleet gateway in the seconds before.
+- **No interrupt of the USB controllers on any CPU for milliseconds, no long DPC, and one thread that runs on at the same address outside every loaded
+  module: Windows is inside a call into the firmware** (UEFI variables). Look for a sample of that thread in its own program before or after it and name that
+  function. So was `wininit.exe`'s `SbGetUEFIEncodedInfo` found on songs-snv, 5 min 9 s after each start (dasio#396, 1.1.2027).
 - An address `ntoskrnl.exe+X` to a name: the PDB's GUID and age from the PC's own ntoskrnl.exe (debug directory), then
   `https://msdl.microsoft.com/download/symbols/ntkrnlmp.pdb/<GUID><age>/ntkrnlmp.pdb`, public symbols in stream `SymRecordStream`.
 - What code a thread is in for a few ms without a switch: `xperf -on PROC_THREAD+LOADER+DPC+PROFILE -stackwalk Profile
