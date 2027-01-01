@@ -59,6 +59,10 @@ jobs:
       - name: quit-live cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\test-quit-live.ps1
+      # quit-mixer.ps1 against fake mixers: ends with its child, stays (1, not killed), does not answer (1) (dasio#410).
+      - name: quit-mixer cases (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\scripts\test-quit-mixer.ps1
       - name: closed-lid cases (Windows PowerShell 5.1)
         shell: powershell
         run: .\scripts\closed-lid\test-closed-lid.ps1
@@ -359,7 +363,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force bundle | Out-Null
-          Copy-Item target/release/dasio.exe, target/release/dasio_driver.dll, scripts/install.ps1, scripts/nic-driver-guard.ps1, scripts/uninstall.ps1, scripts/quit-live.ps1, scripts/reboot-daw-pc.ps1 bundle/
+          Copy-Item target/release/dasio.exe, target/release/dasio_driver.dll, scripts/install.ps1, scripts/nic-driver-guard.ps1, scripts/uninstall.ps1, scripts/quit-live.ps1, scripts/quit-mixer.ps1, scripts/reboot-daw-pc.ps1 bundle/
           # dtray (dstack's tray) from the dstack release the crates are pinned to.
           $tag = [regex]::Match((Get-Content crates/dasio/Cargo.toml -Raw), 'dstack = \{[^}]*tag = "(v[0-9.]+)"').Groups[1].Value
           if (-not $tag) { throw "no dstack tag in crates/dasio/Cargo.toml" }

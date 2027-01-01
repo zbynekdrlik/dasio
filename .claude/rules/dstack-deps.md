@@ -57,6 +57,11 @@ paths:
   `pktmon` (filter UDP 5353): `INET: receive inspection` is the firewall. A listening PowerShell script cannot: Windows
   answers its first bind with a Block rule for `powershell.exe`.
 
+- **Connected everywhere, and the hall hears nothing** (dasio#408, dstack issue 744): a hardware receiver names a port two
+  higher at each new subscription, and the Dante filter before dstack 1.8.1 dropped what went above 14591. Only a PC with
+  two networks has that filter. Its way back is the firewall as exported before (`netsh advfirewall export`), never the
+  older `dante-leg.ps1`. A device with an older dstack reads the 1.8.1 rule as `open`; the filter works all the same.
+
 ## Moving the dstack tag
 
 - Move all six dstack git deps together and update the lock for those packages only: `cargo update -p dstack -p dstack-audio-io -p dstack-asio -p dlink -p dstack-endpoint -p dstack-resample` (a lock refresh, not a build). Then read the tag's CHANGELOG "Consumers" line and port the API it names.
