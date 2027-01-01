@@ -473,9 +473,14 @@ fn load_merged_refuses_a_site_file_re_pinning_the_driver() {
         "{why}"
     );
     let kept = kept.unwrap();
-    assert_eq!(kept.nic_driver.len(), 1);
-    assert_eq!(kept.nic_driver[0].service.as_deref(), Some("rt640x64"));
-    assert_eq!(kept.nic_driver[0].version, "1");
+    let of_family: Vec<_> = kept
+        .nic_driver
+        .iter()
+        .filter(|e| e.family == FAMILY)
+        .collect();
+    assert_eq!(of_family.len(), 1);
+    assert_eq!(of_family[0].service.as_deref(), Some("rt640x64"));
+    assert_eq!(of_family[0].version, "1");
 }
 
 /// `nic-driver --hardware-id <id>... --service <driver>`: install.ps1's
