@@ -24,13 +24,16 @@ paths:
   a device on when it gives it its driver, also one that was off, so an
   install shows the display for a moment; `pnputil /enable-device` answers 50
   for a device that is on already; it reads its settings only when its device
-  starts. Windows never switches off its only display: `pnputil` answers 3010, and after
-  that 50 to every switch until the next start of Windows (songs-snv, 1.1.2027, the first install with the
-  lid closed). 50 also means "switched so already", so the watch reads the device's state after it.
-  The lid's sensor can be asked: `PowerSettingRegisterNotification` with the GUID of the lid switch answers at once (0 = closed).
-  The device's state survives a restart of Windows. Its pipe
+  starts. The device's state survives a restart of Windows. Its pipe
   (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
   not used: a reload through it crashes the driver (its issue 545).
+- What the first starts with a closed lid showed (songs-snv, 1.1.2027): Windows never switches off its
+  only display, it keeps the order for its next start and calls every later one done (`pnputil`: 3010, then 50).
+  And `pnputil` cannot switch on a device that was off when Windows started (1167, "not connected");
+  `Enable-PnpDevice` can. So the watch uses the PnpDevice cmdlets and believes only the device's state.
+  The CI cannot test either: its Windows always has a screen and is never restarted. After a change here
+  restart a PC whose lid is closed, with the display off before.
+  The lid's sensor can be asked: `PowerSettingRegisterNotification` with the GUID of the lid switch answers at once (0 = closed).
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). With AMD's newer driver

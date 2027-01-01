@@ -69,6 +69,12 @@ function Format-Displays([object[]]$Displays) {
 function Get-Real([string[]]$Attached) {
     return @($Attached | Where-Object { $_ -and -not (Test-Ours $_) -and -not (Test-StandIn $_) })
 }
+# Whether a screen is there. One of which Windows did not say whether it only
+# forces it is none: the virtual display then stays, and the watch takes it
+# out once Windows answers.
+function Test-Screen([object[]]$Displays) {
+    return -not (Test-Unknown $Displays) -and @(Get-Real @(Select-Shown $Displays)).Count -gt 0
+}
 # What the attached displays ask for: 'in' with no real one and not ours,
 # 'out' with ours beside a real one, '' otherwise.
 function Get-Step([string[]]$Attached) {
@@ -84,19 +90,16 @@ function Test-Shown([string[]]$Attached) {
     return [bool]@($Attached | Where-Object { $_ -and -not (Test-StandIn $_) }).Count
 }
 
-# Switches the virtual display's device on or off. $Switch does it and returns
-# pnputil's exit code, $IsOn says whether the device is on. Returns '' or why
-# it failed.
+# Switches the virtual display's device on or off. $Switch asks Windows for it
+# and returns '' or what it answered, $IsOn says whether the device is on after
+# that. Only that counts: with the lid closed Windows takes the order to switch
+# off its only display and keeps it for its next start (songs-snv, 1.1.2027).
+# Returns '' or why the device is not as it was asked for.
 function Set-Virtual([bool]$On, [string]$Device, [scriptblock]$Switch, [scriptblock]$IsOn) {
     if (-not $Device) { return 'no virtual display on this PC (virtual-display.ps1 installs it)' }
-    $e = & $Switch $Device $On
-    if ($e -eq 0) { return '' }
-    # 50: the device is switched so already, or a switch before this one waits
-    # for the next start of Windows and until then none goes through.
-    if ($e -eq 50 -and [bool](& $IsOn $Device) -eq $On) { return '' }
-    # 3010: written, but it happens only at the next start of Windows.
-    if ($e -eq 50 -or $e -eq 3010) { return "Windows wants a restart to switch $Device" }
-    return "pnputil answered $e for $Device"
+    $said = & $Switch $Device $On
+    if ([bool](& $IsOn $Device) -eq $On) { return '' }
+    return "$Device is still $(if ($On) { 'off' } else { 'on' }): $(if ($said) { $said } else { 'Windows keeps the order for its next start' })"
 }
 # The device virtual-display.ps1 made, by its hardware id; '' without one or
 # while it has no driver.
@@ -108,8 +111,13 @@ function Get-VirtualDevice {
 function Set-Plugged([bool]$On) {
     return Set-Virtual $On (Get-VirtualDevice) {
         param($device, $on)
-        & (Join-Path ([Environment]::SystemDirectory) 'pnputil.exe') $(if ($on) { '/enable-device' } else { '/disable-device' }) $device | Out-Null
-        $LASTEXITCODE
+        # Never pnputil: a device that was off when Windows started is "not
+        # connected" to it (1167), and it switches nothing.
+        try {
+            if ($on) { Enable-PnpDevice -InstanceId $device -Confirm:$false -ErrorAction Stop | Out-Null }
+            else { Disable-PnpDevice -InstanceId $device -Confirm:$false -ErrorAction Stop | Out-Null }
+            ''
+        } catch { $_.Exception.Message.Trim() }
     } {
         param($device)
         (Get-PnpDevice -InstanceId $device).Problem -ne 'CM_PROB_DISABLED'
@@ -331,7 +339,7 @@ if ($Remove) {
     "removed: $task (the script stays in $(Split-Path $PSCommandPath))"
     $device = Get-VirtualDevice
     if ($device -and (Get-PnpDevice -InstanceId $device).Problem -ne 'CM_PROB_DISABLED') {
-        Write-Warning "the virtual display stays on, also after a restart: there is no other. With a screen on: pnputil /disable-device $device"
+        Write-Warning "the virtual display stays on, also after a restart: there is no other. With a screen on: Disable-PnpDevice -InstanceId '$device'"
     }
     return
 }

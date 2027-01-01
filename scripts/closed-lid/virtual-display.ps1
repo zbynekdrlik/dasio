@@ -127,10 +127,9 @@ if ($device.Count -ne 1) { throw "no virtual display device after the install: $
 # Windows switches a device on when it gives it its driver, also one that was
 # off, so the display shows for a moment. Off and on again is also how the
 # driver comes to read new settings.
-# Where it is the only display (the lid is closed) it stays on: Windows
-# refuses to switch that one off, and after the refusal it switches the device
-# no more before its next start (songs-snv, 1.1.2027).
-$screen = & {
+# Where it is the only display (the lid is closed) it stays on: Windows does
+# not switch that one off, it only keeps the order for its next start.
+$left = & {
     . (Join-Path $PSScriptRoot 'closed-lid.ps1') -FunctionsOnly
     Add-Native
     # Looks for 10 s at most until Windows shows the new display: it may
@@ -140,12 +139,9 @@ $screen = & {
         Start-Sleep -Milliseconds 500
         $displays = @(ConvertTo-Display @([ClosedLid.Native]::Attached()))
     } while (-not @($displays | Where-Object { Test-Ours $_.Name }).Count -and (Get-Date) -lt $until)
-    -not (Test-Unknown $displays) -and @(Get-Real @(Select-Shown $displays)).Count -gt 0
+    if (-not (Test-Screen $displays)) { return 'left on, no screen is there; a mode other than before comes with its next switching on' }
+    $why = Set-Plugged $false
+    if ($why) { throw "the virtual display is installed but not switched off: $why" }
+    'switched off'
 }
-if ($screen) {
-    & $pnputil /disable-device $device[0] | Out-Null
-    if ($LASTEXITCODE -eq 3010) { throw "$($device[0]) is installed and on: Windows wants a restart to switch it off" }
-    if ($LASTEXITCODE) { throw "$($device[0]) is installed and on: pnputil answered $LASTEXITCODE to switching it off" }
-}
-$state = if ($screen) { 'switched off' } else { 'left on, no screen is there; a mode other than before comes with its next switching on' }
-"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $state (closed-lid.ps1 -Install is its watch)$(if ($restart) { '; Windows wants a restart' })"
+"virtual display $release on $($device[0]): ${Width}x$Height at $Hz Hz, $left (closed-lid.ps1 -Install is its watch)$(if ($restart) { '; Windows wants a restart' })"
