@@ -70,7 +70,7 @@ fn judge_tells_the_pinned_driver_a_stated_deviation_and_any_other_apart() {
     );
     // A driver not read is not known to be the pinned one.
     assert_eq!(judge(&e, &d, &nic, None), Verdict::Other(&e[0]));
-    // No family takes the NIC (mbc's USB RTL8156): any driver.
+    // No family of these entries takes the NIC (a USB one): any driver.
     assert_eq!(
         judge(
             &e,
@@ -181,7 +181,7 @@ fn a_deviation_that_does_nothing_says_remove_it() {
         got[1],
         unused(&d, &format!("the Dante NIC ({FAMILY}) runs rtcx21"))
     );
-    // A NIC of no pinned family (mbc's USB NIC).
+    // A NIC of no family of these entries (a USB one).
     let mut usb = pc(
         &[r"USB\VID_0BDA&PID_8156"],
         Some("1156.21"),
