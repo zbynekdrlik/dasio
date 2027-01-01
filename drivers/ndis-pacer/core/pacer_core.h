@@ -192,9 +192,67 @@ int pacer_split_done(struct pacer_split *s, int32_t status);
  * filter's own DPC. Only bulk and chatter whose upper-layer work may be
  * long: TCP, discovery (mDNS 5353, LLMNR 5355, NetBIOS 137/138, SSDP 1900)
  * and Ethernet broadcast. Everything else, Dante audio of any DSCP, PTP
- * and control included, goes up at once from the NIC's DPC. Returns 1 to
- * defer, 0 to indicate at once; anything unreadable goes up at once. */
+ * and control included, goes up at once from the NIC's DPC; anything
+ * unreadable too. */
+#define PACER_RX_NOW 0
+#define PACER_RX_BULK 1
+#define PACER_RX_DISCOVERY 2
 int pacer_rx_defer(const uint8_t *frame, uint32_t len);
+
+/* How long one run of the deferred receive's DPC lasts, 100 ns units
+ * (100 us): then it ends with the piece it is at. What a packet costs Windows is not ours: about 10 us for
+ * TCP, 0.2 ms for a multicast discovery packet with many listeners, each
+ * with the firewall's check. Limited by a count alone, one run took 12.4 ms,
+ * and the Dante card's DPCs on that CPU waited (dasio#396). */
+#define PACER_RXD_LIMIT 1000u
+/* TCP packets that go up together at most; discovery goes up one by one. */
+#define PACER_RXD_BULK 8u
+
+/* The deferred receive's state; read and written under the caller's lock. */
+struct pacer_rxd {
+    int running;      /* a run hands packets up */
+    int resting;      /* the timer starts the next run, nothing else does */
+    uint32_t chained; /* runs in a row that left packets waiting */
+    uint64_t runs;    /* runs that had something to do */
+    uint64_t most;    /* the most packets one run handed up */
+    uint64_t longest; /* the longest run, 100 ns units */
+};
+
+/* The driver around it; `lock` is the caller's one lock. */
+struct pacer_rxd_ops {
+    void (*lock)(void *ctx);
+    void (*unlock)(void *ctx);
+    /* Under the lock: the kind (PACER_RX_...) of the packet `at` places
+     * behind the queue's first, PACER_RX_NOW when none is there. */
+    int (*kind)(void *ctx, uint32_t at);
+    /* Under the lock: takes the queue's first `count` packets as a chain;
+     * 0 when none waits. */
+    void *(*take)(void *ctx, uint32_t count);
+    /* Outside the lock: the chain goes up to Windows. */
+    void (*up)(void *ctx, void *chain, uint32_t count);
+    /* The clock, 100 ns units. */
+    uint64_t (*now)(void *ctx);
+    /* Under the lock: 1 when more waits and the filter runs. */
+    int (*more)(void *ctx);
+    /* Under the lock: queues the DPC that calls pacer_rxd_dpc. */
+    void (*wake)(void *ctx);
+    /* Under the lock: arms the timer that calls pacer_rxd_rested. */
+    void (*rest)(void *ctx);
+};
+
+/* The DPC's body: piece after piece up until the time is over (a piece:
+ * TCP packets in a row, at most PACER_RXD_BULK, or one discovery packet),
+ * then the DPC queued again while more waits, behind the other DPCs of its
+ * CPU. After PACER_CHAIN_RUNS such runs in a row the CPU rests: only the
+ * timer starts the next one. One run at a time, so the packets go up in order
+ * also when the DPC runs on two CPUs. */
+void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
+
+/* Under the lock: packets joined the queue. */
+void pacer_rxd_arrived(const struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
+
+/* The timer's body: the rest is over. */
+void pacer_rxd_rested(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *ctx);
 
 /* The kernel test stream (ktx): the filter sends timed UDP frames of its
  * own straight to the miniport, below tcpip and WFP, to measure whether a

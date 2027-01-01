@@ -59,11 +59,12 @@ switch ($Action) {
         # card's own threads: the priority wanted for them, how many are
         # raised, the last one's id on the receive and on the send path, and
         # how often one had to be raised again. Version 5 adds the processors
-        # they were limited to (a bit each, 0 = none limited). Each record is read by its
+        # they were limited to (a bit each, 0 = none limited). Version 6 adds the longest run of the
+        # filter's DPC (100 ns units). Each record is read by its
         # own version, so an older filter's records read too
         # (scripts/test_pacer_status.py ties these to filteruser.h).
-        $names = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain", "NicThreadCpus"
-        $layouts = @{ 2 = $names[0..10]; 3 = $names[0..11]; 4 = $names[0..16]; 5 = $names }
+        $names = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain", "NicThreadCpus", "LongestRun"
+        $layouts = @{ 2 = $names[0..10]; 3 = $names[0..11]; 4 = $names[0..16]; 5 = $names[0..17]; 6 = $names }
         $raw = [DasioRxd]::Call([DasioRxd]::STATUS, $null, 8 * $names.Count * 16)
         ConvertTo-StatusRecords -Values (ConvertTo-StatusValues $raw "rxd") -Layouts $layouts -What "rxd"
     }

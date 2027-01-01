@@ -548,8 +548,8 @@ FilterDeviceIoControl(
                 Out->Cpu = pFilter->RxdCpu;
                 Out->Deferred = pFilter->RxdDeferred;
                 Out->Inline = pFilter->RxdInline;
-                Out->DpcRuns = pFilter->RxdDpcRuns;
-                Out->MaxBatch = pFilter->RxdMaxBatch;
+                Out->DpcRuns = pFilter->Rxd.runs;
+                Out->MaxBatch = pFilter->Rxd.most;
                 Out->Queued = pFilter->RxdQueued;
                 Out->Dropped = pFilter->RxdDropped;
                 Out->Priority = pFilter->RxdPriority;
@@ -567,6 +567,7 @@ FilterDeviceIoControl(
                 Out->NicThreadTxId = pFilter->NicThreadTxId;
                 Out->NicThreadsAgain = pFilter->NicThreadsAgain;
                 Out->NicThreadCpus = pFilter->NicThreadCpus;
+                Out->LongestRun = pFilter->Rxd.longest;
                 FILTER_RELEASE_LOCK(&pFilter->Lock, bTrue);
                 InfoLength += (ULONG)sizeof(DASIO_RXD_STATUS);
             }

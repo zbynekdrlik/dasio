@@ -28,9 +28,10 @@ function Throws([scriptblock]$block, [string]$want, [string]$what) {
 }
 
 # rxd.ps1's layouts: version 2 has 11 fields, version 3 adds ParamBad,
-# version 4 the card's own threads, version 5 where they may run (dasio#24).
-$rxd = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain", "NicThreadCpus"
-$rxdLayouts = @{ 2 = $rxd[0..10]; 3 = $rxd[0..11]; 4 = $rxd[0..16]; 5 = $rxd }
+# version 4 the card's own threads, version 5 where they may run (dasio#24), version 6 the longest run
+# (dasio#396).
+$rxd = "Version", "IfIndex", "Enabled", "Cpu", "Deferred", "Inline", "DpcRuns", "MaxBatch", "Queued", "Dropped", "Priority", "ParamBad", "NicThreadWanted", "NicThreads", "NicThreadRxId", "NicThreadTxId", "NicThreadsAgain", "NicThreadCpus", "LongestRun"
+$rxdLayouts = @{ 2 = $rxd[0..10]; 3 = $rxd[0..11]; 4 = $rxd[0..16]; 5 = $rxd[0..17]; 6 = $rxd }
 # A record of `version` with `count` fields: Version, then 100 + i.
 function Record([int]$version, [int]$count) {
     $r = New-Object Int64[] $count
@@ -47,10 +48,16 @@ Check ($out[0].Version -eq 2 -and $out[0].IfIndex -eq 101 -and $out[0].Priority 
 Check ($null -eq $out[0].PSObject.Properties["ParamBad"]) "v2 has no ParamBad"
 Check ($out[1].Deferred -eq 104) "second v2 record from field 11 on"
 
-# The current filter (v5).
+# The current filter (v6).
+$v = [Int64[]]((Record 6 19) + (Record 6 19))
+$out = @(ConvertTo-StatusRecords -Values $v -Layouts $rxdLayouts -What "rxd")
+Check ($out.Count -eq 2 -and $out[1].NicThreadCpus -eq 117 -and $out[1].LongestRun -eq 118) "two v6 records"
+
+# A filter before that (v5): no such field.
 $v = [Int64[]]((Record 5 18) + (Record 5 18))
 $out = @(ConvertTo-StatusRecords -Values $v -Layouts $rxdLayouts -What "rxd")
 Check ($out.Count -eq 2 -and $out[1].NicThreadsAgain -eq 116 -and $out[1].NicThreadCpus -eq 117) "two v5 records"
+Check ($null -eq $out[0].PSObject.Properties["LongestRun"]) "v5 has no LongestRun"
 
 # A filter before that (v4).
 $v = [Int64[]]((Record 4 17) + (Record 4 17))
