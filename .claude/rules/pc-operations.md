@@ -145,7 +145,7 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
 - **Close Resolume Arena before a reboot** (the songs PC, 19.12.2026): with a composition running, `shutdown /r`
   waited 4 minutes on its "Do you really want to quit?" dialog, and the PC's remote agent was already gone. Arena
   starts again by itself after the logon with the same composition, but with nothing playing: trigger the column that
-  ran before.
+  ran before. Its process ends only about two minutes after Quit (songs-snv, 1.1.2027).
 - **A PC where no program starts or ends any more** (the songs PC, 24., 25. and 28.12.2026, dasio#351): first look at
   dasio's counts line. `attached=1` with `ack` standing still and `late` rising by every block = an app that does not
   answer: it hangs, is being ended and cannot finish, or is gone without letting go (only the driver clears the flag, so
@@ -295,6 +295,13 @@ Owner rules from dasio#1. They hold for every change on a PC running dasio.
   runs as a SYSTEM scheduled task, or with an MCP Shell `timeout` large
   enough (the fleet Shell takes any timeout; a 120 s value cut dsg's
   dante-leg.ps1 run midway, 18.11.2026).
+- **A deploy script and its way back are tried first on the throwaway Windows** (`sudo -n /usr/local/sbin/dasio-winci
+  start|status|stop`, 90 minutes; stand-ins for `dasio.exe` and `install.ps1`, its adapter renamed, one run told to fail).
+  On 1.1.2027 that found two faults no reading had (dasio#408):
+  - `2>&1` or `*>` on a child `powershell.exe` under `$ErrorActionPreference = 'Stop'` ends the script at the child's first
+    line on stderr. Set `Continue` inside that function and judge by the exit code.
+  - The dead-man and the script's own way back ran together: a second `netsh advfirewall import` fails with "file already
+    exists", and while one runs the rules are gone. The way back takes a global mutex.
 - **A GitHub artifact reaches a PC through its signed blob URL.** Get the
   302 `Location` of `/actions/artifacts/<id>/zip` with the gh token. It lives
   about 10 min. Download it on the PC and check every SHA256SUMS line. The

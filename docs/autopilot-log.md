@@ -100,3 +100,4 @@
 - 1.1.2027: #396, #399, PR #403 (1.0.38) and PR #404 (1.0.39): the second review's tests and rule lines.
 - 1.1.2027: #396, PR #405 (1.0.40, merge 8231fb0): Realtek's own driver on the USB card RTL8156B in the baseline; on songs-snv since 11:33 CET.
 - 1.1.2027: #396, #117, PR #407 (1.0.41, merge 1a219b8): 4333b53 [red], cb64922 [green]: Windows' VPN service off on every dasio PC (songs-snv lost 16-32 samples 0.1 s after each start of it); one bridge loop for Windows and Linux.
+- 1.1.2027: #408, PR #409 (1.0.42, merge 30afee3): dstack v1.7.1 -> v1.8.1, the Dante filter lets a sound out to whatever port its receiver names.
