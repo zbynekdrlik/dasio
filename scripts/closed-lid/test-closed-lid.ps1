@@ -70,7 +70,8 @@ if ($got -cne 'no virtual display on this PC (virtual-display.ps1 installs it)' 
 $calls = @([Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'closed-lid.ps1'), [ref]$null, [ref]$null).FindAll({ param($n) ($n -is [Management.Automation.Language.StringConstantExpressionAst] -or $n -is [Management.Automation.Language.ExpandableStringExpressionAst]) -and $n.Value -like '*pnputil*' }, $true))
 if ($calls.Count) { "FAIL the watch switches with pnputil (line $($calls[0].Extent.StartLineNumber))"; $failed++ } else { 'ok   the watch does not switch with pnputil' }
 # How an install leaves the virtual display: off beside a screen, on without one, and a failure
-# ('') where Windows shows neither.
+# ('') where Windows shows neither or its device has a problem (a driver that does not start would
+# otherwise show only once the lid is closed).
 $ours = @{ Name = 'Virtual Display Driver'; Forced = $false }; $amd = 'AMD Radeon 760M Graphics'
 $leaves = @(
     @{ name = 'leave: the lid is open'; shown = @($ours, @{ Name = $amd; Forced = $false }); want = 'off' },
@@ -80,10 +81,11 @@ $leaves = @(
     @{ name = 'leave: Windows did not say whether it forces the panel'; shown = @($ours, @{ Name = $amd; Forced = $null }); want = 'on' },
     @{ name = 'leave: only RustDesk''s beside ours'; shown = @($ours, @{ Name = 'USB Mobile Monitor Virtual Display'; Forced = $false }); want = 'on' },
     @{ name = 'leave: the lid is closed and ours does not show'; shown = @(, @{ Name = $amd; Forced = $true }); want = '' },
-    @{ name = 'leave: nothing shows'; shown = @(); want = '' }
+    @{ name = 'leave: nothing shows'; shown = @(); want = '' },
+    @{ name = 'leave: the lid is open and its driver does not start'; shown = @(, @{ Name = $amd; Forced = $false }); problem = 'CM_PROB_FAILED_START'; want = '' }
 )
 foreach ($c in $leaves) {
-    $got = Get-Leave @($c.shown | ForEach-Object { [pscustomobject]$_ })
+    $got = Get-Leave @($c.shown | ForEach-Object { [pscustomobject]$_ }) $(if ($c.problem) { $c.problem } else { 'CM_PROB_NONE' })
     if ($got -isnot [string] -or $got -cne $c.want) { "FAIL $($c.name): '$got' (want '$($c.want)')"; $failed++ } else { "ok   $($c.name)" }
 }
 # The watch over time: one look every 2 s, each sequence from a fresh state.
