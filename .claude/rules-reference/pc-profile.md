@@ -171,10 +171,13 @@
   driver's start writes its own type (seen from the order of reads, not
   traced). On every other key, `{nic_device}` too, the type counts.
 - **The USB card RTL8156B has two Realtek drivers, and Windows takes the
-  wrong one by itself** (dasio#24, #396): `rtucx22x64` 11.19 loses single
-  packets of every flow under other traffic and counts none, `rtu56cx22x64`
-  1156.22 is the pinned one since 1.0.40. So an exchanged or added USB card
-  gets its driver before it carries Dante: `install.ps1 -NicDriver`.
+  wrong one by itself** (dasio#24, #396): the general `rtucx22x64` 11.19
+  loses single packets of every flow under other traffic and counts none;
+  the chip's own `rtu56cx22x64` 1156.22, pinned since 1.0.40, loses far
+  fewer. `install.ps1 -NicDriver` puts it only on the card that carries
+  Dante now; a card that is to take Dante over gets it by hand before the
+  move (`pnputil /add-driver <inf> /install`, the files' SHA256 as in the
+  baseline).
 - **The Dante NIC's driver is a `[[nic_driver]]` entry** (dasio#128,
   17.11.2026), by the NIC's hardware (`hardware_ids` prefixes of its PnP
   hardware IDs, matched up to `&`/`\`), never by the driver bound now.
@@ -191,7 +194,7 @@
   keeps the baseline's `service` (one naming another driver does not
   load: a re-pin would be silent; state the deviation). Another version of the pinned
   driver stays a WARN (newer Realtek wanted, owner 18.11.2026).
-  USB NICs match no entry.
+  The USB card RTL8156B has its own entry, an RTL8153 none.
   `version`, `provider` (checked, WARN + tray count), `inf`, `signer` (the
   catalog's CN) and every `files` name + SHA256 (checked only by
   `install.ps1 -NicDriver <folder>` through `dasio pc-profile nic-driver`,

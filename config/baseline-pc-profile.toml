@@ -1721,7 +1721,7 @@ provider = "Realtek"
 inf = "rtu56cx22x64.inf"
 signer = "Microsoft Windows Hardware Compatibility Publisher"
 source = "mbc's driver store: pnputil /export-driver <its rtu56cx22x64.inf oem name> <folder>"
-why = "Realtek's general driver rtucx22x64 11.19.602.2025, which Windows takes by itself, loses single packets of every flow under other traffic and counts none of them: on mbc a 10 s download did it each time, whatever the receive buffers, and the switch had dropped none (13.11.2026, dasio#24). Realtek's driver for this chip ended that. songs-snv's USB card ran the general one again from 1.1.2027 and lost packets while songs played (dasio#396)"
+why = "Realtek's general driver rtucx22x64 11.19.602.2025, which Windows takes by itself, loses single packets of every flow under other traffic and counts none of them: on mbc a 10 s download did it each time, whatever the receive buffers, and the switch had dropped none (13.11.2026, dasio#24). Realtek's driver for this chip was the largest step against it, a loss now and then stayed until the PC's own CPU layout and a port without other VLANs. songs-snv's USB card ran the general one again from 1.1.2027 and lost packets while songs played (dasio#396)"
 
 [[nic_driver.files]]
 name = "rtu56cx22x64.inf"
