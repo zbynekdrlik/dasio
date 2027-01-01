@@ -8,13 +8,25 @@ paths:
 - Owner, 17.12.2026: it has to work like that; never ask him to open a lid.
 - With no display Windows draws nothing: Resolume Arena stops at its
   start-up window, Ableton's windows stay blank over remote control.
-- `closed-lid.ps1 -Install`, run elevated as the logged-in user: a logon task
-  plugs RustDesk's virtual display (usbmmidd) in while no display is
-  attached, or only a panel that Windows forces, and takes it out once a real
-  one is. Log:
-  `C:\Program Files\dasio\closed-lid\closed-lid.log`. Needs RustDesk's driver.
-- A virtual display plugged in by hand is gone after a reboot; that is why
-  this came back every few weeks.
+- Two scripts, both elevated as the logged-in user. First
+  `virtual-display.ps1 [-Width 2560 -Height 1440 -Hz 165]`: the display as one
+  device (`Root\MttVDD`), left switched off. Then `closed-lid.ps1 -Install`: a
+  logon task switches that device on while no display is attached, or only a
+  panel that Windows forces, and off once a real one is. Log:
+  `C:\Program Files\dasio\closed-lid\closed-lid.log`.
+- **The rate matters** (dasio#399, 1.1.2027): Arena draws in step with the
+  screen. At 165 Hz the LED wall gets 60 pictures a second, at 60 Hz 24 to 30
+  (resolume, twice). RustDesk's display (usbmmidd) has 60 Hz compiled in,
+  that is why it is not used any more. RustDesk may still show it by itself;
+  the watch counts it as no display and leaves it to RustDesk. The settings of ours hold one mode, so
+  Windows cannot choose another.
+- The display's driver (found on the CI's Windows, 1.1.2027): Windows switches
+  a device on when it gives it its driver, also one that was off, so an
+  install shows the display for a moment; `pnputil /enable-device` answers 50
+  for a device that is on already; it reads its settings only when its device
+  starts. The device's state survives a restart of Windows. Its pipe
+  (`MTTVirtualDisplayPipe`, open to every program while the display is on) is
+  not used: a reload through it crashes the driver (its issue 545).
 - With the lid closed EnumDisplayDevices lists no attached adapter at all
   (songs-snv 17.12.2026, "attached before:" empty; mbc lid closed: only the
   virtual adapter, 0x5). With AMD's newer driver
@@ -25,18 +37,11 @@ paths:
   too), but it has no vertical blank, so Ableton's window stays black
   (dasio#360). The watch counts a forced panel as none; when Windows does not
   say, a look decides nothing (the log says so). Do not ask for a monitor
-  device instead: the virtual one lists none either. Out of the virtual
-  display only after a real one stayed 30 s. Each plug-in call adds one
-  display, and Windows cannot tell a virtual display that is there but
-  turned off from one that never came: usbmmidd's four sources are listed
-  (state 0x0) either way and no monitor device appears under
-  ROOT\DISPLAY\0000 (mbc and songs-snv, 17.12.2026). So every plug-in is
-  out-then-in (never a second display, also after a restarted watch), a
-  plug-in that shows nothing is tried again after 10 min (3 at most, until
-  a display shows), and one Windows refuses after 1 min, then every 10 min.
-  The log says whether the take-out went through (`call ok`) or was
-  refused; whether usbmmidd refuses it with nothing plugged in is not
-  measured yet.
+  device instead. Out of the virtual display only after a real one stayed
+  30 s. Every plug-in is out-then-in, so a display that is on and shows
+  nothing starts anew; a plug-in that shows nothing is tried again after
+  10 min (3 at most, until a display shows), and one Windows refuses after
+  1 min, then every 10 min.
 - `Stop-ScheduledTask` ends only the task's conhost: the watch under it runs
   on with its old code. `-Install`/`-Remove` end it by its command line;
   `Wait-Process -Timeout` reports a timeout as a non-terminating error, so
@@ -67,5 +72,6 @@ paths:
   must not run a file a user could change; no rights to set). Its log and
   Add-Type's TEMP live there too (the elevated watch never compiles into
   or writes through the user's folders).
-- songs-snv and mbc have it (17.12.2026). `vmon.ps1` by hand is not needed on
-  a PC with the watch.
+- songs-snv and mbc have the watch since 17.12.2026. mbc runs the old one
+  with usbmmidd until its next closed-lid install (nothing draws in step with
+  its screen); there RustDesk's display stays in until the next start.

@@ -105,6 +105,10 @@ paths:
   CPU's other DPCs; TCP goes up 8 at a time, discovery one by one. A limit by count (64, until 1.0.34) was 12.4 ms on songs-snv: a
   multicast discovery packet costs Windows about 0.2 ms there (each listener, each with the firewall's check), and the USB Dante card's
   DPCs on the same CPU waited (kernel trace, 1.1.2027, dasio#396). `rxd.ps1 status` `LongestRun` (100 ns units, since the filter was attached).
+- `LongestRun` far over the limit is one discovery packet, which cannot be cut: songs-snv read 3.7 ms with 1.0.35 and lost nothing. Most of
+  it is Windows' firewall looking at the packet anew for each listener (`WfpAleReauthorizeInboundConnection`; stacks by
+  `dasio-stk.wprp`, `etl-cut.ps1 -StackCpus 1`). It matters only where the filter and the card share a CPU.
+- CI's artifact `dasiopacer-<sha>` holds the four driver files only; the PC's package also needs `drivers/ndis-pacer/scripts/*.ps1` and a `SHA256SUMS`.
 - After 32 runs in a row with packets still waiting the CPU rests 50 us, up to a timer tick of 0.5 ms (0x133, as on the send side): only the
   timer starts the next run, no arrival does.
 - `RxdCpu` is apart from the Dante card's interrupts wherever the PC has more than one system CPU. A PCIe card stays where RSS puts it; a USB

@@ -76,3 +76,8 @@ paths:
   other flows clean (FOH 28.12.2026, 12 in 97 minutes; the same at another card, iemmixer issue 175). `rx_fpp_override =
   { "<its name>" = 8 }` at the top of `device.toml`, no latency change while it fits the playout; then 0 in 4 h 24 min
   (the flow was asked for anew at that moment, so which of the two cured it is not separated).
+- A dstack program that is a PC's main sound (`dsend` on songs-snv, dstack issue 734) needs `main_audio(true)` and an
+  elevated start: the service MMCSS is off on every dasio PC, so Windows raises no thread by itself. Started unelevated it
+  cannot mark its packets either: it needs a QoS policy for its name (DSCP 46).
+- Every receiver at SNV has a gap of about 0.09 s when the PTP leader changes to one with another time base; a stage
+  device put back into a wrong port did it. Look at the leader before you look for a cause on the PC.

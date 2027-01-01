@@ -1,13 +1,18 @@
 # closed-lid.ps1's decisions (dasio#296): the step from the attached displays,
-# what counts as shown, the plug-in over stale interface entries, an action's
+# what counts as shown, what switching the virtual display answers, an action's
 # calls (out before in), the start line -Install waits for. Windows PowerShell 5.1, CI job ps-parse.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'closed-lid.ps1') -FunctionsOnly
-$v = 'USB Mobile Monitor Virtual Display'
+$v = 'Virtual Display Driver'
+$rustdesk = 'USB Mobile Monitor Virtual Display'
 $cases = @(
     @{ name = 'lid closed, nothing attached'; attached = @(); want = 'in' },
     @{ name = 'only the stand-in'; attached = @('WinDisc'); want = 'in' },
     @{ name = 'only the virtual one'; attached = @($v); want = '' },
+    @{ name = 'only RustDesk''s virtual one counts as none'; attached = @($rustdesk); want = 'in' },
+    @{ name = 'RustDesk''s beside ours'; attached = @($rustdesk, $v); want = '' },
+    @{ name = 'RustDesk''s beside a real one is not ours to take out'; attached = @($rustdesk, 'AMD Radeon 760M Graphics'); want = '' },
+    @{ name = 'RustDesk''s and ours beside a real one'; attached = @($rustdesk, $v, 'AMD Radeon 760M Graphics'); want = 'out' },
     @{ name = 'only a real one'; attached = @('AMD Radeon 760M Graphics'); want = '' },
     @{ name = 'the lid opened'; attached = @($v, 'AMD Radeon 760M Graphics'); want = 'out' },
     @{ name = 'the stand-in beside the virtual one'; attached = @('WinDisc', $v); want = '' },
@@ -23,26 +28,29 @@ $shown = @(
     @{ name = 'shown: nothing'; attached = @(); want = $false },
     @{ name = 'shown: only the stand-in'; attached = @('WinDisc'); want = $false },
     @{ name = 'shown: the virtual one'; attached = @($v); want = $true },
+    @{ name = 'shown: only RustDesk''s'; attached = @($rustdesk); want = $false },
     @{ name = 'shown: a real one'; attached = @('AMD Radeon 760M Graphics'); want = $true }
 )
 foreach ($c in $shown) {
     $got = Test-Shown $c.attached
     if ($got -ne $c.want) { "FAIL $($c.name): $got (want $($c.want))"; $failed++ } else { "ok   $($c.name)" }
 }
-# Fake interface entries: a path's answer is its Windows error (0 = it took the call).
+# What pnputil answers when it switches the device (its exit code) and what the watch makes of it.
+$id = 'ROOT\DISPLAY\0001'
 $plugs = @(
-    @{ name = 'plug: a stale entry, then the live one'; answers = [ordered]@{ s = 2; live = 0 }; want = ''; tried = 's,live' },
-    @{ name = 'plug: the live one first'; answers = [ordered]@{ live = 0; s = 2 }; want = ''; tried = 'live' },
-    @{ name = 'plug: every entry stale'; answers = [ordered]@{ a = 2; b = 5 }; want = 'Windows error 2 on a; Windows error 5 on b'; tried = 'a,b' },
-    @{ name = 'plug: no driver'; answers = [ordered]@{}; want = 'no usbmmidd virtual display driver (RustDesk installs it)'; tried = '' }
+    @{ name = 'plug: switched'; id = $id; answer = 0; want = ''; asked = "$id True" },
+    @{ name = 'plug: switched so already'; id = $id; answer = 50; want = ''; asked = "$id True" },
+    @{ name = 'plug: Windows wants a restart first'; id = $id; answer = 3010; want = "Windows wants a restart to switch $id"; asked = "$id True" },
+    @{ name = 'plug: refused'; id = $id; answer = 5; want = "pnputil answered 5 for $id"; asked = "$id True" },
+    @{ name = 'plug: no device'; id = ''; answer = 0; want = 'no virtual display on this PC (virtual-display.ps1 installs it)'; asked = '' }
 )
 foreach ($c in $plugs) {
-    $script:tried = @()
-    $answers = $c.answers
-    $got = Set-Virtual $true @($answers.Keys) { param($path, $on) $script:tried += $path; $answers[$path] }
+    $script:asked = ''
+    $answer = $c.answer
+    $got = Set-Virtual $true $c.id { param($device, $on) $script:asked = "$device $on"; $answer }
     $type = if ($null -eq $got) { 'null' } else { $got.GetType().Name }
-    if ($type -ne 'String' -or $got -cne $c.want -or ($script:tried -join ',') -ne $c.tried) {
-        "FAIL $($c.name): [$type] '$got' after $($script:tried -join ',') (want '$($c.want)' after $($c.tried))"; $failed++
+    if ($type -ne 'String' -or $got -cne $c.want -or $script:asked -cne $c.asked) {
+        "FAIL $($c.name): [$type] '$got' after '$($script:asked)' (want '$($c.want)' after '$($c.asked)')"; $failed++
     } else { "ok   $($c.name)" }
 }
 # The watch over time: one look every 2 s, each sequence from a fresh state.
@@ -58,6 +66,7 @@ $runs = @(
     @{ name = 'watch: a display shown after the 3 tries counts them from 0 again'; looks = (@(1..701 | ForEach-Object { , @() }) + , @($v) + @(1..340 | ForEach-Object { , @() })); want = 'in@1,stuck@31,in@301,stuck@331,in@601,stuck@631,in@703,stuck@733,in@1003,stuck@1033' },
     @{ name = 'watch: a refused plug-in is tried again after 1 min, then every 10 min'; refused = $true; looks = @(1..700 | ForEach-Object { , @() }); want = 'in@1,in@31,in@331,in@631' },
     @{ name = 'watch: a shown display ends the wait after a refused plug-in'; refused = $true; looks = @(@(), @(), @(), @($v), @(), @()); want = '-,in,-,-,-,in' },
+    @{ name = 'watch: ours comes in beside RustDesk''s, once'; looks = @(@($rustdesk), @($rustdesk), @($rustdesk, $v), @($rustdesk, $v)); want = '-,in,-,-' },
     @{ name = 'watch: out only after 15 looks with a real display'; looks = @(1..15 | ForEach-Object { , @($v, $r) }); want = ((@('-') * 14) + 'out' -join ',') },
     @{ name = 'watch: one look without the real display restarts the 30 s'; looks = (@(1..10 | ForEach-Object { , @($v, $r) }) + , @($v) + @(1..14 | ForEach-Object { , @($v, $r) })); want = ((@('-') * 25) -join ',') }
 )
@@ -145,7 +154,7 @@ if ($okFail -and $okOut -and $okIn) { "ok   plug bookkeeping" } else { "FAIL plu
 # no monitor answers) has no vertical blank, and Ableton draws nothing on it
 # (mbc, dasio#360). Entries as Attached() gives them: the status of each
 # active target, 0x1 = in use, 0x11 = in use and forced by the system.
-function New-Attached([string]$Name, [uint32[]]$Targets) { return [pscustomobject]@{ Name = $Name; Targets = $Targets } }
+function New-Attached([string]$Name, [uint32[]]$Targets, [double]$Hz) { return [pscustomobject]@{ Name = $Name; Targets = $Targets; Hz = $Hz } }
 $panel = 'AMD Radeon (TM) Graphics'
 $no = ' (forced by Windows, no monitor)'; $silent = ' (Windows did not say whether it is forced)'
 $select = @(
@@ -159,7 +168,9 @@ $select = @(
     @{ name = 'select: the virtual one beside a forced panel stays'; attached = @((New-Attached $panel @(0x11)), (New-Attached $v @(1))); want = $v; step = ''; log = "$panel$no, $v" },
     @{ name = 'select: the virtual one counts whatever its mark'; attached = @((New-Attached $v @(0x11))); want = $v; step = ''; log = "$v$no" },
     @{ name = 'select: the lid opened again'; attached = @((New-Attached $panel @(1)), (New-Attached $v @(1))); want = "$panel,$v"; step = 'out'; log = "$panel, $v" },
+    @{ name = 'select: Windows did not say, only RustDesk''s'; attached = @((New-Attached $rustdesk @())); want = $rustdesk; step = 'in'; log = $rustdesk },
     @{ name = 'select: nothing attached'; attached = @(); want = ''; step = 'in'; log = '' },
+    @{ name = 'select: the log says the rate'; attached = @((New-Attached $v @(1) 165), (New-Attached $panel @(0x11) 59.94)); want = $v; step = ''; log = "$v at 165 Hz, $panel at 59.9 Hz$no" },
     @{ name = 'select: Windows did not say, a panel beside the virtual one'; attached = @((New-Attached $panel @()), (New-Attached $v @())); unknown = $true; log = "$panel$silent, $v" },
     @{ name = 'select: Windows did not say, only the virtual one'; attached = @((New-Attached $v @())); want = $v; step = ''; log = $v },
     @{ name = 'select: Windows did not say, only the stand-in'; attached = @((New-Attached 'WinDisc' @())); want = 'WinDisc'; step = 'in'; log = 'WinDisc' }
