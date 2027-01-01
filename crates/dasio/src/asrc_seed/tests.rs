@@ -149,7 +149,7 @@ fn the_seed_round_trips_through_dstacks_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The bridge's glue (Windows only, so read as text): the seed read and
+/// The bridge's glue, read as text: the seed read and
 /// given before the driver's first open, the save on its own timer in the
 /// run loop and once more at the end, never in the driver's side.
 #[test]

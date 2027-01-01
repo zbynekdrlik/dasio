@@ -88,3 +88,30 @@ pub fn device_config(
     }
     Ok((cfg, kind))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_without_ports_gets_the_set_its_device_had_last_time() {
+        let dir = std::env::temp_dir().join(format!("dasio-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state.toml");
+        std::fs::write(state.with_extension("slot"), "11\n").unwrap();
+        let path = dir.join("device.toml");
+        let text = format!(
+            "name = \"start-test\"\nmanufacturer = \"dasio\"\nmodel = \"dasio\"\n\
+             sample_rate = 96000\nencoding = 24\nlatency_ns = 1000000\n\
+             state_file = {state:?}\nrx = [\"RX 1\"]\ntx = [\"TX 1\"]\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let (cfg, kind) = device_config(&path, std::net::Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(
+            (cfg.arc_port, cfg.cmc_port, cfg.flows_port, cfg.process_id),
+            (4451, 8811, 4466, 11)
+        );
+        assert!(matches!(kind, crate::kind::Kind::Daw));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

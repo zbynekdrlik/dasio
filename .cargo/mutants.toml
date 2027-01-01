@@ -2,8 +2,9 @@
 # decision code only. Windows-only code is compiled out on the Linux runner,
 # so its mutants would pass unseen: excluded here, and kept thin glue over
 # the portable modules (guard, liveness, reset, service, shm's layout).
-# run_bridge.rs and rig/serve.rs are built on Linux too (dasio#117), but only
-# the whole-instance test (tests/bridge_instance.rs) sees them: thin glue as well.
+# run_bridge.rs, rig/serve.rs and pc.rs are built on Linux too (dasio#117): thin
+# glue as well. Only the whole-instance test (tests/bridge_instance.rs) sees
+# them, and .config/nextest.toml leaves it out here.
 profile = "mutants"
 test_tool = "nextest"
 exclude_globs = [
@@ -19,6 +20,7 @@ exclude_globs = [
   "crates/dasio/src/cpu_snap/windows.rs",
   "crates/dasio/src/jitter.rs",
   "crates/dasio/src/kernel_tx/windows.rs",
+  "crates/dasio/src/pc.rs",
   "crates/dasio/src/pc_profile/windows.rs",
   "crates/dasio/src/pc_profile/windows/card_threads.rs",
   "crates/dasio/src/pc_profile/windows/console_user.rs",
@@ -65,6 +67,7 @@ exclude_globs = [
 # `^=` give the same mask (dasio#207); its `|` in `sources` overlaps ticks and
 # is tested. flow_id joins a marker bit, the address shifted by 16 and a port:
 # they never overlap, so `^` is `|` there (its exact value is tested).
+# start.rs's prepare compares its clock only for the test clock's log line.
 exclude_re = [
   "\\bwin::",
   "src/systime\\.rs:.*\\bcalibrate\\b",
@@ -72,4 +75,5 @@ exclude_re = [
   "replace \\| with \\^ in (Header::ack_block|paired|filetime|decide)",
   "replace \\|= with \\^= in Stall::note",
   "replace \\| with \\^ in flow_id",
+  "src/start\\.rs:.*replace == with != in prepare",
 ]

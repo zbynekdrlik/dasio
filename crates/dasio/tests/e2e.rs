@@ -25,8 +25,9 @@ use dstack::device::{DeviceConfig, DeviceState, Subscription};
 
 const TEST_DEVICE: &str = include_str!("../../../config/test-dante-device.toml");
 /// The instances the test runs (the driver's host tests use 1, 2, 4 to 12 and
-/// 16, its conformance test 3, the service test 14; instance 6 is also used
-/// by the driver's recorded-shape tests, a binary of its own).
+/// 16, its conformance test 3, the service test 14, the bridge-instance test
+/// 17; instance 6 is also used by the driver's recorded-shape tests, a binary
+/// of its own).
 const FIRST: u32 = 13;
 const SECOND: u32 = 15;
 /// The second device's ARC, CMC and flow-control ports and its process id
