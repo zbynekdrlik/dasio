@@ -286,6 +286,8 @@ paths:
 - Never set it for a card on `rt640x64`: that driver completes sends inside
   the sending thread, so a file server's system thread would be raised.
   `install.ps1` refuses it (the driver's file must name NetAdapterCx).
+- **A value in the registry proves nothing: an older filter ignores it.** songs-snv had 16 written and a filter without it: the card
+  stood still for up to 19 ms at a time (1.1.2027, dasio#396). `dasio pc-profile check` asks the running filter since 1.0.34.
 - A script that runs the filter's `install.ps1` twice (a swap with a way back) starts each run in a PowerShell of its
   own: `Add-Type` keeps `DasioRxd`, the second run in one process throws and leaves the receive thread off (27.12.2026).
 - `netcfg -u` deletes the service with all its Parameters: give every value

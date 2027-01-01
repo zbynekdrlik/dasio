@@ -66,6 +66,15 @@ pub const IOCTL_DASIO_TX_SEND: u32 = ctl_code(0x17, 21, 0, 2);
 /// adapter.
 pub const IOCTL_DASIO_KTX_STATUS: u32 = ctl_code(0x17, 18, 0, 0);
 
+/// `IOCTL_DASIO_RXD_STATUS` (filteruser.h): `_NDIS_CONTROL_CODE(20,
+/// METHOD_BUFFERED)`, FILE_ANY_ACCESS. One `DASIO_RXD_STATUS` per bound
+/// adapter.
+pub const IOCTL_DASIO_RXD_STATUS: u32 = ctl_code(0x17, 20, 0, 0);
+
+/// The u64 fields of a `DASIO_RXD_STATUS` read at most, with room for
+/// later versions.
+pub const MAX_RXD_FIELDS: usize = 32;
+
 /// The u64 fields of a `DASIO_KTX_STATUS` record, by its Version.
 fn status_fields(version: u64) -> Option<usize> {
     match version {

@@ -91,3 +91,5 @@
 - 28.12.2026: #382, PR #383 (1.0.26, merge e81790a): `scripts/work_lock.py`: work in a venue's Ableton only under dcontroller's lock. First used the same day: taken, held, given back, stopped by itself when dcontroller started anew.
 - 30.12.2026: #392, PR #393 (1.0.31, merge b424e73): 14de093, 7a65601, 32d7552, a92a4f6: the bridge's level difference and gains as a rig service for dcontroller, on the PP bridge the same evening.
 - 30.12.2026: #162 (open again for one run), PR #394 (1.0.32): d555729 [red], 0345776 [green], and the review's case: a pump left asleep beside a long block is the environment's loss.
+- 30.12.2026: #392, PR #395 (1.0.33, merge 4820dd8): 10dca74 [red], 544ba97 [green]: the level difference first in the form; on the PP bridge since 31.12.2026, 06:11 CET. #392 closed.
+- 31.12.2026: #388 closed: no late packet at the songs PC at two marks (12 h apart) of the Secure Boot task that is gone.
