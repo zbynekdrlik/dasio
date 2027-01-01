@@ -480,8 +480,9 @@ void pacer_rxd_dpc(struct pacer_rxd *r, const struct pacer_rxd_ops *ops, void *c
     uint64_t lasted;
 
     ops->lock(ctx);
-    if (r->running) {
-        /* A run on another CPU: it looks for what waits at its end. */
+    if (r->running || r->resting) {
+        /* A run on another CPU looks for what waits at its end; a rest ends
+         * with the timer, also for a DPC that an arrival queued before it. */
         ops->unlock(ctx);
         return;
     }

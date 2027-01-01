@@ -3486,7 +3486,8 @@ rxdApply(
     FILTER_RELEASE_LOCK(&Filter->Lock, bFalse);
 }
 
-// The rest after PACER_CHAIN_RUNS runs of rxdDpc in a row: 50 us.
+// The rest after PACER_CHAIN_RUNS runs of rxdDpc in a row: 50 us, up to one
+// tick of Windows' timers (~0.5 ms).
 #define RXD_REST 500
 
 // The deferred receive's queue as the core's DPC body sees it (pacer_rxd_dpc).

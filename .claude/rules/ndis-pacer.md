@@ -105,7 +105,8 @@ paths:
   CPU's other DPCs; TCP goes up 8 at a time, discovery one by one. A limit by count (64, until 1.0.34) was 12.4 ms on songs-snv: a
   multicast discovery packet costs Windows about 0.2 ms there (each listener, each with the firewall's check), and the USB Dante card's
   DPCs on the same CPU waited (kernel trace, 1.1.2027, dasio#396). `rxd.ps1 status` `LongestRun` (100 ns units, since the filter was attached).
-- After 32 runs in a row with packets still waiting the CPU rests 50 us (0x133, as on the send side): only the timer starts the next run.
+- After 32 runs in a row with packets still waiting the CPU rests 50 us, up to a timer tick of 0.5 ms (0x133, as on the send side): only the
+  timer starts the next run, no arrival does.
 - `RxdCpu` is apart from the Dante card's interrupts wherever the PC has more than one system CPU. A PCIe card stays where RSS puts it; a USB
   card's wander over the system CPUs until the power plan fixes them on CPU 0 (`SUB_INTSTEER` mode 5, `pc-profile.md`). Up to 8 CPUs both are
   on CPU 0 (dsg): there only the time limit protects the card.
