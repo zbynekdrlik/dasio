@@ -268,6 +268,9 @@ impl BridgeConfig {
         Channels {
             inputs: Inputs::Exact(zero_based(&self.from_asio)),
             outputs: zero_based(&self.to_asio),
+            // The driver's own size: on a SoundGrid bridge its preferences
+            // hold it (the PC's profile).
+            block_frames: None,
         }
     }
 

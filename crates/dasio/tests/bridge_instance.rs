@@ -24,7 +24,7 @@ use dstack::device::{DeviceConfig, DeviceState, Subscription};
 use dstack::host::ClockSource;
 use dstack_asio::format::Sample;
 use dstack_asio::state::{DeviceEvents, Reason};
-use dstack_asio::{Channels, Device, Engine, Inputs, Opened, Started};
+use dstack_asio::{BlockSizes, Channels, Device, Engine, Inputs, Opened, Started};
 
 const RATE: u32 = 96_000;
 const FRAMES: usize = 64;
@@ -109,6 +109,7 @@ impl Device for Tone {
             outputs: channels.outputs.clone(),
             input_sample: Some(Sample::Float32),
             output_sample: Sample::Float32,
+            offers: BlockSizes::only(FRAMES as i32),
         };
         self.heard.opens.fetch_add(1, Ordering::Relaxed);
         self.opened = Some(opened.clone());

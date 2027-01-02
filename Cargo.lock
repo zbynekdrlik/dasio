@@ -302,8 +302,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -314,8 +314,8 @@ dependencies = [
 
 [[package]]
 name = "dstack"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -338,8 +338,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-asio"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "azo",
  "dlink",
@@ -352,13 +352,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 
 [[package]]
 name = "dstack-endpoint"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "alsa-sys",
  "axum",
@@ -376,8 +376,8 @@ dependencies = [
 
 [[package]]
 name = "dstack-resample"
-version = "1.9.3"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+version = "1.10.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "rubato",
 ]
@@ -700,7 +700,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.9.3#468bf6d0453fe3de5a335c7eab39fd7071a54c78"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.10.0#7d9c74c6703ec103853e7a095a57f700ce9ea5c6"
 dependencies = [
  "fastrand",
  "flume",
