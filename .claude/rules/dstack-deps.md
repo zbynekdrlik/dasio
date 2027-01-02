@@ -27,7 +27,9 @@ paths:
 
 - **A lost packet is asked for again only from 3 ms of receive latency on** (dstack v1.11.0, dstack issue 753), and only of a dstack
   sender by unicast: a loss from a Dante card of another maker (the hall's Yamaha) stays a hole, and so does any loss on a device
-  under 3 ms (FOH: 1 ms). A latency raised over 3 ms counts from the device's next start. Read from outside: dcontroller
+  under 3 ms (FOH: 1 ms). A latency raised over 3 ms counts from the device's next start. From
+  v1.11.1 on the question and the reply carry the sound's DSCP (else they wait behind other traffic in the NDIS filter); the
+  reply's is the sender's dstack. Read from outside: dcontroller
   `/api/history/<device>` `resend[]` (`recovered` beside `missing`). Never raise a latency for it (the owner's subject).
 
 ## Checking a device's audio from outside (sine checker)
