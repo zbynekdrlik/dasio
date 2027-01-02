@@ -103,4 +103,5 @@
 - 1.1.2027: #408, PR #409 (1.0.42, merge 30afee3): dstack v1.7.1 -> v1.8.1, the Dante filter lets a sound out to whatever port its receiver names.
 - 1.1.2027: #408, songs-snv: 1.0.42 and the filter of dstack 1.8.1 (22:01 CET), nothing lost; alex-nb is left. #410, PR #411 (1.0.43, merge 1fcfaa9): 29acb68 [red], ad9d627 [green]: the restart of a sound computer ends the hall's mixer first; its entry in FOH's profile.
 - 2.1.2027: #396, PR #412 (1.0.44, merge 0fc56d7): dstack v1.8.1 -> v1.11.0, a dasio device with 3 ms of latency or more asks a dstack sender for a lost packet again (dstack issue 753); songs-snv has 4 ms.
-- 2.1.2027: #396, 1.0.45: dstack v1.11.1, the question for a lost packet and its reply go with the sound's priority (found in the review of #412); it takes 1.0.44's place for songs-snv.
+- 2.1.2027: #396, PR #413 (1.0.45, merge 6d0b0c9): dstack v1.11.1, the question for a lost packet and its reply go with the sound's priority (found in the review of #412); it takes 1.0.44's place for songs-snv.
+- 2.1.2027: #396, 1.0.46: the installer waits 45 s for the process keeper instead of 10 (found by the rehearsals of 1.0.44 and 1.0.45 on a busy throwaway Windows).

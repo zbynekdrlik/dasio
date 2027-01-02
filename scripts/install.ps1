@@ -1017,7 +1017,9 @@ try {
     }
 }
 # Running, and still running 2 s later: a keeper that ends at once is none.
-$keepDeadline = (Get-Date).AddSeconds(10)
+# The Task Scheduler of a busy PC took 10 s to start it (2 of 11 installs on a Windows whose host was
+# overloaded, 2.1.2027); a throw here ends the install before the instance's own steps.
+$keepDeadline = (Get-Date).AddSeconds(45)
 while (-not (Get-Process -Name "dasio-keep" -ErrorAction SilentlyContinue)) {
     if ((Get-Date) -gt $keepDeadline) { throw "the process keeper ($keepTask) did not start" }
     Start-Sleep -Milliseconds 500
