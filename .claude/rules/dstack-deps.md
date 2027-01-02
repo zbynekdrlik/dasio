@@ -25,6 +25,11 @@ paths:
 - `--iface` takes the interface's address only when it is not link-local: at boot Windows puts APIPA (169.254.x.y) on a DHCP NIC until the lease comes, and a device started on it was unreachable until a manual restart (dsg, 15.11.2026, dasio#121). The service keeps waiting and logs "only its link-local address"; after `place::LINK_LOCAL_AFTER` (60 s) without a lease it takes the link-local address with a WARN (a Dante network without DHCP). `--ip 169.254.x.y` and `dasio run` take it at once.
 - While the device runs, the service watches its place's address every 0.5 s (`place::moved_to`, dasio#287): the one routable address of its interface, when it is not the one it runs on (the lease after a link-local start, a new lease after a replug) ends the service with an error naming both addresses, and the SCM's recovery action (`restart/2000`) starts it on the new one. A link-local address is never a move target, nor one of several routable addresses; `--ip` never moves. A panic of the watch stops the device with an error too (else the service would not hear a Stop). alex-nb 11.12.2026: the USB NIC appeared after the 60 s wait with only APIPA, the device took it and stayed unreachable for 10 min.
 
+- **A lost packet is asked for again only from 3 ms of receive latency on** (dstack v1.11.0, dstack issue 753), and only of a dstack
+  sender by unicast: a loss from a Dante card of another maker (the hall's Yamaha) stays a hole, and so does any loss on a device
+  under 3 ms (FOH: 1 ms). A latency raised over 3 ms counts from the device's next start. Read from outside: dcontroller
+  `/api/history/<device>` `resend[]` (`recovered` beside `missing`). Never raise a latency for it (the owner's subject).
+
 ## Checking a device's audio from outside (sine checker)
 
 - Read levels first: dcontroller `GET /api/meters/<device>` gives each TX/RX channel's dBFS (~1 s frames), for dstack devices too.

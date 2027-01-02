@@ -47,8 +47,8 @@
   parse `values`, so dasio reads them) into `{nic_class}` rows at
   `baseline()`: per chip, each Windows value with one expected string,
   `compare` equals, not `report`, not `link:*`, scoped `nic_service` = each
-  allowed driver file's stem (`rt640x64`, `rtucx22x64`, `rtu56cx22x64`,
-  `rtu53cx22x64`); and each `eee`/`every_nic` keyword driver-free,
+  allowed driver file's stem (`rt640x64`, `rtu56cx22x64`,
+  `rtu53cx22x64`; `rtucx22x64` until the standard's version 17); and each `eee`/`every_nic` keyword driver-free,
   `absent_ok`, left to a driver whose chip entry holds it (`RegEntry::not_on`,
   internal only). Must-have stays dasio's table (`MUST_EVERY_NIC` + every
   `eee` keyword: absent fine; `MUST_PRESENT`, the rt640x64 timing values:

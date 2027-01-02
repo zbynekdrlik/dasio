@@ -408,8 +408,9 @@ fn the_shipped_standard_gives_the_baseline_its_nic_values() {
         assert_eq!(e.string.as_deref(), Some(value), "{e:?}");
         assert!(e.why.starts_with("dstack's NIC standard v"), "{e:?}");
     };
-    // mbc's and the 11.19 RTL8156B drivers, alex-nb's RTL8153.
-    for d in ["rtucx22x64", "rtu56cx22x64", "rtu53cx22x64"] {
+    // mbc's and songs-snv's RTL8156B, alex-nb's RTL8153. The general driver
+    // rtucx22x64 is out of the standard since its version 17 (dasio#396).
+    for d in ["rtu56cx22x64", "rtu53cx22x64"] {
         wants(Some(d), "PendingTransmits", "8");
         wants(Some(d), "TransmitBufferLen", "64");
         wants(Some(d), "*FlowControl", "0");

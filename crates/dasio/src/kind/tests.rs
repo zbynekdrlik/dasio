@@ -209,6 +209,7 @@ fn the_channels_are_zero_based_inputs_exact() {
         Channels {
             inputs: Inputs::Exact(vec![0, 1, 4]),
             outputs: vec![2, 3],
+            block_frames: None,
         }
     );
 }

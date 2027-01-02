@@ -172,6 +172,9 @@ The full text of this rule is in `.claude/rules-reference/pc-profile.md`, which 
 - **A mixer on the Yamaha card that is no Live** (`mm-mixer.exe`, master-mixer, on FOH's CPUs 8-15 since 1.1.2027, dasio#410):
   `reboot-daw-pc.ps1` ends it by its own order (`quit-mixer.ps1`), its task starts it again within a minute. An entry goes by the
   name alone: every process of that name gets its CPUs and class about 0.1 s after its start, a helper run at low priority too.
+- **dsend's class is not the same on every PC**, and dstack decides it: normal on FOH (never before the Live sets, dstack issue 675), high on
+  songs-snv since 2.1.2027 (dstack issue 750). MMCSS is off, so its sound threads stand at 10 in the class normal; Arena (high, 93 threads
+  at 13) took CPUs 4-11 from them for 0.04 to 0.2 s each time it read in a composition.
 - **Windows 10 swaps out a DAW's idle memory** (FOH 23.12.2026, 19044, dasio#22). Every page a program has not touched for about
   100 s goes to the swap file, however much RAM is free: 20.3 GB of band Live became 7.7 GB in 5 minutes with 46 GB free, and
   after hours of file reads a song's start waited for the disk (21.4 ms, 7 blocks). A working-set minimum, even a hard one, does
