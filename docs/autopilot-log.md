@@ -102,3 +102,4 @@
 - 1.1.2027: #396, #117, PR #407 (1.0.41, merge 1a219b8): 4333b53 [red], cb64922 [green]: Windows' VPN service off on every dasio PC (songs-snv lost 16-32 samples 0.1 s after each start of it); one bridge loop for Windows and Linux.
 - 1.1.2027: #408, PR #409 (1.0.42, merge 30afee3): dstack v1.7.1 -> v1.8.1, the Dante filter lets a sound out to whatever port its receiver names.
 - 1.1.2027: #408, songs-snv: 1.0.42 and the filter of dstack 1.8.1 (22:01 CET), nothing lost; alex-nb is left. #410, PR #411 (1.0.43, merge 1fcfaa9): 29acb68 [red], ad9d627 [green]: the restart of a sound computer ends the hall's mixer first; its entry in FOH's profile.
+- 2.1.2027: #396, 1.0.44: dstack v1.8.1 -> v1.11.0, a dasio device with 3 ms of latency or more asks for a lost packet again (dstack issue 753); songs-snv has 4 ms.
